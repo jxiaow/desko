@@ -42,7 +42,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
-      - run: npm ci
+      - name: Install npm dependencies
+        shell: bash
+        run: |
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          delays=(10 30)
+          for attempt in 0 1 2; do
+            if npm ci 2>&1 | tee "$log"; then
+              break
+            else
+              statuses=("${PIPESTATUS[@]}")
+            fi
+            if (( statuses[1] != 0 )); then
+              exit "${statuses[1]}"
+            fi
+            if (( attempt == ${#delays[@]} )) || ! grep -Eiq '^npm (ERR!|error) code (ECONNRESET|ETIMEDOUT|EAI_AGAIN|ESOCKETTIMEDOUT)([[:space:]]|$)' "$log"; then
+              exit "${statuses[0]}"
+            fi
+            delay="${delays[attempt]}"
+            echo "::warning::npm ci hit a temporary network error. Retrying in ${delay}s."
+            sleep "$delay"
+          done
       - run: npm run version:check
       - name: Build release packages
         if: runner.os != 'macOS'
