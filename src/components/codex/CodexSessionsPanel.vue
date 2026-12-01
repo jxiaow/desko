@@ -230,6 +230,7 @@ const idAsTitle = (s: CodexSessionRecord) => {
   return !t || t === s.sessionId
 }
 const titleText = (s: CodexSessionRecord) => (idAsTitle(s) ? s.sessionId : s.title.trim())
+const isWsl = (s: CodexSessionRecord) => s.locations?.some(location => location.wsl) ?? false
 const titleTip = (s: CodexSessionRecord) => (idAsTitle(s) ? s.sessionId : s.title.trim())
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -334,7 +335,7 @@ async function askTrashDirectory(cwd: string) {
       // 搜索只影响展示；目录操作先读取完整列表，并在确认中明确数量和路径。
       const records = await codexApi.listSessions()
       if (!active) return
-      const ids = records.filter(s => s.cwd.trim() === cwd.trim()).map(s => s.sessionId)
+      const ids = records.filter(s => s.cwd.trim() === cwd.trim() && !isWsl(s)).map(s => s.sessionId)
       if (!ids.length) { toastStore.showToast('此目录没有可移入回收站的会话'); return }
       confirmStore.showConfirm('将目录会话移到回收站',
         `将「${cwd || '未知目录'}」下的 ${ids.length} 条会话移入回收站？包含搜索未显示的会话，可从回收站恢复。不会删除项目文件。`,
@@ -430,10 +431,11 @@ async function copySessionValue(value: string, label: string) {
         <div class="sess-list">
           <article v-for="s in visibleSessions" :key="s.sessionId" class="rcard sess-item" :class="{ 'is-selected': sessionOpenId === s.sessionId }">
           <button class="sess-row" type="button"
-            :data-sid="s.sessionId" :aria-expanded="sessionOpenId === s.sessionId" :aria-controls="`session-detail-${s.sessionId}`" :aria-label="`${titleTip(s)}，${sessionOpenId === s.sessionId ? '收起详情' : '展开详情'}`" @click="selectSession(s)">
+            :data-sid="s.sessionId" :aria-expanded="sessionOpenId === s.sessionId" :aria-controls="`session-detail-${s.sessionId}`" :aria-label="`${titleTip(s)}${isWsl(s) ? '，WSL' : ''}，${sessionOpenId === s.sessionId ? '收起详情' : '展开详情'}`" @click="selectSession(s)">
             <span class="sess-main">
               <span class="sess-title" :class="{ mono: idAsTitle(s) }" :title="titleTip(s)">{{ titleText(s) }}</span>
               <span class="sess-meta">
+                <span v-if="isWsl(s)" class="badge off sess-source">WSL</span>
                 <span class="sess-path" :title="s.cwd || '未知目录'">{{ s.cwd || '未知目录' }}</span>
                 <span v-if="whenText(s.updatedAt)" class="sess-time">{{ whenText(s.updatedAt) }}</span>
                 <span v-if="s.sessionKind !== 'conversation'" class="badge off">{{ kindLabel(s.sessionKind) }}</span>
@@ -446,7 +448,7 @@ async function copySessionValue(value: string, label: string) {
           </button>
         <CodexSessionDetail v-if="sessionOpenId === s.sessionId" :id="`session-detail-${s.sessionId}`" :session="s" :updated-label="whenText(s.updatedAt)"
           :stats="statsOf(s.sessionId)" :facts="tokenFacts(s.sessionId)" :ready="tokensRead(s.sessionId)" :loading="tokensBusy"
-          :busy="!!busyId" :web-runtime="webRuntime" @copy="copySessionValue"
+          :busy="!!busyId" :web-runtime="webRuntime" :can-trash="!isWsl(s)" @copy="copySessionValue"
           @location="openVia(codexApi.openSessionLocation, s.sessionId, '打开位置失败')"
           @file="webRuntime ? readSessionFile(s) : openVia(codexApi.openSessionRollout, s.sessionId, '打开会话文件失败')"
           @trash="askTrash(s)" />
@@ -572,7 +574,8 @@ async function copySessionValue(value: string, label: string) {
 .sess-title.mono { font-family: var(--font-mono); white-space: normal; overflow-wrap: anywhere; }
 .sess-meta { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--text-xs); color: var(--text-muted); }
 .sess-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sess-time { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.sess-source, .sess-time { flex-shrink: 0; }
+.sess-time { font-variant-numeric: tabular-nums; }
 .sess-token { flex-shrink: 0; min-width: 72px; text-align: right; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .sess-token small { display: block; font-size: var(--text-xs); color: var(--text-muted); margin-top: 4px; }
 .directory-empty { padding: 24px; font-size: var(--text-sm); color: var(--text-secondary); text-align: center; }

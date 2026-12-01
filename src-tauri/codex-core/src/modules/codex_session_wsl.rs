@@ -109,6 +109,21 @@ pub(crate) fn running_distributions() -> Result<Vec<String>, String> {
     Ok(Vec::new())
 }
 
+/// Identify the filesystem that supplied a session, independently of its workspace path.
+pub fn is_wsl_path(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static IN_WSL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            fs::read_to_string("/proc/sys/kernel/osrelease")
+                .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
+        });
+        if *IN_WSL {
+            return true;
+        }
+    }
+    path_key(path).to_str().is_some_and(|text| text.starts_with(r"\\wsl.localhost\"))
+}
+
 /// wsl$ 与 wsl.localhost 指向同一文件系统；保留 Linux 路径的大小写。
 pub fn path_key(path: &Path) -> PathBuf {
     #[cfg(windows)]

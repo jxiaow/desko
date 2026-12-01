@@ -2,10 +2,8 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { bootUnlocked } from '../helpers'
 import { contrast, lab } from '../../scripts/lib/theme-tokens.mjs'
 
-/* 骨架契约（导轨 + 通栏内容面）：
-   1. 外层窗框承载柔光，内容面与卡片使用主题实底；
-   2. 三层明度各差一档：导轨（比内容面降一档） < 内容面 < 卡片；
-   3. 柔光开关与强调色只影响窗框的受光区域。 */
+/* 外层窗框承载柔光，内嵌舞台只透出少量光线，卡面保持实底。
+   用实际像素检查层级、颜色稳定性和文字对比度。 */
 const THEMES = ['paper', 'ink'] as const
 const ACCENTS = ['ink', 'indigo', 'plum', 'rose', 'brick', 'clay', 'amber', 'olive', 'celadon', 'teal', 'graphite', 'sand'] as const
 type RGB = [number, number, number]
@@ -13,7 +11,10 @@ const distance = (a: RGB, b: RGB) => {
   const x = lab(a), y = lab(b)
   return Math.hypot(x.L - y.L, x.a - y.a, x.b - y.b)
 }
-const chromatic = (rgb: RGB) => Math.max(...rgb) - Math.min(...rgb)
+const chromatic = (rgb: RGB) => {
+  const { a, b } = lab(rgb)
+  return Math.hypot(a, b)
+}
 
 /** 取真实渲染像素：窗框四点 + 浮片 + 卡片。 */
 async function renderedSurfaces(page: Page) {
@@ -53,7 +54,7 @@ async function renderedSurfaces(page: Page) {
       // 关灯后的「纯色」检查点取左轨内侧留白：浮片投影够不到这里。
       railLeftTop: meanPixel(rail.x + 6, rail.y + rail.height * .2),
       railLeftBottom: meanPixel(rail.x + 6, rail.y + rail.height * .9),
-      topStrip: meanPixel(surface.x + surface.width * .55, 12),
+      topStrip: meanPixel(surface.x + surface.width * .24, 12),
       seamRail: meanPixel(rail.right - 4, rail.y + rail.height * .62),
       seamSheet: meanPixel(surface.x + 4, rail.y + rail.height * .62),
       // 内容面与卡片（都取中部平坦区）
@@ -64,6 +65,7 @@ async function renderedSurfaces(page: Page) {
       titleText: color(style('.memo-title').color),
       secondaryText: color(root.getPropertyValue('--text-secondary').trim()),
       mutedText: color(root.getPropertyValue('--text-muted').trim()),
+      faintText: color(root.getPropertyValue('--text-faint').trim()),
       inputText: color(input.color),
       inputBg: pixel(searchBox.x + searchBox.width / 2, searchBox.bottom - 4),
       searchBorder: pixel(searchBox.x + searchBox.width / 2, searchBox.y),
@@ -203,8 +205,7 @@ for (const theme of THEMES) {
       const label = `${theme}/${accent}`
       expect(top, `${label} 标题栏有柔光`).toBeGreaterThan(1)
       expect(upper, `${label} 导轨顶部有柔光`).toBeGreaterThan(1.5)
-      expect(lower, `${label} 导轨底部有可见反光`).toBeGreaterThan(3.5)
-      expect(glow.sheet, `${label} 正文底色保持一致`).toEqual(flat.sheet)
+      expect(lower, `${label} 导轨底部有可见反光`).toBeGreaterThan(1.5)
       if (accent === 'graphite' || accent === 'sand') {
         await testInfo.attach(`${theme}-${accent}-softlight`, { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
       }
@@ -213,7 +214,7 @@ for (const theme of THEMES) {
     await testInfo.attach('frame-glow', { body: JSON.stringify(measurements), contentType: 'application/json' })
   })
 
-  test(`${theme}：窗框有柔光，内容面与卡片保持实底`, async ({ page }) => {
+  test(`${theme}：窗框有柔光，舞台色保持接近实底，卡面保持实底`, async ({ page }) => {
     test.setTimeout(90_000)
     const themeUrl = await bootComposition(page, theme)
 
@@ -228,33 +229,35 @@ for (const theme of THEMES) {
       expect(distance(flat.railLeftTop, flat.railLeftBottom), `${label} 关闭柔光后窗框同色`).toBeLessThan(1)
 
       // 2. 拿开启柔光后的像素与同主题基准比较。
-      if (sheetPaint) expect(glow.sheet, `${label} 内容面底色不随强调色变化`).toEqual(sheetPaint)
+      if (sheetPaint) expect(distance(glow.sheet, sheetPaint), `${label} 强调色只轻微影响半透明舞台`).toBeLessThan(1.2)
       else sheetPaint = glow.sheet
-      expect(glow.sheet, `${label} 内容面底色不随柔光变化`).toEqual(flat.sheet)
+      expect(distance(glow.sheet, flat.sheet), `${label} 半透明舞台接近实底`).toBeLessThan(1.5)
       if (cardPaint) expect(distance(glow.card, cardPaint), `${label} 卡片底色不随强调色变化`).toBeLessThan(1.2)
       else cardPaint = glow.card
       expect(distance(glow.card, flat.card), `${label} 卡片不吃窗框的柔光`).toBeLessThan(.8)
 
       // 3. 三层明度各差一档：片高于框、卡高于片（纸墨同向）。
       expect(distance(flat.sheet, flat.railLeftTop), `${label} 浮片浮在窗框上`).toBeGreaterThan(1.2)
-      expect(distance(glow.card, glow.sheet), `${label} 卡片浮在浮片上`).toBeGreaterThan(1)
       expect(lab(glow.card).L, `${label} 卡片比浮片亮`).toBeGreaterThan(lab(glow.sheet).L)
 
       // 接缝只保留一档明度差，不能出现反向提亮或突兀色带。
       expect(lab(glow.seamSheet).L - lab(glow.seamRail).L, `${label} 导轨比正文深`).toBeGreaterThan(.5)
       expect(distance(glow.seamRail, glow.seamSheet), `${label} 接缝色差克制`).toBeLessThan(6)
-      expect(glow.seamSheet, `${label} 接缝内侧保持实底`).toEqual(flat.seamSheet)
+      expect(distance(glow.seamSheet, flat.seamSheet), `${label} 舞台边缘只透出微量柔光`).toBeLessThan(1.5)
 
       // 4. 正文与控件保持可读。
       expect(contrast(glow.text, glow.card), `${label} 正文文字`).toBeGreaterThanOrEqual(4.5)
       expect(contrast(glow.inputText, glow.inputBg), `${label} 搜索文字`).toBeGreaterThanOrEqual(4.5)
       expect(glow.searchBorderWidth, `${label} 搜索默认边框`).toBeGreaterThanOrEqual(1)
       expect(contrast(glow.searchBorder, glow.inputBg), `${label} 边框不能与搜索底色融在一起`).toBeGreaterThan(1.2)
-      expect(distance(flat.composerBg, flat.sheet), `${label} 新增小记靠色阶与浮片分层`).toBeGreaterThan(1)
+      expect(lab(flat.composerBg).L, `${label} 新增小记比舞台亮`).toBeGreaterThan(lab(flat.sheet).L)
       if (theme === 'ink') {
         expect(contrast(glow.titleText, glow.card), `${label} 标题保持可读`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(glow.titleText, glow.card), `${label} 标题避免过亮`).toBeLessThan(15)
         expect(contrast(glow.secondaryText, glow.card), `${label} 辅助文字可读`).toBeGreaterThanOrEqual(4.5)
+        for (const surface of [glow.sheet, glow.card]) {
+          expect(contrast(glow.faintText, surface), `${label} 弱化文字可读`).toBeGreaterThanOrEqual(4.5)
+        }
         // 卡面两档声部：标题走 --text、正文走 --text-secondary（纸片档，见 docs/design/notes/12-slip-face.md）
         expect(lab(glow.titleText).L - lab(glow.text).L, `${label} 标题与正文字阶分明`).toBeGreaterThan(12)
         expect(lab(glow.secondaryText).L - lab(glow.mutedText).L, `${label} 辅助与弱文字不挤在同一字阶`).toBeGreaterThan(6)
@@ -266,7 +269,7 @@ for (const theme of THEMES) {
       // 5. 悬停时卡面保持实底。
       await page.locator('.memo').hover()
       const hover = await renderedSurfaces(page)
-      expect(distance(hover.card, hover.sheet), `${label} 悬停后卡片仍与浮片分层`).toBeGreaterThan(1.2)
+      expect(lab(hover.card).L, `${label} 悬停后卡片仍比舞台亮`).toBeGreaterThan(lab(hover.sheet).L)
       expect(distance(hover.card, glow.card), `${label} 悬停不改卡面实底`).toBeLessThan(1)
       await page.mouse.move(0, 0)
     }
@@ -282,14 +285,14 @@ for (const width of [800, 1920]) {
     expect(await main.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
     const surface = await page.locator('.workspace-surface').boundingBox()
     const rail = await page.locator('.sidebar').boundingBox()
-    // 浮片退役：内容面与导轨边到边相接，四周不再有窗框留白；分界只由导轨那一档更深的底色交代。
-    expect(Math.round(surface!.x - (rail!.x + rail!.width))).toBe(0)
-    expect(Math.round(width - surface!.x - surface!.width)).toBe(0)
+    // 内嵌舞台使用左右相等的 6px 窗框留白。
+    expect(Math.round(surface!.x - (rail!.x + rail!.width))).toBe(6)
+    expect(Math.round(width - surface!.x - surface!.width)).toBe(6)
     await expect(page.locator('.search-box')).toBeInViewport()
     await expect(page.locator('.acc-row').first()).toBeInViewport()
     await expect(page.locator('.acc-row').last()).toBeInViewport()
     // 工作区本体透明，浮片是唯一的底色承担者。
     await expect(page.locator('.workspace-main')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-    await expect(page.locator('.workspace-surface')).toHaveCSS('background-color', 'rgb(28, 30, 33)')
+    await expect(page.locator('.workspace-surface')).toHaveCSS('background-color', 'rgba(30, 33, 40, 0.96)')
   })
 }

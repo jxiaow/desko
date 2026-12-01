@@ -274,7 +274,9 @@ test.describe('Codex 账号', () => {
     await expect(dialog).toHaveCount(0)
     await page.locator('.acc-row').first().locator('.acc-more').click()
     await page.locator('.popover .pop-item', { hasText: '导出 JSON' }).click()
+    await e2e.queueDialog(page, 'C:/exports/codex-accounts.json')
     await page.locator('.confirm-dialog').getByRole('button', { name: '确定', exact: true }).click()
+    await expectToast(page, '已保存 1 个账号的 JSON')
     expect(await e2e.count(page, 'export_codex_accounts')).toBe(1)
   })
 

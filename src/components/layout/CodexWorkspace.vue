@@ -334,9 +334,9 @@ function onDirectoryClick(event: MouseEvent) {
 #workspace-page-toolbar .page-bar > .page-lead { flex: 1 1 auto; min-width: 0; }
 #workspace-page-toolbar .page-lead > .workspace-workbar { flex: 1 1 auto; min-width: 0; height: auto; min-height: 0; margin: 0; overflow: hidden; }
 #workspace-page-toolbar .page-lead .wb-tab { height: 26px; }
-#workspace-page-toolbar .search-box { flex: 0 0 auto; width: 175px; min-width: 110px; max-width: 210px; margin-right: 6px; height: 26px; container: workspace-search / inline-size; }
-#workspace-page-toolbar .search-box input { font-size: 11.5px; }
-#workspace-page-toolbar :is(.btn-primary, .btn-secondary) { font-size: 11.5px; height: 26px; border-radius: 6px; }
+#workspace-page-toolbar .search-box { flex: 0 0 auto; width: var(--workspace-search-width); min-width: 110px; max-width: 210px; margin-right: 6px; height: 26px; container: workspace-search / inline-size; }
+#workspace-page-toolbar .search-box input { font-size: var(--text-xs); }
+#workspace-page-toolbar :is(.btn-primary, .btn-secondary) { font-size: var(--text-xs); height: var(--workspace-button-height); border-radius: var(--radius-sm); }
 /* 动作组在页头里不再吃 auto 外边距：搜索框自己撑开，两组之间保持轻柔呼吸 */
 #workspace-page-toolbar .page-actions { margin-left: 0; flex-shrink: 0; gap: 4px; }
 /* Codex 页头的搜索与动作同为一条动作带：搜索在左、页级动作在右，全部压在页签同一排。
@@ -379,12 +379,6 @@ function onDirectoryClick(event: MouseEvent) {
 #workspace-page-toolbar .btn-secondary:active:not(:disabled) { transform: none; }
 #workspace-page-toolbar .btn-secondary.active { background: var(--accent-soft); border-color: transparent; color: var(--text-brand); }
 
-/* 最小桌面窗（800，页头带实测 648）先收搜索框：一排要装视图页签＋标签＋搜索＋工具钮，
-   搜索框是这排里唯一少几个字也不影响识别的件。默认 1040 窗口的页头带是 768，
-   这一档必须留在 768 以下——不然常见的窗口白白丢掉搜索快捷键，还被判成回归。 */
-@container workspace-toolbar (max-width: 700px) {
-  #workspace-page-toolbar .search-box { width: 200px; }
-}
 /* 按实际可用宽度收紧间距，兼顾目录、Web 状态与云同步同时出现。 */
 @container workspace-toolbar (max-width: 400px) {
   #workspace-page-toolbar .page-actions { gap: 4px; }
@@ -392,7 +386,7 @@ function onDirectoryClick(event: MouseEvent) {
   #workspace-page-toolbar .bar-div { margin-inline: 2px; }
 }
 /* 输入区变窄后优先保留搜索文字；快捷键仍然可用。 */
-@container workspace-search (max-width: 180px) {
+@container workspace-search (max-width: 160px) {
   #workspace-page-toolbar .search-kbd { display: none; }
 }
 
@@ -403,7 +397,7 @@ function onDirectoryClick(event: MouseEvent) {
   --bg-surface: var(--bg-card);
   --bg-surface-hover: color-mix(in srgb, var(--text) 7%, var(--bg-card));
   border-color: var(--border-card);
-  border-radius: 8px;
+  border-radius: var(--radius-slip);
   box-shadow: var(--shadow-card-rest);
 }
 /* 小记卡片与便签条：Windows 11 Fluent 规范实体卡片与精致微投影 */
@@ -492,7 +486,6 @@ function onDirectoryClick(event: MouseEvent) {
 }
 .app-root.codex-layout .workspace-main :is(.grid-card, .mfa-card, .rcard, .tn-card, .clean-group-card, .drop-card, .rowlist):hover:where(:not(.selected):not(.is-sel):not(.picked):not(.editing):not(:focus-visible)):not(.empty-state) {
   border-color: var(--card-line-hover);
-  box-shadow: var(--shadow-card-hover);
 }
 /* 各模块的列表统一中性悬停，分组列表只反馈指针所在的行；独立卡片（.rcard）悬停保持纯净底色、仅高亮边框 */
 .codex-layout .workspace-main :is(.grp-head, .usg-model-row, .url-row, .dir-row, .svc-row, .tn-add) {

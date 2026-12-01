@@ -7,7 +7,7 @@ withDefaults(defineProps<{ scope?: 'sessions' | 'usage' }>(), { scope: 'usage' }
   <details class="usage-notes">
     <summary><AppIcon name="info" :size="13" />统计说明<AppIcon class="notes-caret" name="chevDown" :size="12" /></summary>
     <div class="notes-body">
-      <p v-if="scope === 'sessions'">仅统计默认目录中筛选的会话，不含回收站。其他目录及 WSL 请查看「用量」页。</p>
+      <p v-if="scope === 'sessions'">统计当前筛选的默认目录及 WSL 会话，不含回收站。其他统计目录请查看「用量」页。</p>
       <p v-else>统计默认目录、启用自动统计的 WSL 及手动添加的目录，不含回收站。</p>
       <p>输入含缓存，输出含推理。请求数按 Token 增量记录估算，不含未记录用量的请求。</p>
       <p>完整日志副本会去重；截断或重放的历史可能重复计数，缺失日志无法补全。</p>

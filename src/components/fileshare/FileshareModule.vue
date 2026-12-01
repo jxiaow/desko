@@ -767,6 +767,11 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
   font: var(--text-sm)/1.55 var(--font-ui);
   resize: vertical;
 }
+.lan-page .transfer-text-input:focus,
+.lan-page .transfer-text-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .transfer-text-input::placeholder { color: var(--text-muted); }
 .transfer-composer-bar {
   display: grid;

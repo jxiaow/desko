@@ -165,7 +165,7 @@ function pct(part: number, whole: number): number {
                   <tr v-for="s in modelSessions(m.key)" :key="s.key" :data-session="s.key">
                     <th scope="row" class="usg-session">
                       <button class="usg-session-title usg-session-open" type="button" :aria-label="`查看会话：${s.label}`" title="查看会话详情" @click="emit('openSession', s.key)">{{ s.label }}</button>
-                      <span class="usg-session-meta">{{ s.cwd || '未知目录' }}</span>
+                      <span class="usg-session-meta"><span v-if="s.wsl" class="badge off">WSL</span> {{ s.cwd || '未知目录' }}</span>
                       <span class="usg-session-meta">最近使用 {{ sessionTime(s.lastUsedAt) }}</span>
                       <button v-if="s.label !== s.key" class="usg-session-copy" type="button" :title="s.key" :aria-label="`复制会话 ID：${s.key}`" @click="copySessionId(s.key)">{{ shortSessionId(s.key) }}<AppIcon name="copy" :size="13" /></button>
                     </th>

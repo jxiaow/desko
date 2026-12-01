@@ -48,7 +48,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
           </div>
           <template v-if="labelsVisible">
             <span class="nav-text">{{ m.title }}</span>
-            <span v-if="m.count?.()" class="nav-count" aria-hidden="true">{{ m.count() }}</span>
+            <span v-if="route.path !== modulePath(m.id) && m.count?.()" class="nav-count" aria-hidden="true">{{ m.count() }}</span>
           </template>
         </router-link>
       </div>
@@ -102,8 +102,8 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   display: block;
   padding: 8px 10px 4px;
   color: var(--text-faint, #98a2b3);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
   line-height: 16px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -165,6 +165,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   border-radius: 2px;
   background: var(--accent);
 }
+:is(.nav-item, .foot-item).active :is(.nav-text, .foot-text) { font-weight: 600; color: var(--accent); }
 :is(.nav-item, .foot-item).active :is(.nav-text, .foot-text) { font-weight: 600; color: var(--accent); }
 .nav-item.active .nav-count {
   color: var(--accent);

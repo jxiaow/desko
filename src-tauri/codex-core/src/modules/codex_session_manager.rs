@@ -1,7 +1,6 @@
 // Codex 会话列表、token 统计与回收站：desko 切片。
-// 上游 codex_session_manager.rs(3834 行) 的读侧可达闭包逐条照搬，唯一改写点是 collect_instances()，
-// 换成 desko 侧默认实例注入（不读 instance store）。写侧只落回收站一簇（trash/restore/delete/empty +
-// 索引回写），并去掉官方 app-server 那一步——desko 的 codex_official_app_server 是裁剪桩。
+// 读侧使用 desko 的默认目录和 WSL 来源。回收站操作只处理默认目录，
+// 并通过本地索引回写同步官方会话目录。
 // 导入导出簇（zip）不落地。详见 docs/design/codex/07-session-list-port.md §4 与 08 §7。
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -66,6 +65,7 @@ pub struct CodexSessionLocation {
     pub instance_id: String,
     pub instance_name: String,
     pub running: bool,
+    pub wsl: bool,
 }
 
 
@@ -214,7 +214,7 @@ pub fn list_sessions_across_instances(
         title_query: normalize_search_query(title_query),
         content_query: normalize_content_search_query(content_query),
     };
-    let instances = collect_instances()?;
+    let instances = collect_read_instances()?;
     let process_entries = modules::process::collect_codex_process_entries();
     let mut session_map = HashMap::<String, CodexSessionRecord>::new();
     let has_search_filter = filter.title_query.is_some() || filter.content_query.is_some();
@@ -222,10 +222,11 @@ pub fn list_sessions_across_instances(
 
     for instance in &instances {
         let running = is_instance_running(instance, &process_entries);
-        for snapshot in load_thread_snapshots(instance)? {
+        let wsl = modules::codex_session_wsl::is_wsl_path(&instance.data_dir);
+        for snapshot in load_read_snapshots(instance)? {
             if !has_search_filter
                 || matched_session_ids.contains(&snapshot.id)
-                || matches_session_search_filter(&snapshot, &filter)?
+                || reading_optional_instance(instance, matches_session_search_filter(&snapshot, &filter))?
             {
                 matched_session_ids.insert(snapshot.id.clone());
             }
@@ -261,6 +262,7 @@ pub fn list_sessions_across_instances(
                 instance_id: instance.id.clone(),
                 instance_name: instance.name.clone(),
                 running,
+                wsl,
             });
             entry.location_count = entry.locations.len();
         }
@@ -448,21 +450,29 @@ pub fn get_session_token_stats_across_instances(
         return Ok(Vec::new());
     }
 
-    let instances = collect_instances()?;
+    let instances = collect_read_instances()?;
     let pricing = usage_pricing::snapshot();
     let mut stats_by_session_id = HashMap::<String, CodexSessionTokenStats>::new();
     let mut seen_events = HashMap::new();
     let mut missing_price = false;
 
     for instance in &instances {
-        for path in usage_rollout_files_in_dirs(std::slice::from_ref(&instance.data_dir))? {
-            let Some(id) = read_rollout_session_meta(&path)?.as_ref().and_then(session_meta_id) else {
+        let paths = reading_optional_instance(
+            instance,
+            usage_rollout_files_in_dirs(std::slice::from_ref(&instance.data_dir)),
+        )?;
+        for path in paths {
+            let meta = reading_optional_instance(instance, read_rollout_session_meta(&path))?;
+            let Some(id) = meta.as_ref().and_then(session_meta_id) else {
                 continue;
             };
             if !requested_ids.contains(&id) {
                 continue;
             }
-            let entry = unique_usage_events(load_usage_events(&path)?, &mut seen_events);
+            let Some(entry) = reading_optional_instance(instance, load_usage_events(&path).map(Some))? else {
+                continue;
+            };
+            let entry = unique_usage_events(entry, &mut seen_events);
             if entry.events.is_empty() {
                 continue;
             }
@@ -568,6 +578,7 @@ pub struct CodexUsageSession {
     pub usage: CodexUsageBucket,
     pub cwd: String,
     pub last_used_at: i64,
+    pub wsl: bool,
 }
 
 /// 一条 `token_count` 快照差出来的本轮用量；模型存下标，免得每份缓存都复制一遍字符串
@@ -1078,6 +1089,7 @@ fn query_session_usage_windows_with_config(
                     let latest = latest_by_model.entry(model).or_insert(event.timestamp);
                     *latest = (*latest).max(event.timestamp);
                 }
+                let wsl = modules::codex_session_wsl::is_wsl_path(data_dir);
                 for (model, bucket) in file_models {
                     merge_usage_bucket(
                         by_model
@@ -1097,7 +1109,9 @@ fn query_session_usage_windows_with_config(
                             usage: new_bucket(session_id.clone(), title.clone()),
                             cwd: entry.cwd.clone(),
                             last_used_at,
+                            wsl: false,
                         });
+                    session.wsl |= wsl;
                     session.last_used_at = session.last_used_at.max(last_used_at);
                     merge_usage_bucket(&mut session.usage, &bucket);
                 }
@@ -1320,6 +1334,53 @@ fn collect_instances() -> Result<Vec<CodexSyncInstance>, String> {
     }])
 }
 
+
+fn collect_read_instances() -> Result<Vec<CodexSyncInstance>, String> {
+    use modules::codex_session_wsl::{discover_usage_dirs, is_wsl_path, path_key};
+
+    let mut instances = collect_instances()?;
+    if !cfg!(windows) {
+        return Ok(instances);
+    }
+    let config = modules::config::get_user_config();
+    let mut dirs: Vec<_> = config.codex_usage_extra_dirs.iter()
+        .map(PathBuf::from)
+        .filter(|path| is_wsl_path(path))
+        .collect();
+    if config.codex_usage_auto_wsl {
+        dirs.extend(discover_usage_dirs());
+    }
+    let mut seen = HashSet::from([path_key(&instances[0].data_dir)]);
+    for data_dir in dirs {
+        let key = path_key(&data_dir);
+        if seen.insert(key.clone()) {
+            instances.push(CodexSyncInstance {
+                id: key.to_string_lossy().into_owned(),
+                name: "WSL".to_string(),
+                data_dir,
+                last_pid: None,
+            });
+        }
+    }
+    Ok(instances)
+}
+
+fn reading_optional_instance<T: Default>(
+    instance: &CodexSyncInstance,
+    result: Result<T, String>,
+) -> Result<T, String> {
+    match result {
+        Err(error) if instance.id != DEFAULT_INSTANCE_ID => {
+            modules::logger::log_warn(&format!("跳过无法读取的 WSL 会话目录: {}", error));
+            Ok(T::default())
+        }
+        result => result,
+    }
+}
+
+fn load_read_snapshots(instance: &CodexSyncInstance) -> Result<Vec<ThreadSnapshot>, String> {
+    reading_optional_instance(instance, load_thread_snapshots(instance))
+}
 
 fn system_time_from_unix_seconds(value: Option<i64>) -> Option<SystemTime> {
     let seconds = value?;
@@ -2020,8 +2081,8 @@ pub fn resolve_session_rollout_path(session_id: String) -> Result<PathBuf, Strin
         return Err(String::from("请选择一条会话"));
     }
     let mut best_snapshot: Option<ThreadSnapshot> = None;
-    for instance in &collect_instances()? {
-        for snapshot in load_thread_snapshots(instance)? {
+    for instance in &collect_read_instances()? {
+        for snapshot in load_read_snapshots(instance)? {
             if snapshot.id != session_id {
                 continue;
             }

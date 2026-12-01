@@ -259,7 +259,7 @@ onUnmounted(() => {
 /* 标题栏这一行：左端整段留给拖窗，页名与条数压在正文那条阅读列的左缘上，
    页级动作仍住内容区页头，不搬上来。 */
 .titlebar-crumb { min-width: 0; font-size: var(--text-sm); font-weight: 600; line-height: 20px; color: var(--text); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.titlebar-count { flex: 0 0 auto; margin-left: 8px; font-size: 11px; line-height: 16px; font-weight: 500; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.titlebar-count { flex: 0 0 auto; margin-left: 8px; font-size: var(--text-xs); line-height: 16px; font-weight: 500; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .titlebar-outer .sidebar-toggle {
   position: absolute;
   left: calc(-1 * var(--workspace-content-padding) - var(--sheet-inset-left) + 4px);

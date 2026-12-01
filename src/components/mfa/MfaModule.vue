@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog'
 import jsQR from 'jsqr'
 import { mfaApi, type MfaCode } from '../../services/api/mfa'
-import { avatarLetter } from '../../utils/avatar'
+import { avatarHue, avatarLetter } from '../../utils/avatar'
 import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
@@ -23,7 +23,7 @@ const workspaceLayout = useWorkspaceLayout()
 const confirmStore = useConfirmStore()
 const webRuntime = isWebRuntime()
 
-/* 档面取发行方首字，与收藏/文件身份档同一配方（utils/avatar），24px 档只放得下一枚 */
+/* 档面取发行方首字，淡染色由发行方与账号共同决定。 */
 
 const codes = ref<MfaCode[]>([])
 const loading = ref(true)
@@ -311,7 +311,7 @@ watchEffect(() => {
       >
         <!-- 服务和账号分行，长账号不挤占服务名称。 -->
         <div class="card-top">
-          <span class="mfa-tile grid-slot" aria-hidden="true">{{ avatarLetter(c.issuer || c.label) }}</span>
+          <span class="mfa-tile grid-slot" :style="{ '--gc-hue': avatarHue([c.issuer, c.label].filter(Boolean).join(':')) }" aria-hidden="true">{{ avatarLetter(c.issuer || c.label) }}</span>
           <span class="card-identity">
           <span class="card-issuer" :title="c.issuer || c.label">{{ c.issuer || c.label }}</span>
           <span v-if="c.issuer && c.label" class="card-label" :title="c.label">{{ c.label }}</span>
@@ -454,15 +454,18 @@ watchEffect(() => {
 
 /* 服务名称在上，账号在下；头像、文字与删除按钮各占独立位置。 */
 .card-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
- .card-identity { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.card-identity { display: grid; gap: 4px; flex: 1; min-width: 0; }
 .mfa-card .grid-slot { width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; font-size: var(--text-sm); }
-.mfa-tile { font-weight: 600; letter-spacing: 0.02em; }
+.mfa-tile {
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+}
 .card-issuer {
   flex: 0 1 auto;
   min-width: 0;
   font-size: var(--text-base);
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -471,7 +474,7 @@ watchEffect(() => {
   flex: 1 1 auto;
   min-width: 0;
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -484,13 +487,13 @@ html.hover-suppressed .mfa-card:hover .card-del { opacity: 0; }
 .card-code-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; }
 .card-code {
   font-family: var(--font-mono);
-  font-size: 26px;
+  font-size: var(--text-2xl);
   line-height: 36px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   letter-spacing: 0.06em;
-  color: var(--text-secondary);
+  color: var(--text);
   border-radius: var(--radius-sm);
 }
 /* 复制反馈：码区整块翻成「已复制」，1.2s 后转回——回执落在结果本身上 */

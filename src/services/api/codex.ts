@@ -127,11 +127,12 @@ export interface FileImportResult {
   failed: { email: string; error: string }[]
 }
 
-/** 会话属于哪个 Codex 实例。desko 只有官方默认目录一份，running 恒 false（进程探针是桩） */
+/** 会话属于哪个 Codex 实例。包含默认目录和已发现的 WSL 来源 */
 export interface CodexSessionLocation {
   instanceId: string
   instanceName: string
   running: boolean
+  wsl?: boolean
 }
 
 /** codex_list_sessions_across_instances 的单条（后端 rename_all = "camelCase"） */
@@ -182,6 +183,7 @@ export interface CodexUsageBucket {
 export interface CodexUsageSession extends CodexUsageBucket {
   cwd: string
   lastUsedAt: number
+  wsl?: boolean
 }
 
 /** 窗口内的总量；Token、请求数与估算金额与会话统计同源。 */

@@ -83,7 +83,6 @@ const discard = () => {
 }
 .composer:hover {
   border-color: var(--card-line-hover);
-  box-shadow: var(--shadow-card-hover);
 }
 /* 焦点态：纤细 1px 微边框，无外散粗环 */
 .composer:focus-within {
@@ -99,7 +98,7 @@ const discard = () => {
   padding: 4px 12px 6px;
   border-top: 0;
 }
-.composer-hint { font-size: 11px; color: var(--text-faint); margin-left: var(--space-1); }
+.composer-hint { font-size: var(--text-xs); color: var(--text-faint); margin-left: var(--space-1); }
 /* 快捷键提示只是提示，不是键帽收藏：去掉立体底与加粗下边框，留字即可。
    书写卡里已经有三个实底控件（图片 / 全屏 / 保存），再叠两枚键帽就变工具箱。 */
 .composer-hint .kbd {

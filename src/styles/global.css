@@ -2693,7 +2693,7 @@ button, input, select, textarea {
 /* 分类淡染：favicon 到货前/抓不到时的字母兜底按分类 hue 上一点色（13% 底 + 色字），
    --gc-hue 由页面按分类哈希给（收藏页）；到货后走 .grid-slot--icon 的中性/亮底，未分类走基色档。
    字色在色相上掺 35% 墨：纯色字压同色淡底最低只有 2.98:1，掺墨后回 4.5 以上。 */
-.grid-card .grid-slot--hue {
+:is(.grid-card .grid-slot--hue, .mfa-tile) {
   background: color-mix(in srgb, var(--gc-hue) 13%, var(--bg-surface));
   color: color-mix(in srgb, var(--gc-hue) 65%, var(--text));
 }

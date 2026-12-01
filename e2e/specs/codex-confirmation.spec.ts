@@ -34,7 +34,7 @@ test('API Key 账号没有不适用的刷新登录令牌入口', async ({ page }
 })
 
 
-test('导出完整凭据需要确认，取消不会读取凭据或覆盖剪贴板', async ({ page }) => {
+test('导出凭据为 JSON 文件，取消确认或保存均不会读取凭据', async ({ page }) => {
   await bootUnlocked(page, {
     settings: { codex_enabled: 'true' },
     codex: { accounts: [{ email: 'export@example.invalid' }] },
@@ -53,6 +53,19 @@ test('导出完整凭据需要确认，取消不会读取凭据或覆盖剪贴�
   expect(await e2e.count(page, 'export_codex_accounts')).toBe(0)
   await openExport()
   await confirm.getByRole('button', { name: '确定', exact: true }).click()
-  await expectToast(page, '已复制 1 个账号的 JSON')
+  await expect.poll(() => e2e.count(page, 'dialog:save')).toBe(1)
+  expect(await e2e.count(page, 'export_codex_accounts')).toBe(0)
+  expect(await e2e.count(page, 'fs:writeFile')).toBe(0)
+
+  const path = 'C:/exports/codex-accounts.json'
+  await e2e.queueDialog(page, path)
+  await openExport()
+  await confirm.getByRole('button', { name: '确定', exact: true }).click()
+  await expectToast(page, '已保存 1 个账号的 JSON')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('keep-clipboard')
+  const write = await page.evaluate(() => window.__E2E__!.invocations.find(call => call.cmd === 'fs:writeFile')!.args)
+  expect(write.path).toBe(path)
+  const accounts = JSON.parse(new TextDecoder().decode(Uint8Array.from(write.bytes as number[])))
+  expect(accounts).toEqual([expect.objectContaining({ email: 'export@example.invalid' })])
   expect(await e2e.count(page, 'export_codex_accounts')).toBe(1)
 })

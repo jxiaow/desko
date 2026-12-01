@@ -476,22 +476,14 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
   box-shadow: var(--shadow-card-rest);
   container-type: inline-size;
   container-name: slip;
-  transition: box-shadow var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  transition: box-shadow var(--transition-fast), border-color var(--transition-fast);
   cursor: pointer;
 }
 /* 浅色卡片标题用柔和深灰，层次仍由字号与字重承担。 */
 :global(:root[data-base="light"]) .memo {
   --memo-title-color: var(--text);
 }
-/* 轻盈微抬升悬停动效 */
-.memo:hover {
-  border-color: var(--card-line-hover);
-  box-shadow: var(--shadow-card-hover);
-  transform: translateY(-1.5px);
-}
-.memo:active {
-  transform: translateY(0);
-}
+.memo:hover { border-color: var(--card-line-hover); }
 /* 置顶便签左侧微光呼吸带 */
 .memo.pinned {
   border-left: 3px solid var(--accent);

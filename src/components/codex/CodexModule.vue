@@ -329,14 +329,34 @@ function exportJson(ids: string[]) {
   const scope = offScreenSentence(selectedIds)
   confirmStore.showConfirm(
     '导出账号凭据',
-    `将 ${selectedIds.length} 个账号的凭据复制到剪贴板，可能含令牌、API Key 和私密资料。其他应用可能读取，请勿分享。${scope}继续导出？`,
+    `将 ${selectedIds.length} 个账号的凭据保存为 JSON 文件，可能含令牌、API Key 和私密资料。请妥善保管。${scope}继续导出？`,
     async () => {
       if (!active) return
       try {
+        const filename = 'codex-accounts.json'
+        const web = isWebRuntime()
+        const path = web ? null : await (await import('@tauri-apps/plugin-dialog')).save({
+          defaultPath: filename,
+          filters: [{ name: 'JSON 文件', extensions: ['json'] }],
+        })
+        if (!active || (!web && !path)) return
         const json = await codexApi.exportJson(selectedIds)
         if (!active) return
-        await writeClipboardText(json)
-        if (active) toastStore.showToast(`已复制 ${selectedIds.length} 个账号的 JSON`)
+        if (path) {
+          const { writeFile } = await import('@tauri-apps/plugin-fs')
+          if (!active) return
+          await writeFile(path, new TextEncoder().encode(json))
+        } else {
+          const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+          const link = document.createElement('a')
+          link.href = url
+          link.download = filename
+          document.body.append(link)
+          link.click()
+          link.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 60_000)
+        }
+        if (active) toastStore.showToast(web ? '账号 JSON 已开始下载' : `已保存 ${selectedIds.length} 个账号的 JSON`)
       } catch (e) {
         if (active) toastStore.showToast(errText(e), 'error')
       }

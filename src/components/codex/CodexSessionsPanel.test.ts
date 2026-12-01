@@ -25,6 +25,24 @@ describe('会话分组与重要操作生命周期', () => {
     vi.mocked(codexApi.listSessions).mockResolvedValue([session])
   })
 
+  it('在会话列表标记 WSL 来源并提供文件查看', async () => {
+    const wslSession = {
+      ...session, sessionId: 'wsl-session', title: 'WSL session',
+      locations: [{ instanceId: 'ubuntu', instanceName: 'WSL', running: false, wsl: true }],
+    }
+    sessions.value = [session, wslSession]
+    vi.mocked(codexApi.listSessions).mockResolvedValue([session, wslSession])
+    vi.mocked(codexApi.sessionTokenStats).mockResolvedValue([])
+    const wrapper = mount(CodexSessionsPanel, { global: { stubs: { teleport: true } } })
+    await flushPromises()
+    expect(wrapper.get('[data-sid="wsl-session"] .sess-source').text()).toBe('WSL')
+    expect(wrapper.get('[data-sid="synthetic-session"]').find('.sess-source').exists()).toBe(false)
+    await wrapper.get('[data-sid="wsl-session"]').trigger('click')
+    expect(wrapper.get('.sess-acts').text()).toContain('打开会话文件')
+    expect(wrapper.find('.trash-btn').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('首次加载使用完整列表骨架，不提前显示空目录', async () => {
     sessions.value = []
     sessionsLoaded.value = false

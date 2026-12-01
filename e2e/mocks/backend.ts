@@ -201,6 +201,7 @@ export interface E2EConfig {
     /** 官方会话目录的只读快照：cwd 决定分组，projectName 缺省时前端回退目录末段 */
     sessions?: {
       sessionId: string
+      wsl?: boolean
       title?: string
       content?: string
       cwd: string
@@ -495,6 +496,7 @@ interface ProfileRecord {
 /** 官方会话目录里的一条：token 各位不在列表 wire 上，只有统计命令给 */
 interface CodexSessionSeed {
   sessionId: string
+  wsl?: boolean
   title: string
   content: string
   cwd: string
@@ -938,6 +940,7 @@ class MockBackend {
       state.codex.switchUx = switchUxState(config.codex.switchUx)
       state.codex.sessions = (config.codex.sessions ?? []).map((s, i, arr) => ({
         sessionId: s.sessionId,
+        wsl: s.wsl,
         title: s.title ?? '',
         content: s.content ?? '',
         cwd: s.cwd,
@@ -3369,7 +3372,9 @@ class MockBackend {
           projectName: s.projectName,
           updatedAt: s.updatedAt,
           locationCount: 1,
-          locations: [{ instanceId: '__default__', instanceName: '默认实例', running: false }],
+          locations: [s.wsl
+            ? { instanceId: 'wsl-demo', instanceName: 'WSL', running: false, wsl: true }
+            : { instanceId: '__default__', instanceName: '默认实例', running: false }],
           sessionKind: s.sessionKind,
         }))
     },
@@ -3435,7 +3440,7 @@ class MockBackend {
         const byDay = new Map<string, Bucket>()
         const byHour = new Map<number, Bucket>()
         const byModel = new Map<string, Bucket>()
-        const modelSessions: Record<string, (Bucket & { cwd: string; lastUsedAt: number })[]> = {}
+        const modelSessions: Record<string, (Bucket & { cwd: string; lastUsedAt: number; wsl?: boolean })[]> = {}
         const inWindow = this.state.codex.sessions.filter((s) => s.updatedAt >= from && s.updatedAt < to)
         for (const s of inWindow) {
           const dk = dayKey(s.updatedAt)
@@ -3456,7 +3461,7 @@ class MockBackend {
           const session = newBucket(s.sessionId)
           session.label = s.title || s.sessionId
           add(session, s)
-          ;(modelSessions[s.model] ??= []).push({ ...session, cwd: s.cwd, lastUsedAt: s.updatedAt })
+          ;(modelSessions[s.model] ??= []).push({ ...session, cwd: s.cwd, lastUsedAt: s.updatedAt, wsl: s.wsl })
         }
         const totals = {
           ...inWindow.reduce(
@@ -3782,9 +3787,9 @@ class MockBackend {
     },
 
     export_codex_accounts: ({ accountIds }) =>
-      JSON.stringify({
-        accounts: this.state.codex.accounts.filter((a) => (accountIds as string[]).includes(a.id)).map((a) => ({ email: a.email, tokens: { access_token: 'at-e2e' } })),
-      }),
+      JSON.stringify(this.state.codex.accounts
+        .filter((a) => (accountIds as string[]).includes(a.id))
+        .map((a) => ({ email: a.email, tokens: { access_token: 'at-e2e' } }))),
 
     import_codex_from_local: () => {
       const rec = this.codexPush('local@e2e.dev', { plan_type: 'plus' })

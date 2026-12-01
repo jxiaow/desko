@@ -270,7 +270,7 @@ if (!isWebRuntime()) {
         <div class="setting-item codex-wsl-setting">
           <div class="setting-info">
             <span class="setting-name">自动统计 WSL 会话</span>
-            <span class="setting-desc">统计运行中 WSL 的用户和 root 目录下的 .codex 会话</span>
+            <span class="setting-desc">自动发现运行中 WSL 的用户和 root 目录下的 .codex 会话，并显示在「会话」和「用量」中</span>
           </div>
           <label class="switch">
             <input type="checkbox" role="switch" aria-label="自动统计 WSL 会话" :checked="autoWsl" :disabled="!dirsReady || wslSaving" @change="toggleAutoWsl" />

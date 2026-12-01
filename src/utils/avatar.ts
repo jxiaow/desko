@@ -11,3 +11,12 @@ export const avatarLetter = (category?: string | null): string => {
   const c = (category || '').trim()
   return c ? c[0].toUpperCase() : UNGROUPED
 }
+
+/** 按身份稳定分配已有分类色，列表排序和筛选不会改变颜色。 */
+export function avatarHue(identity?: string | null): string {
+  const value = (identity || '').trim()
+  if (!value) return 'var(--text-faint)'
+  let hash = 0
+  for (const char of value) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return `var(--cat-${hash % 6 + 1})`
+}

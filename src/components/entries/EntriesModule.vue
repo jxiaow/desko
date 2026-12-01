@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import type { Entry, Tab } from '../../types'
 import { splitUrlHostPath } from '../../utils/format'
-import { avatarLetter } from '../../utils/avatar'
+import { avatarHue, avatarLetter } from '../../utils/avatar'
 import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { faviconSrcFor } from '../../services/favicon'
 import { useGridKeys } from '../../composables/useGridKeys'
@@ -82,18 +82,10 @@ const favOf = (item: Entry) => faviconSrcFor(item.url)
 
 /** 分类淡染：把 category 稳定哈希到六桶 hue（--cat-1..6），只用于字母兜底块。
    favicon 到货时档面改走中性亮底，右侧分类始终只显示文字。 */
-const CAT_HUES = ['--cat-1', '--cat-2', '--cat-3', '--cat-4', '--cat-5', '--cat-6']
 const hasCat = (item: Entry) => !!(item.category || '').trim()
-const hueOf = (category?: string | null): string => {
-  const c = (category || '').trim()
-  if (!c) return 'var(--text-faint)'
-  let h = 0
-  for (const ch of c) h = (h * 31 + ch.codePointAt(0)!) >>> 0
-  return `var(${CAT_HUES[h % CAT_HUES.length]})`
-}
 /** 未分类没有色相可表，压成灰淡染底反而把字母吃掉，落回中性字母档 */
 const slotClass = (item: Entry) => (favOf(item) ? 'grid-slot--icon' : hasCat(item) ? 'grid-slot--hue' : undefined)
-const slotStyle = (item: Entry) => (!favOf(item) && hasCat(item) ? { '--gc-hue': hueOf(item.category) } : undefined)
+const slotStyle = (item: Entry) => (!favOf(item) && hasCat(item) ? { '--gc-hue': avatarHue(item.category) } : undefined)
 
 /* ── 分类标签：页级工作栏常驻项按实测宽度收口，放不下的整枚收进可搜索的「更多」；
    当前分类被收起时顶替末位常驻格，行内始终看得见选中的是谁。 ── */

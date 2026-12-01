@@ -6,7 +6,7 @@ import AppIcon from '../shared/AppIcon.vue'
 defineProps<{
   session: CodexSessionRecord; updatedLabel: string
   stats?: CodexSessionTokenStats; facts: Array<[string, number]>
-  ready: boolean; loading: boolean; busy: boolean; webRuntime: boolean
+  ready: boolean; loading: boolean; busy: boolean; webRuntime: boolean; canTrash: boolean
 }>()
 const emit = defineEmits<{
   copy: [value: string, label: string]; location: []; file: []; trash: []
@@ -64,6 +64,7 @@ const num = (value: number) => value.toLocaleString()
                   <AppIcon name="file" :size="13" />{{ webRuntime ? '查看会话文件' : '打开会话文件' }}
                 </button>
                 <button
+                  v-if="canTrash"
                   class="action-btn danger trash-btn"
                   type="button"
                   :disabled="busy"
