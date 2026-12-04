@@ -20,7 +20,7 @@ function scrollToTop(event: MouseEvent) {
     const editor = target.isContentEditable ? target : target.querySelector<HTMLElement>('[contenteditable="true"]')
     editor?.focus({ preventScroll: true })
   }
-  target.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  target.scrollTo({ top: 0, behavior: 'instant' })
 }
 </script>
 

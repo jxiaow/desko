@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import type { CodexSessionUsageReport } from './api/codex'
 import {
   codexApi,
@@ -19,6 +19,7 @@ import { settingsApi } from './api/settings'
 import { isWebRuntime } from './runtime'
 import { useToastStore } from '../stores/toast'
 import { codexQuotaRemaining } from '../utils/codexAccounts'
+import { codexQuotaTrendReadings } from '../utils/codexQuota'
 import { codexWslFailure } from '../utils/codexWsl'
 import { localDayKey, usageWindowFrom, type UsageRange } from '../utils/codexUsage'
 export type { UsageRange } from '../utils/codexUsage'
@@ -42,6 +43,81 @@ export async function loadStoragePaths(): Promise<void> {
 
 /** 账号列表单例：模块页与添加/编辑弹窗共用，一次落盘全站即时刷新 */
 export const accounts = ref<CodexAccount[]>([])
+type QuotaSample = { remaining: number; updatedAt: number | null }
+const QUOTA_TREND_STORAGE_KEY = 'desko.codex.quotaTrend.v1'
+const QUOTA_TREND_MAX_SAMPLES = 24
+
+function loadPersistedTrend(): Map<string, Map<string, QuotaSample[]>> {
+  const result = new Map<string, Map<string, QuotaSample[]>>()
+  try {
+    if (typeof localStorage === 'undefined') return result
+    const raw = localStorage.getItem(QUOTA_TREND_STORAGE_KEY)
+    if (!raw) return result
+    const parsed = JSON.parse(raw) as Record<string, Record<string, QuotaSample[]>>
+    if (!parsed || typeof parsed !== 'object') return result
+    for (const [accountId, seriesObj] of Object.entries(parsed)) {
+      if (!seriesObj || typeof seriesObj !== 'object') continue
+      const series = new Map<string, QuotaSample[]>()
+      for (const [key, list] of Object.entries(seriesObj)) {
+        if (!Array.isArray(list)) continue
+        const valid = list
+          .filter((item): item is QuotaSample =>
+            !!item && typeof item.remaining === 'number' && Number.isFinite(item.remaining))
+          .slice(-QUOTA_TREND_MAX_SAMPLES)
+        if (valid.length) series.set(key, valid)
+      }
+      if (series.size) result.set(accountId, series)
+    }
+  } catch { /* 忽略损坏或不可用的本地缓存 */ }
+  return result
+}
+
+function savePersistedTrend(data: Map<string, Map<string, QuotaSample[]>>) {
+  try {
+    if (typeof localStorage === 'undefined') return
+    const plain: Record<string, Record<string, QuotaSample[]>> = {}
+    for (const [accountId, series] of data.entries()) {
+      const seriesObj: Record<string, QuotaSample[]> = {}
+      for (const [key, list] of series.entries()) {
+        if (list.length) seriesObj[key] = list.slice(-QUOTA_TREND_MAX_SAMPLES)
+      }
+      if (Object.keys(seriesObj).length) plain[accountId] = seriesObj
+    }
+    localStorage.setItem(QUOTA_TREND_STORAGE_KEY, JSON.stringify(plain))
+  } catch { /* 存储配额满或禁用时静默跳过 */ }
+}
+
+export const quotaTrendSamples = shallowRef(new Map<string, Map<string, QuotaSample[]>>())
+
+// 离开模块后配额仍可能刷新；持久化最近 24 个采样点，锁定清空账号时仅清内存，解锁后自动恢复。
+watch(accounts, list => {
+  if (!list.length) {
+    quotaTrendSamples.value = new Map()
+    return
+  }
+  const persisted = quotaTrendSamples.value.size ? null : loadPersistedTrend()
+  const next = new Map<string, Map<string, QuotaSample[]>>()
+  for (const account of list) {
+    const existing = quotaTrendSamples.value.get(account.id) ?? persisted?.get(account.id)
+    const series = new Map(existing)
+    for (const reading of codexQuotaTrendReadings(account)) {
+      const samples = series.get(reading.key) ?? []
+      const sample = { remaining: reading.percentage, updatedAt: account.usage_updated_at ?? null }
+      const last = samples[samples.length - 1]
+      if (last?.remaining === sample.remaining && last.updatedAt === sample.updatedAt) continue
+      // 配额连续持平时保留首尾，连续相同的读数不会过早挤掉此前的下降或重置。
+      const unchanged = last?.remaining === sample.remaining && samples[samples.length - 2]?.remaining === sample.remaining
+      series.set(
+        reading.key,
+        [...(unchanged ? samples.slice(0, -1) : samples.slice(-(QUOTA_TREND_MAX_SAMPLES - 1))), sample],
+      )
+    }
+    next.set(account.id, series)
+  }
+  quotaTrendSamples.value = next
+  savePersistedTrend(next)
+}, { flush: 'sync' })
+
 export const currentId = ref('')
 export const loaded = ref(false)
 export const accountsError = ref('')
@@ -538,15 +614,15 @@ export async function reloadSessions(): Promise<void> {
 
 /** 缺数才补取，合并展开期间的重复请求；失败保留旧数并允许重试。 */
 export async function loadSessionTokens(ids: string[], force = false): Promise<void> {
-  const missing = [...new Set(ids)].filter(id => !sessionTokensPending.value.has(id)
-    && (force || (!sessionTokens.value[id] && !sessionTokensLoaded.value.has(id))))
-  if (!missing.length) return
+  const missing = new Set(ids.filter(id => !sessionTokensPending.value.has(id)
+    && (force || (!sessionTokens.value[id] && !sessionTokensLoaded.value.has(id)))))
+  if (!missing.size) return
   const epoch = accountEpoch
   const version = sessionTokensVersion
   sessionTokensPending.value = new Set([...sessionTokensPending.value, ...missing])
   sessionTokensError.value = ''
   try {
-    const records = await codexApi.sessionTokenStats(missing)
+    const records = await codexApi.sessionTokenStats([...missing])
     if (epoch !== accountEpoch || version !== sessionTokensVersion) return
     const next = { ...sessionTokens.value }
     for (const id of missing) delete next[id]
@@ -557,7 +633,7 @@ export async function loadSessionTokens(ids: string[], force = false): Promise<v
     if (epoch === accountEpoch && version === sessionTokensVersion) sessionTokensError.value = errText(e)
   } finally {
     if (epoch === accountEpoch && version === sessionTokensVersion) {
-      sessionTokensPending.value = new Set([...sessionTokensPending.value].filter(id => !missing.includes(id)))
+      sessionTokensPending.value = new Set([...sessionTokensPending.value].filter(id => !missing.has(id)))
     }
   }
 }
@@ -953,6 +1029,11 @@ const USAGE_RANGES: UsageRange[] = ['today', 'week', 'month', 'all']
 const usageWindowCache = new Map<UsageRange, {
   report: CodexSessionUsageReport; updatedAt: number; fromTimestamp: number | null
 }>()
+
+export function getUsageWeekBuckets(updatedAt: number): CodexSessionUsageReport['byDay'] | undefined {
+  const cached = usageWindowCache.get('week')
+  if (cached?.updatedAt === updatedAt) return cached.report.byDay
+}
 
 function showCachedUsage(range: UsageRange): boolean {
   const cached = usageWindowCache.get(range)

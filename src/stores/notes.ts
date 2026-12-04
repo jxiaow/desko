@@ -162,7 +162,7 @@ export const useNotesStore = defineStore('notes', () => {
   const discardInvalidBatch = (sealed: typeof fallbackDrafts[number]) => {
     const index = fallbackDrafts.indexOf(sealed)
     if (index >= 0) fallbackDrafts.splice(index, 1)
-    toastStore.showToast('一份暂存草稿无法恢复，已丢弃无效草稿；其他小记不受影响', 'error')
+    toastStore.showToast('一份暂存草稿无法恢复，已丢弃无效草稿；其他笔记不受影响', 'error')
   }
 
   const recoverLocalDrafts = async (): Promise<NoteDraft[]> => {
@@ -364,8 +364,8 @@ export const useNotesStore = defineStore('notes', () => {
       notesLoadError.value = null
     } catch (e: any) {
       if (epoch !== noteEpoch) return
-      notesLoadError.value = e?.message || '加载小记失败'
-      toastStore.showToast('加载小记失败: ' + e.message, 'error')
+      notesLoadError.value = e?.message || '加载笔记失败'
+      toastStore.showToast('加载笔记失败: ' + e.message, 'error')
     } finally {
       if (epoch === noteEpoch) notesLoading.value = false
     }
@@ -540,7 +540,7 @@ export const useNotesStore = defineStore('notes', () => {
       } catch {
         if (epoch !== noteEpoch) return
         fallbackComposer = null
-        toastStore.showToast('未保存草稿无法恢复，已丢弃无效草稿；其他小记不受影响', 'error')
+        toastStore.showToast('未保存草稿无法恢复，已丢弃无效草稿；其他笔记不受影响', 'error')
       }
     }
     const localDrafts = await recoverLocalDrafts()
@@ -591,7 +591,7 @@ export const useNotesStore = defineStore('notes', () => {
       noteSaveState.value = 'saving'
       clearSaveTimer()
       saveTimer = setTimeout(() => { void commitSave().catch(() => {}) }, AUTOSAVE_DELAY)
-      toastStore.showToast('已找回未保存的小记草稿，正在重试保存', 'info')
+      toastStore.showToast('已找回未保存的笔记草稿，正在重试保存', 'info')
     }
   }
 
@@ -610,13 +610,13 @@ export const useNotesStore = defineStore('notes', () => {
 
   const doDeleteNote = (note: Note) => {
     const preview = noteMeta(note.content_html).text.slice(0, 20) || '无内容'
-    confirmStore.showConfirm('删除小记', `“${preview}”将被删除，此操作不可撤销。`, async () => {
+    confirmStore.showConfirm('删除笔记', `“${preview}”将被删除，此操作不可撤销。`, async () => {
       try {
         await api.deleteNote(note.id)
         notes.value = notes.value.filter(n => n.id !== note.id)
         delete notePlains.value[note.id]
         selectedNoteIds.value.delete(note.id)
-        toastStore.showToast('小记已删除')
+        toastStore.showToast('笔记已删除')
       } catch (e: any) {
         toastStore.showToast('删除失败：' + e.message, 'error')
       }
@@ -666,7 +666,7 @@ export const useNotesStore = defineStore('notes', () => {
       .filter(id => findNote(id)?.archived !== archived)
     const off = offScreenSuffix(ids)
     if (!ids.length) {
-      toastStore.showToast('没有需要变更的小记')
+      toastStore.showToast('没有需要变更的笔记')
       return
     }
     try {
@@ -675,22 +675,22 @@ export const useNotesStore = defineStore('notes', () => {
       notes.value = notes.value.map(n =>
         ids.includes(n.id) ? { ...n, archived, archived_at: archived ? now : null } : n)
       selectedNoteIds.value = new Set()
-      toastStore.showToast(`已${archived ? '归档' : '取消归档'} ${ids.length} 条小记${off}`)
+      toastStore.showToast(`已${archived ? '归档' : '取消归档'} ${ids.length} 条笔记${off}`)
     } catch (e: any) {
       toastStore.showToast('操作失败：' + e.message, 'error')
     }
   }
 
-  /** 归档视图头部的一次性恢复：把当前筛出来的（含关键词/标签过滤）全部放回库里 */
-  const unarchiveAllFiltered = async () => {
-    const ids = filteredNotes.value.map(n => n.id)
+  /** 工作台的一次性恢复覆盖整个归档视图，旧入口沿用筛选范围。 */
+  const unarchiveAllFiltered = async (wholeArchive = false) => {
+    const ids = (wholeArchive ? archivedNotes.value : filteredNotes.value).map(n => n.id)
     if (!ids.length) return
-    confirmStore.showConfirm('全部取消归档', `${ids.length} 条小记将回到「全部」列表。`, async () => {
+    confirmStore.showConfirm('全部取消归档', `${ids.length} 条笔记将回到「全部」列表。`, async () => {
       try {
         await api.batchSetArchived(ids, false)
         notes.value = notes.value.map(n =>
           ids.includes(n.id) ? { ...n, archived: false, archived_at: null } : n)
-        toastStore.showToast(`已取消归档 ${ids.length} 条小记`)
+        toastStore.showToast(`已取消归档 ${ids.length} 条笔记`)
       } catch (e: any) {
         toastStore.showToast('操作失败：' + e.message, 'error')
       }
@@ -723,7 +723,7 @@ export const useNotesStore = defineStore('notes', () => {
       noteKey.value = { is_set: true, is_open: true }
       await recoverDrafts()
       if (epoch !== noteEpoch) return '应用已锁定'
-      toastStore.showToast('小记口令已设好，加密小记全部解锁')
+      toastStore.showToast('笔记口令已设好，加密笔记全部解锁')
       return null
     } catch (e: any) {
       return String(e.message ?? e)
@@ -755,7 +755,7 @@ export const useNotesStore = defineStore('notes', () => {
       noteKey.value = { ...noteKey.value, is_open: true }
       await recoverDrafts()
       if (epoch !== noteEpoch) return '应用已锁定'
-      toastStore.showToast('已用主密码解锁全部加密小记')
+      toastStore.showToast('已用主密码解锁全部加密笔记')
       return null
     } catch (e: any) {
       return String(e.message ?? e)
@@ -772,13 +772,13 @@ export const useNotesStore = defineStore('notes', () => {
     }
     noteKey.value = { ...noteKey.value, is_open: false }
     hideAllPlains()
-    toastStore.showToast('已锁定全部加密小记')
+    toastStore.showToast('已锁定全部加密笔记')
   }
 
   const changeNoteKey = async (passphrase: string): Promise<string | null> => {
     try {
       await api.noteKeyChange(passphrase)
-      toastStore.showToast('小记口令已修改')
+      toastStore.showToast('笔记口令已修改')
       return null
     } catch (e: any) {
       return String(e.message ?? e)
@@ -788,7 +788,7 @@ export const useNotesStore = defineStore('notes', () => {
   /** 上锁：成功后本会话仍可读（DEK 留着），重锁走 relockNote */
   const lockNote = async (id: string): Promise<string | null> => {
     const idx = notes.value.findIndex(n => n.id === id)
-    if (idx < 0) return '小记不存在'
+    if (idx < 0) return '笔记不存在'
     try {
       await flushNoteSave()
       await api.lockNote(id)
@@ -805,7 +805,7 @@ export const useNotesStore = defineStore('notes', () => {
     }
   }
 
-  /** 单条再开：口令已在手就不用再输，只有整库锁着时才要 */
+  /** 读取仍在本会话解锁的笔记，已锁回的笔记需验证口令。 */
   const unlockNote = async (id: string): Promise<string | null> => {
     const epoch = noteEpoch
     try {
@@ -954,13 +954,13 @@ export const useNotesStore = defineStore('notes', () => {
     if (ids.length === 0) return
     const hidden = hiddenSelectedNotes.value
     const scope = hidden > 0 ? `，其中 ${hidden} 条不在当前筛选结果里` : ''
-    confirmStore.showConfirm('删除所选', `${ids.length} 条小记将被删除${scope}，此操作不可撤销。`, async () => {
+    confirmStore.showConfirm('删除所选', `${ids.length} 条笔记将被删除${scope}，此操作不可撤销。`, async () => {
       try {
         await api.batchDeleteNotes(ids)
         notes.value = notes.value.filter(n => !ids.includes(n.id))
         ids.forEach(id => { delete notePlains.value[id] })
         selectedNoteIds.value = new Set()
-        toastStore.showToast(`已删除 ${ids.length} 条小记`)
+        toastStore.showToast(`已删除 ${ids.length} 条笔记`)
       } catch (e: any) {
         toastStore.showToast('删除失败：' + e.message, 'error')
       }
@@ -979,19 +979,19 @@ export const useNotesStore = defineStore('notes', () => {
       if (rows.length < 2 || rows.length !== ids.length || rows.some(n => n.archived)) return null
       const encrypted = rows.filter(n => n.encrypted).length
       if (encrypted && encrypted !== rows.length) {
-        toastStore.showToast('加密与未加密小记不能混合合并', 'error')
+        toastStore.showToast('加密与未加密笔记不能混合合并', 'error')
         return null
       }
       const locked = rows.filter(n => n.encrypted && (!noteKey.value.is_open || !isUnlocked(n.id))).length
       if (locked) {
-        toastStore.showToast(`未合并：${locked} 条小记未解锁`, 'error')
+        toastStore.showToast(`未合并：${locked} 条笔记未解锁`, 'error')
         return null
       }
       return rows.sort((a, b) => a.created_at - b.created_at)
     }
     if (!sourcesForMerge()) return
     const epoch = noteEpoch
-    confirmStore.showConfirm('合并小记', `${ids.length} 条小记将合成一条${scope}，原条目将被删除，此操作不可撤销。`, async () => {
+    confirmStore.showConfirm('合并笔记', `${ids.length} 条笔记将合成一条${scope}，原条目将被删除，此操作不可撤销。`, async () => {
       if (isMergingNotes.value || epoch !== noteEpoch || !sourcesForMerge()) return
       isMergingNotes.value = true
       let merged: Note | null = null
@@ -1044,7 +1044,7 @@ export const useNotesStore = defineStore('notes', () => {
           delete noteAttachments.value[id]
         })
         exitNoteBatch()
-        toastStore.showToast(`已合并 ${ids.length} 条小记${off}`)
+        toastStore.showToast(`已合并 ${ids.length} 条笔记${off}`)
       } catch (e: any) {
         const message = String(e.message ?? e)
         if (step === 'delete') {
@@ -1082,7 +1082,7 @@ export const useNotesStore = defineStore('notes', () => {
         toastStore.showToast('操作失败：' + e.message, 'error')
       }
     }
-    toastStore.showToast(ids.length ? `已${pinned ? '置顶' : '取消置顶'} ${ids.length} 条小记${off}` : '没有需要变更的小记')
+    toastStore.showToast(ids.length ? `已${pinned ? '置顶' : '取消置顶'} ${ids.length} 条笔记${off}` : '没有需要变更的笔记')
   }
 
   const batchSetStarred = async (starred: boolean) => {
@@ -1098,7 +1098,7 @@ export const useNotesStore = defineStore('notes', () => {
         toastStore.showToast('操作失败：' + e.message, 'error')
       }
     }
-    toastStore.showToast(ids.length ? `已${starred ? '收藏' : '取消收藏'} ${ids.length} 条小记${off}` : '没有需要变更的小记')
+    toastStore.showToast(ids.length ? `已${starred ? '收藏' : '取消收藏'} ${ids.length} 条笔记${off}` : '没有需要变更的笔记')
   }
 
   const loadAttachments = async (noteId: string) => {

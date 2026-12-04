@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { backupApi, errText } from '../../services/api/backup'
 import type { BackupPackage, BackupRunResult, BackupStatus } from '../../services/api/backup'
 import { cloudApi } from '../../services/api/cloud'
@@ -11,6 +11,7 @@ import type { OrphanFile } from '../../services/api/notes'
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
 import { useEscapeClose } from '../../composables/useEscapeClose'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useClipboard } from '../../composables/useClipboard'
 import OptionSelect from '../shared/OptionSelect.vue'
 import AppIcon from '../shared/AppIcon.vue'
@@ -158,10 +159,18 @@ async function run(
 const showPwd = ref(false)
 const pwd = ref({ pw: '', pw2: '' })
 const pwdErr = ref('')
-const closePwd = () => { showPwd.value = false; pwd.value = { pw: '', pw2: '' }; pwdErr.value = '' }
+const pwdPanel = ref<HTMLElement | null>(null)
+const { trapFocus: trapPwdFocus } = useDialogFocus(pwdPanel, { when: () => showPwd.value, initialFocus: 'input' })
+const closePwd = () => {
+  if (busy.value?.op === 'pwd') return
+  showPwd.value = false
+  pwd.value = { pw: '', pw2: '' }
+  pwdErr.value = ''
+}
 useEscapeClose(closePwd, () => showPwd.value)
 
 const submitPwd = async () => {
+  if (busy.value) return
   pwdErr.value = ''
   if ([...pwd.value.pw].length < 8) { pwdErr.value = '备份密码至少 8 位'; return }
   if (pwd.value.pw !== pwd.value.pw2) { pwdErr.value = '两次输入不一致'; return }
@@ -215,7 +224,19 @@ const restoreTarget = ref<BackupPackage | null>(null)
 const restoreMode = ref<RestoreMode>('cloud')
 const restorePw = ref('')
 const restoreErr = ref('')
-const closeRestore = () => { showRestore.value = false; restorePw.value = ''; restoreErr.value = '' }
+const restorePanel = ref<HTMLElement | null>(null)
+const restoreInput = ref<HTMLInputElement | null>(null)
+const closeRestore = () => {
+  if (busy.value?.op === 'restore') return
+  showRestore.value = false
+  restoreTarget.value = null
+  restorePw.value = ''
+  restoreErr.value = ''
+}
+const { trapFocus: trapRestoreFocus } = useDialogFocus(restorePanel, {
+  when: () => showRestore.value,
+  initialFocus: 'input[type="password"]',
+})
 useEscapeClose(closeRestore, () => showRestore.value)
 
 const openRestore = (name: string, mode: RestoreMode) => {
@@ -227,24 +248,32 @@ const openRestore = (name: string, mode: RestoreMode) => {
 }
 
 const submitRestore = async () => {
-  if (!restoreTarget.value || !restorePw.value) { restoreErr.value = '请输入备份密码'; return }
+  if (busy.value) return
+  if (!restoreTarget.value || !restorePw.value) {
+    restoreErr.value = '请输入备份密码'
+    restoreInput.value?.focus()
+    return
+  }
   restoreErr.value = ''
   const name = restoreTarget.value.name
   const pw = restorePw.value
   const mode = restoreMode.value
-  closeRestore()
   busy.value = { op: 'restore', text: '准备中…', pct: 0 }
   try {
     if (mode === 'cloud') await cloudApi.restore(name, pw)
     else await backupApi.restoreFile(name, pw)
-    toastStore.showToast('恢复完成，请用备份当时的主密码重新解锁')
-    emit('restored')
   } catch (e) {
-    toastStore.showToast(errText(e), 'error')
+    restoreErr.value = errText(e)
+    restorePw.value = ''
+    void nextTick(() => restoreInput.value?.focus())
+    return
   } finally {
     busy.value = null
-    await refresh()
   }
+  closeRestore()
+  closeRemote()
+  toastStore.showToast('恢复完成，请用备份当时的主密码重新解锁')
+  emit('restored')
 }
 
 /* ---------- 云端配置（坚果云 WebDAV） ---------- */
@@ -253,7 +282,15 @@ const showCloud = ref(false)
 const cloudCfg = ref({ server: DEFAULT_SERVER, account: '', appPassword: '' })
 const cloudErr = ref('')
 const cloudOk = ref('')
-const closeCloud = () => { showCloud.value = false; cloudErr.value = ''; cloudOk.value = '' }
+const cloudPanel = ref<HTMLElement | null>(null)
+const { trapFocus: trapCloudFocus } = useDialogFocus(cloudPanel, { when: () => showCloud.value, initialFocus: 'input' })
+function closeCloud() {
+  if (testing.value) return
+  showCloud.value = false
+  cloudErr.value = ''
+  cloudOk.value = ''
+  cloudCfg.value.appPassword = ''
+}
 useEscapeClose(closeCloud, () => showCloud.value)
 
 const openCloud = () => {
@@ -292,10 +329,12 @@ const openHelp = async () => {
 }
 
 const saveCloud = async () => {
+  if (testing.value) return
   cloudErr.value = ''
   testing.value = true
   try {
     await cloudApi.saveConfig(cloudCfg.value.server, cloudCfg.value.account, cloudCfg.value.appPassword)
+    testing.value = false
     closeCloud()
     await refresh()
     toastStore.showToast('已连接坚果云')
@@ -332,8 +371,10 @@ const saveKeepRemote = async (v: number) => {
 const showRemote = ref(false)
 const remoteFiles = ref<RemotePackage[]>([])
 const remoteLoading = ref(false)
+const remotePanel = ref<HTMLElement | null>(null)
+const { trapFocus: trapRemoteFocus } = useDialogFocus(remotePanel, { when: () => showRemote.value, initialFocus: '.dialog-close' })
 const closeRemote = () => { showRemote.value = false }
-useEscapeClose(closeRemote, () => showRemote.value)
+useEscapeClose(closeRemote, () => showRemote.value && !showRestore.value)
 
 const openRemote = async () => {
   showRemote.value = true
@@ -349,10 +390,7 @@ const openRemote = async () => {
   }
 }
 
-const doRemoteRestore = (f: RemotePackage) => {
-  closeRemote()
-  openRestore(f.name, 'cloud')
-}
+const doRemoteRestore = (f: RemotePackage) => openRestore(f.name, 'cloud')
 
 /* ---------- 迁移：单文件导出 / 从任意文件恢复 ---------- */
 /** 导出名带日期就够，同一天多次导出由对话框里的默认名自己区分 */
@@ -492,7 +530,7 @@ const doRestoreFile = async () => {
           <span class="setting-desc">数据变更 8 秒后自动备份</span>
         </div>
         <label class="switch" :class="{ off: !schedulable }">
-          <input type="checkbox" :checked="st.realtime" :disabled="!schedulable" @change="saveRealtime(($event.target as HTMLInputElement).checked)" />
+          <input type="checkbox" role="switch" aria-label="即时备份" :checked="st.realtime" :disabled="!schedulable" @change="saveRealtime(($event.target as HTMLInputElement).checked)" />
           <span class="switch-slider"></span>
         </label>
       </div>
@@ -550,11 +588,11 @@ const doRestoreFile = async () => {
 
     <!-- 备份密码弹窗 -->
     <Transition name="dialog">
-      <div v-if="showPwd" class="dialog-overlay pane-overlay">
-        <div class="dialog dialog-sm" role="dialog" aria-modal="true" :aria-label="st.hasPassword ? '修改备份密码' : '设置备份密码'">
+      <div v-if="showPwd" class="dialog-overlay settings-overlay pane-overlay">
+        <div ref="pwdPanel" class="dialog modal" role="dialog" aria-modal="true" tabindex="-1" @keydown.tab.stop="trapPwdFocus" :aria-label="st.hasPassword ? '修改备份密码' : '设置备份密码'">
           <div class="dialog-header">
             <h3>{{ st.hasPassword ? '修改备份密码' : '设置备份密码' }}</h3>
-            <button class="dialog-close" title="关闭" @click="closePwd">
+            <button class="dialog-close" title="关闭" :disabled="busy?.op === 'pwd'" @click="closePwd">
               <AppIcon name="x" :size="16" />
             </button>
           </div>
@@ -571,9 +609,9 @@ const doRestoreFile = async () => {
             </div>
             <p v-if="pwdErr" class="dialog-err">{{ pwdErr }}</p>
           </div>
-          <div class="dialog-footer">
-            <button class="btn-secondary" @click="closePwd">取消</button>
-            <button class="btn-primary" :disabled="!!busy" @click="submitPwd">{{ busy?.op === 'pwd' ? '处理中…' : '保存' }}</button>
+          <div class="dialog-footer modal-foot">
+            <button class="btn btn-secondary btn-ghost" :disabled="busy?.op === 'pwd'" @click="closePwd">取消</button>
+            <button class="btn btn-primary" :disabled="!!busy" @click="submitPwd">{{ busy?.op === 'pwd' ? '处理中…' : '保存' }}</button>
           </div>
         </div>
       </div>
@@ -581,11 +619,12 @@ const doRestoreFile = async () => {
 
     <!-- 恢复确认弹窗（要备份密码） -->
     <Transition name="dialog">
-      <div v-if="showRestore" class="dialog-overlay pane-overlay">
-        <div class="dialog dialog-sm" role="dialog" aria-modal="true" :aria-label="restoreMode === 'cloud' ? '从云端恢复' : '从文件恢复'">
+      <div v-if="showRestore" class="dialog-overlay settings-overlay pane-overlay">
+        <div ref="restorePanel" class="dialog modal" role="dialog" aria-modal="true" tabindex="-1"
+          :aria-label="restoreMode === 'cloud' ? '从云端恢复' : '从文件恢复'" :aria-busy="busy?.op === 'restore'" @keydown.tab.stop="trapRestoreFocus">
           <div class="dialog-header">
             <h3>{{ restoreMode === 'cloud' ? '从云端恢复' : '从文件恢复' }}</h3>
-            <button class="dialog-close" title="关闭" @click="closeRestore">
+            <button class="dialog-close" title="关闭" :disabled="busy?.op === 'restore'" @click="closeRestore">
               <AppIcon name="x" :size="16" />
             </button>
           </div>
@@ -595,14 +634,16 @@ const doRestoreFile = async () => {
             </p>
             <p class="lead">Codex 仅补回缺失账号，保留已有账号与会话。恢复后需用备份时的主密码解锁。</p>
             <div class="form-group">
-              <label>备份密码</label>
-              <input v-model="restorePw" type="password" placeholder="此备份的密码" @keyup.enter="submitRestore" />
+              <label for="restore-password">备份密码</label>
+              <input id="restore-password" ref="restoreInput" v-model="restorePw" type="password" placeholder="此备份的密码"
+                :disabled="busy?.op === 'restore'" @keyup.enter="submitRestore" />
             </div>
-            <p v-if="restoreErr" class="dialog-err">{{ restoreErr }}</p>
+            <p v-if="restoreErr" class="dialog-err" role="alert">{{ restoreErr }}</p>
+            <p v-if="busy?.op === 'restore'" role="status">{{ busy.text }} {{ busy.pct }}%</p>
           </div>
-          <div class="dialog-footer">
-            <button class="btn-secondary" @click="closeRestore">取消</button>
-            <button class="btn-primary" @click="submitRestore">恢复</button>
+          <div class="dialog-footer modal-foot">
+            <button class="btn btn-secondary btn-ghost" :disabled="busy?.op === 'restore'" @click="closeRestore">取消</button>
+            <button class="btn btn-primary" :disabled="!!busy" @click="submitRestore">{{ busy?.op === 'restore' ? '恢复中…' : '恢复' }}</button>
           </div>
         </div>
       </div>
@@ -610,11 +651,11 @@ const doRestoreFile = async () => {
 
     <!-- 坚果云连接弹窗 -->
     <Transition name="dialog">
-      <div v-if="showCloud" class="dialog-overlay pane-overlay">
-        <div class="dialog dialog-sm" role="dialog" aria-modal="true" aria-label="连接坚果云">
+      <div v-if="showCloud" class="dialog-overlay settings-overlay pane-overlay">
+        <div ref="cloudPanel" class="dialog modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="连接坚果云" @keydown.tab.stop="trapCloudFocus">
           <div class="dialog-header">
             <h3>连接坚果云</h3>
-            <button class="dialog-close" title="关闭" @click="closeCloud">
+            <button class="dialog-close" title="关闭" :disabled="testing" @click="closeCloud">
               <AppIcon name="x" :size="16" />
             </button>
           </div>
@@ -639,11 +680,11 @@ const doRestoreFile = async () => {
             <p v-if="cloudErr" class="dialog-err">{{ cloudErr }}</p>
             <p v-if="cloudOk" class="dialog-ok">{{ cloudOk }}</p>
           </div>
-          <div class="dialog-footer">
-            <button class="btn-secondary" :disabled="testing" @click="testConn">{{ testing ? '测试中…' : '测试连接' }}</button>
+          <div class="dialog-footer modal-foot">
+            <button class="btn btn-secondary btn-ghost" :disabled="testing" @click="testConn">{{ testing ? '测试中…' : '测试连接' }}</button>
             <span class="footer-spacer" />
-            <button class="btn-secondary" @click="closeCloud">取消</button>
-            <button class="btn-primary" @click="saveCloud">保存</button>
+            <button class="btn btn-secondary btn-ghost" :disabled="testing" @click="closeCloud">取消</button>
+            <button class="btn btn-primary" :disabled="testing" @click="saveCloud">保存</button>
           </div>
         </div>
       </div>
@@ -651,8 +692,8 @@ const doRestoreFile = async () => {
 
     <!-- 云端备份列表弹窗 -->
     <Transition name="dialog">
-      <div v-if="showRemote" class="dialog-overlay pane-overlay">
-        <div class="dialog dialog-sm" role="dialog" aria-modal="true" :aria-label="`云端备份 · ${hostOf(st.cloud.server)}`">
+      <div v-if="showRemote" v-show="!showRestore" class="dialog-overlay settings-overlay pane-overlay">
+        <div ref="remotePanel" class="dialog modal" role="dialog" aria-modal="true" tabindex="-1" @keydown.tab.stop="trapRemoteFocus" :aria-label="`云端备份 · ${hostOf(st.cloud.server)}`">
           <div class="dialog-header">
             <h3>云端备份 · {{ hostOf(st.cloud.server) }}</h3>
             <button class="dialog-close" title="关闭" @click="closeRemote">
@@ -763,7 +804,7 @@ const doRestoreFile = async () => {
 }
 
 .pane-note {
-  margin: 0 0 var(--space-2);
+  margin: 14px 0 0;
   font-size: var(--text-description);
   line-height: 1.6;
   color: var(--text-muted);

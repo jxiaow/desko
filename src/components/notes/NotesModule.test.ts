@@ -285,7 +285,7 @@ describe('NotesModule', () => {
     wrapper.unmount()
   })
 
-  it('小记口令：只设一次，锁回全部后才再问，错口令拦在弹窗里', async () => {
+  it('小记口令：重新锁定单条或全部后均需输入口令', async () => {
     stageNotes([makeNote()])
     vi.mocked(notesApi.noteKeySetup).mockImplementation(async (pass: string) => {
       if (pass !== 'note-pw-1234') throw new Error('口令太短')
@@ -297,7 +297,6 @@ describe('NotesModule', () => {
     })
     vi.mocked(notesApi.noteKeyRelock).mockResolvedValue(undefined)
     vi.mocked(notesApi.lockNote).mockResolvedValue(undefined)
-    vi.mocked(notesApi.unlockNote).mockResolvedValue('<p>甲内容 #工作</p>')
     vi.mocked(notesApi.relockNote).mockResolvedValue(undefined)
 
     const wrapper = await mountModule()
@@ -326,11 +325,15 @@ describe('NotesModule', () => {
     expect(wrapper.find('.memo-locked').exists()).toBe(true)
     expect(wrapper.find('.memo-body').exists()).toBe(false)
 
-    // 口令已在手：再开这一条不必再问
     wrapper.findComponent(NoteCard).vm.$emit('unlock')
     await flushPromises()
+    dialog = wrapper.findComponent(NoteLockDialog)
+    expect(dialog.exists()).toBe(true)
+    expect(notesApi.unlockNote).not.toHaveBeenCalled()
+    await dialog.find('input[type="password"]').setValue('note-pw-1234')
+    await dialog.find('button.btn-primary').trigger('click')
+    await flushPromises()
     expect(wrapper.findComponent(NoteLockDialog).exists()).toBe(false)
-    expect(notesApi.unlockNote).toHaveBeenCalledWith('a')
     expect(wrapper.find('.memo-body').text()).toContain('甲内容')
 
     // 锁回全部：整库重新上锁，之后再要口令
@@ -363,7 +366,7 @@ describe('NotesModule', () => {
     await flushPromises()
     dialog = wrapper.findComponent(NoteLockDialog)
     vi.mocked(notesApi.noteKeyRecover).mockResolvedValue([{ id: 'a', html: '<p>甲内容 #工作</p>' }])
-    await dialog.find('.link-btn').trigger('click')
+    await dialog.find('.recovery-button').trigger('click')
     await flushPromises()
     expect(notesApi.noteKeyRecover).toHaveBeenCalledTimes(1)
     expect(wrapper.findComponent(NoteLockDialog).exists()).toBe(false)
@@ -371,7 +374,7 @@ describe('NotesModule', () => {
     wrapper.unmount()
   })
 
-  it('锁着的加密小记：真标题露出来认条，没标题只留提示', async () => {
+  it('锁着的加密小记：有存储标题则展示，旧条目显示通用标题', async () => {
     stageNotes([
       makeNote({ id: 'a', encrypted: true, title: '三月调档', content_html: '' }),
       makeNote({ id: 'b', encrypted: true, title: '', content_html: '' }),
@@ -382,7 +385,7 @@ describe('NotesModule', () => {
     // 标题是 Rust 在锁的时候留下的明文（正文首行不外泄），锁卡上照样认得出是哪条
     expect(cards[0].find('.memo-locked').text()).toContain('三月调档')
     expect(cards[0].find('.memo-body').exists()).toBe(false)
-    expect(cards[1].find('.locked-title').exists()).toBe(false)
+    expect(cards[1].find('.locked-title').text()).toBe('已加密小记')
     expect(cards[1].find('.memo-locked').text()).toContain('已加密 · 点击解锁')
     wrapper.unmount()
   })

@@ -62,7 +62,7 @@ test.describe('Codex 账号', () => {
     const cur = accountRow(page, 'main@e2e.dev')
     await expect(cur.locator('.badge', { hasText: '当前' })).toBeVisible()
     // 当前账号也留主按钮：同一身份可能已换过凭据，要能点「重新应用」重写落盘
-    await expect(cur.locator('.action-btn.primary')).toHaveText('重新应用')
+    await expect(cur.getByRole('button', { name: '重新应用', exact: true })).toHaveText('重用')
     await expect(accountRow(page, 'back@e2e.dev').locator('.q.low')).toBeVisible()
 
     await accountRow(page, 'back@e2e.dev').locator('.action-btn.primary').click()
@@ -81,22 +81,28 @@ test.describe('Codex 账号', () => {
     expect(await e2e.count(page, 'codex_repair_session_visibility_for_launch_target')).toBe(0)
   })
 
-  test('账号身份区显示等级和属性，使用记录与标签位于页脚', async ({ page }) => {
+  test('账号预览保留等级、属性、使用记录和标签', async ({ page }) => {
     await gotoCodex(page)
     const main = accountRow(page, 'main@e2e.dev')
     await expect(main.locator('.tier')).toHaveText('PRO 200')
-    await expect(main.locator('.acc-l2')).toContainText('工作区：个人账户')
-    await expect(main.locator('.acc-l2')).toContainText('登录方式：Google')
+    const hero = page.getByRole('region', { name: '实时额度仪表' })
+    await main.locator('.acc-preview').click()
+    await expect(hero.locator('.hero-meta')).toBeVisible()
+    await expect(hero.locator('.hero-meta')).toContainText('个人账户')
+    await expect(hero.locator('.hero-meta')).toContainText('Google')
     await expect(main).not.toContainText('用户 ID')
     await expect(main).not.toContainText('9f6305d7')
-    await expect(main.locator('.acc-l2')).toContainText('有效期至 2027-01-01 10:18')
-    await expect(main.locator('.acc-l3')).toContainText('标签：工作')
+    const expiryTooltip = () => hero.locator('.acc-preview-expiry')
+      .evaluate(el => el.getAttribute('data-tip') ?? el.getAttribute('title'))
+    await expect.poll(expiryTooltip).toMatch(/^有效期至 2027-01-01 10:18/)
+    await expect(hero.locator('.cx-hero-description')).toContainText('#工作')
 
     // 另一条：无 login_provider 时登录方式退回 OAuth；到期走 unix 秒串也解得出来
     const back = accountRow(page, 'back@e2e.dev')
     await expect(back.locator('.tier')).toHaveText('PLUS')
-    await expect(back.locator('.acc-l2')).toContainText('登录方式：OAuth')
-    await expect(back.locator('.acc-l2')).toContainText(/有效期至 202\d-/)
+    await back.locator('.acc-preview').click()
+    await expect(hero.locator('.hero-meta')).toContainText('OAuth')
+    await expect.poll(expiryTooltip).toMatch(/^有效期至 202\d-/)
   })
 
   test('换凭据形态切号：写完凭据顺手把侧栏会话修回来', async ({ page }) => {    await gotoCodex(page, {
@@ -157,7 +163,7 @@ test.describe('Codex 账号', () => {
     await expect(page.locator('.batch-dock')).toHaveCount(0)
   })
 
-  test('⋯ 菜单改名走 update 命令，行内即时回显', async ({ page }) => {
+  test('⋯ 菜单改名走 update 命令，账号仪表即时回显', async ({ page }) => {
     await gotoCodex(page)
     await rowMenu(page, 'back@e2e.dev', /名称与备注/)
     const dialog = page.locator('.edit-dialog')
@@ -166,7 +172,8 @@ test.describe('Codex 账号', () => {
     await dialog.locator('.dialog-footer button', { hasText: '保存' }).click()
     await expectToast(page, '账号信息已保存')
     expect(await e2e.count(page, 'update_codex_account_name')).toBe(1)
-    await expect(page.locator('.acc-row .mail', { hasText: '备用二号' })).toBeVisible()
+    await accountRow(page, 'back@e2e.dev').locator('.acc-preview').click()
+    await expect(page.locator('.hero-deck')).toContainText('备用二号')
   })
 
   test('浏览器登录：发起后粘贴回调，收到完成事件即落库并收口弹窗', async ({ page }) => {
@@ -193,7 +200,7 @@ test.describe('Codex 账号', () => {
     await gotoCodex(page)
     await page.locator('.add-btn').click()
     const dialog = page.locator('.auth-dialog')
-    await dialog.locator('.seg-btn', { hasText: '设备码' }).click()
+    await dialog.getByRole('tab', { name: '设备码', exact: true }).click()
     await dialog.locator('button', { hasText: '取设备码' }).click()
     await expect(dialog.locator('.code-label')).toHaveText('WXYZ-ABCD')
     expect(await e2e.count(page, 'codex_oauth_device_auth_start')).toBe(1)
@@ -203,7 +210,7 @@ test.describe('Codex 账号', () => {
     await gotoCodex(page)
     await page.locator('.add-btn').click()
     const dialog = page.locator('.auth-dialog')
-    await dialog.locator('.seg-btn', { hasText: 'API Key' }).click()
+    await dialog.getByRole('tab', { name: 'API Key', exact: true }).click()
     await expect(dialog.locator('button', { hasText: '添加' })).toBeDisabled()
     await dialog.locator('#cx-key').fill('sk-e2e-0001')
     await dialog.locator('button', { hasText: '添加' }).click()
@@ -261,11 +268,11 @@ test.describe('Codex 账号', () => {
     expect(await e2e.count(page, 'consume_codex_reset_credit')).toBe(1)
   })
 
-  test('独立导入窗：展示本机凭据路径，导入成功收窗，导出所选打到命令面', async ({ page }) => {
+  test('导入凭据：展示本机凭据路径，导入成功收窗，导出所选打到命令面', async ({ page }) => {
     await gotoCodex(page)
     await page.locator('.add-btn').click()
-    await page.getByRole('button', { name: '导入已有凭据', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '导入 Codex 账号', exact: true })
+    await page.getByRole('tab', { name: '导入凭据', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '添加 Codex 账号', exact: true })
     await expect(dialog.locator('.pathline code')).toContainText(/\.codex\\auth\.json/)
     await dialog.getByRole('button', { name: '导入本机凭据', exact: true }).click()
     await expectToast(page, /已导入 local@e2e.dev/)
@@ -284,7 +291,7 @@ test.describe('Codex 账号', () => {
     await bootUnlocked(page, { settings: { codex_enabled: 'true' } })
     const dialog = await openSettings(page, 'codex')
     await expect(dialog.locator('.nav-tab.on')).toHaveText('Codex')
-    await expect(dialog.locator('.settings-head h3')).toHaveText('Codex')
+    await expect(dialog.locator('.settings-head h3')).toHaveText('Codex 设置')
     const item = visiblePane(dialog).locator('.setting-item', { hasText: '官方凭据路径' })
     await expect(item.locator('.codex-path code')).toContainText(/\.codex\\auth\.json/)
     await expect(item.locator('.codex-path code')).toHaveCSS('font-family', /Consolas/)
@@ -314,7 +321,7 @@ test.describe('Codex 账号', () => {
     expect(await e2e.count(page, 'codex_cancel_account_switch')).toBe(0)
   })
 
-  test('待授权、需重新登录的原因、配额失败原因与上次使用都落在行内', async ({ page }) => {
+  test('账号行显示授权和配额错误，预览保留上次使用时间', async ({ page }) => {
     await gotoCodex(page, {
       settings: { codex_enabled: 'true' },
       codex: {
@@ -329,21 +336,22 @@ test.describe('Codex 账号', () => {
     })
     const pend = accountRow(page, 'pend@e2e.dev')
     await expect(pend.locator('.badge.warn', { hasText: '待授权' })).toBeVisible()
-    await expect(pend.locator('.badge.warn', { hasText: '需重新登录' })).toHaveCount(0)
+    await expect(pend.locator('.badge.warn', { hasText: '需重登' })).toHaveCount(0)
 
     // 后端把切号失败的原因写进 reauth_reason，徽标只多一个悬停说明，行面不加字
     const reauth = accountRow(page, 'old@e2e.dev')
-    await expect(reauth.locator('.badge.warn', { hasText: '需重新登录' })).toHaveAttribute('title', /令牌已被撤销/)
+    await expect(reauth.locator('.badge.warn', { hasText: '需重登' })).toHaveAttribute('title', /令牌已被撤销/)
     // 没有原因串就不挂属性，别留 title="" 那种空悬停
-    await expect(accountRow(page, 'bare@e2e.dev').locator('.badge.warn', { hasText: '需重新登录' })).not.toHaveAttribute('title')
+    await expect(accountRow(page, 'bare@e2e.dev').locator('.badge.warn', { hasText: '需重登' })).not.toHaveAttribute('title')
 
     const bad = accountRow(page, 'bad@e2e.dev')
     await expect(bad.locator('.q-when.bad')).toHaveText('配额获取失败')
     await expect(bad.locator('.q-when.bad')).toHaveAttribute('title', /上游限流/)
-    await expect(bad.locator('.acc-l3')).toContainText(/上次使用 \d{2}-\d{2} \d{2}:\d{2}/)
-
-    // 当前那条也在底行给出上次使用时间，字段来自 unix 秒
-    await expect(accountRow(page, 'main@e2e.dev').locator('.acc-l3')).toContainText(/上次使用/)
+    const hero = page.getByRole('region', { name: '实时额度仪表' })
+    await bad.locator('.acc-preview').click()
+    await expect(hero.locator('.hero-meta')).toContainText(/上次使用 (刚刚|昨天|\d+ (分钟|小时|天)前|\d{2}-\d{2})/)
+    await accountRow(page, 'main@e2e.dev').locator('.acc-preview').click()
+    await expect(hero.locator('.hero-meta')).toContainText(/上次使用/)
   })
 
   test('⋯ 菜单的详情刷新按凭据形态分档', async ({ page }) => {
@@ -368,7 +376,7 @@ test.describe('Codex 账号', () => {
       codex: { accounts: [{ email: 'key@e2e.dev', auth_mode: 'apikey', api_base_url: 'https://api.e2e.dev/v1' }] },
     })
     const row = accountRow(page, 'key@e2e.dev')
-    await expect(row.locator('.acc-l2')).toContainText('Base URL：https://api.e2e.dev/v1')
+    await expect(page.getByRole('region', { name: '实时额度仪表' }).locator('.hero-meta [title="https://api.e2e.dev/v1"]')).toBeVisible()
 
     await row.locator('.acc-more').click()
     await page.locator('.popover .pop-item', { hasText: '账号与密钥' }).click()
@@ -405,14 +413,14 @@ test.describe('Codex 账号', () => {
     const rename = calls.filter((c: any) => c.cmd === 'update_codex_account_name').pop()
     // 密钥哈希决定 ID，改名这类后续写操作必须落在新 ID 上，否则「账号不存在」
     expect(String(rename.args.accountId)).toMatch(/^codex_apikey_/)
-    await expect(page.locator('.acc-row .mail', { hasText: '换过密钥的' })).toBeVisible()
+    await expect(page.locator('.hero-deck')).toContainText('换过密钥的')
   })
 
-  test('独立导入窗能粘贴 JSON：整段导出与裸密钥都收', async ({ page }) => {
+  test('导入凭据能粘贴 JSON：整段导出与裸密钥都收', async ({ page }) => {
     await gotoCodex(page)
     await page.locator('.add-btn').click()
-    await page.getByRole('button', { name: '导入已有凭据', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '导入 Codex 账号', exact: true })
+    await page.getByRole('tab', { name: '导入凭据', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '添加 Codex 账号', exact: true })
     await dialog.getByRole('tab', { name: '粘贴 JSON', exact: true }).click()
     await expect(dialog.getByRole('button', { name: '导入 JSON', exact: true })).toBeDisabled()
 
@@ -468,13 +476,10 @@ test.describe('Codex 账号', () => {
     const pane = visiblePane(dialog)
     const auto = pane.locator('.setting-item', { hasText: '配额自动刷新' })
     await expect(auto.locator('.setting-desc')).toContainText('Codex 页面或挂件开启时自动更新')
-    await auto.locator('.opt-trigger').click()
-    await page.locator('.popover .opt-item', { hasText: '不自动' }).click()
+    await auto.getByRole('button', { name: '不自动' }).click()
     await expect(auto.locator('.setting-desc')).toContainText('仅手动刷新时更新')
 
-    const alert = pane.locator('.setting-item', { hasText: '配额预警' })
-    await alert.locator('.opt-trigger').click()
-    await page.locator('.popover .opt-item', { hasText: '剩余 10%' }).click()
+    await pane.getByRole('group', { name: '低配额预警阈值' }).getByRole('button', { name: '剩余 10%' }).click()
 
     const writes = await page.evaluate(() =>
       (window as any).__E2E__.invocations
@@ -595,17 +600,19 @@ test.describe('Codex 会话档', () => {
     expect(await e2e.count(page, LIST_CMD)).toBe(2)
   })
 
-  test('首屏平铺所有会话，默认不打开详情，读取详情复用预取统计', async ({ page }) => {
+  test('首屏预览首条会话，重复开合复用预取统计', async ({ page }) => {
     await gotoSessions(page)
     await expect(page.locator('.sess-row')).toHaveCount(4)
-    await expect(page.locator('.sess-detail')).toHaveCount(0)
+    await expect(page.locator('.sess-detail')).toBeVisible()
     await expect.poll(() => e2e.count(page, STATS_CMD)).toBe(1)
     expect((await argOf(page, STATS_CMD, 'sessionIds')).slice().sort()).toEqual([
       'sess-a1b2c3d4e5', 'sess-f6g7h8i9j0', 'sess-k1l2m3n4o5', 'sess-p6q7r8s9t0',
     ])
     const row = page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]')
     await expect(row).not.toHaveAttribute('title')
-    await expect(row).toHaveAttribute('aria-label', '修全屏小记的排版，展开详情')
+    await expect(row).toHaveAttribute('aria-label', '修全屏小记的排版，收起详情')
+    await row.click()
+    await expect(page.locator('.sess-detail')).toHaveCount(0)
     await row.click()
     await expect(page.locator('.sess-detail')).toBeVisible()
     await page.locator('.sess-row[aria-expanded="true"]').click()
@@ -617,20 +624,23 @@ test.describe('Codex 会话档', () => {
 
   test('会话和用量的统计说明默认折叠，键盘可查看完整口径', async ({ page }) => {
     await gotoSessions(page)
-    for (const tab of ['会话', '用量']) {
-      await page.getByRole('button', { name: tab, exact: true }).click()
-      const notes = page.locator('.usage-notes')
-      await expect(notes).toBeVisible()
-      await expect(notes).not.toHaveAttribute('open')
-      await expect(notes.locator('.notes-body')).toBeHidden()
-      await notes.locator('summary').focus()
-      await page.keyboard.press('Enter')
-      await expect(notes.locator('.notes-body')).toBeVisible()
-      await expect(notes).toContainText('不代表订阅扣费')
-      await expect(notes).toContainText('请求数按 Token 增量记录估算')
-      await page.keyboard.press('Enter')
-      await expect(notes.locator('.notes-body')).toBeHidden()
-    }
+    const button = page.getByRole('button', { name: '统计说明', exact: true })
+    await expect(button).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.notes-body')).toHaveCount(0)
+    await button.press('Enter')
+    await expect(page.locator('.notes-body')).toContainText('不代表订阅扣费')
+    await expect(page.locator('.notes-body')).toContainText('请求数按 Token 增量记录估算')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.notes-body')).toHaveCount(0)
+
+    await page.getByRole('button', { name: '用量', exact: true }).click()
+    const notes = page.locator('.usage-notes')
+    await expect(notes.locator('.notes-body')).toBeHidden()
+    await notes.locator('summary').press('Enter')
+    await expect(notes.locator('.notes-body')).toBeVisible()
+    await expect(notes).toContainText('不代表订阅扣费')
+    await notes.locator('summary').press('Enter')
+    await expect(notes.locator('.notes-body')).toBeHidden()
   })
 
   test('搜索结果直接可见，清空恢复全部会话', async ({ page }) => {
@@ -656,16 +666,20 @@ test.describe('Codex 会话档', () => {
 
   test('合计量上屏，卡片内展示完整统计', async ({ page }) => {
     await gotoSessions(page)
-    await expect(page.locator('.hero-num')).toHaveText('6.51万')
-    await expect(page.locator('.hero-sub')).toHaveText('净输入 8,800 · 输出 5,020 · 缓存命中 5.13万')
+    await expect(page.locator('.hero-num')).toHaveText('6.51万 Token')
+    await expect.poll(() => page.locator('.sess-topbar').evaluate(el => el.getAttribute('data-tip') ?? el.getAttribute('title'))).toMatch(/净输入 8,800 · 输出 5,020 · 缓存命中 5.13万/)
 
     const row = page.locator('.sess-row').first()
     // 行上直接显示用量与时间；展开档再逐位铺开
     await expect(row.locator('.sess-time')).toBeVisible()
-    await row.click()
+    await expect(row).toHaveAttribute('aria-expanded', 'true')
+    await page.getByText('完整用量明细', { exact: true }).click()
     const facts = page.locator('.sess-card .sess-facts')
-    await expect(facts.locator('dt')).toHaveText(['净输入', '缓存命中', '缓存写入', '输出', '其中推理', '累计用量', '请求数', '估算金额（USD）'])
-    await expect(facts.locator('dd')).toHaveText(['1,300', '1.1万', '0', '1,400', '400', '1.37万', '1', '$0.0170'])
+    await expect(facts.locator('dt')).toHaveText(['净输入', '缓存命中', '缓存写入', '输出', '其中推理'])
+    await expect(facts.locator('dd')).toHaveText(['1,300', '1.1万', '0', '1,400', '400'])
+    await expect(page.locator('.sess-usage-kpi')).toContainText('1.37万')
+    await expect(page.locator('.sess-detail-updated')).toContainText('1 次请求')
+    await expect(page.locator('.sess-kpi-cost')).toHaveAttribute('title', /\$0\.017/)
   })
 
   test('标题搜索走后端：只填 trim 后的 titleQuery，contentQuery 恒 null', async ({ page }) => {
@@ -738,36 +752,35 @@ test.describe('Codex 会话回收站', () => {
   test('移到回收站：先确认，官方列表与合计量同时收掉这条', async ({ page }) => {
     await bootUnlocked(page, SEED_SESSIONS)
     await gotoTab(page, '会话', '.sess-row')
-    await expect(page.locator('.hero-num')).toHaveText('6.51万')
-    await expect(page.locator('.hero-sub')).toHaveText('净输入 8,800 · 输出 5,020 · 缓存命中 5.13万')
+    await expect(page.locator('.hero-num')).toHaveText('6.51万 Token')
+    await expect.poll(() => page.locator('.sess-topbar').evaluate(el => el.getAttribute('data-tip') ?? el.getAttribute('title'))).toMatch(/净输入 8,800 · 输出 5,020 · 缓存命中 5.13万/)
 
     const row = page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]')
-    await row.click()
     await expect(row).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.locator('.sess-acts').getByRole('button')).toHaveText(['复制会话 ID', '复制工作目录', '打开位置', '打开会话文件', '移到回收站'])
+    await expect(page.locator('.sess-acts').getByRole('button').filter({ visible: true })).toHaveText(['打开位置', '打开会话文件', '移到回收站'])
 
-    await page.locator('.sess-card .trash-btn').click()
+    await page.locator('.sess-detail .trash-btn').click()
     const confirm = page.locator('.confirm-dialog')
     await expect(confirm).toContainText('将「修全屏小记的排版」移入回收站？可恢复')
     await confirm.locator('button', { hasText: '取消' }).click()
     await expect(page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]')).toBeVisible()
     expect(await e2e.count(page, MOVE_CMD)).toBe(0)
 
-    await page.locator('.sess-card .trash-btn').click()
+    await page.locator('.sess-detail .trash-btn').click()
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '已将 1 条会话移到回收站')
     expect(await argOf(page, MOVE_CMD, 'sessionIds')).toEqual(['sess-a1b2c3d4e5'])
     await expect(page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]')).toHaveCount(0)
     // 合计量不能拿着已删的那条：65.1K 掉到 51.4K，缓存命中同步少 11K
-    await expect(page.locator('.hero-num')).toHaveText('5.14万')
-    await expect(page.locator('.hero-sub')).toHaveText('净输入 7,500 · 输出 3,620 · 缓存命中 4.03万')
-    await expect(page.locator('.titlebar-count')).toHaveText('3 条')
+    await expect(page.locator('.hero-num')).toHaveText('5.14万 Token')
+    await expect.poll(() => page.locator('.sess-topbar').evaluate(el => el.getAttribute('data-tip') ?? el.getAttribute('title'))).toMatch(/净输入 7,500 · 输出 3,620 · 缓存命中 4.03万/)
+    await expect(page.locator('.workspace-page-count')).toHaveText('3 条')
 
     await page.locator('.cx-tab', { hasText: '回收站' }).click()
     await expect(page.locator('.thr-row')).toHaveCount(1)
     await expect(page.locator('.thr-title').first()).toHaveText('修全屏小记的排版')
-    await expect(page.locator('.thr-l2').first()).toContainText('1.5 KB')
-    await expect(page.locator('.thr-l2').first()).toContainText('删除')
+    await expect(page.locator('.thr-meta').first()).toContainText('1.5 KB')
+    await expect(page.locator('.thr-meta').first()).toContainText('删除')
 
     await page.locator('.thr-acts .action-btn').first().click()
     await expect(confirm).toContainText('恢复会话「修全屏小记的排版」？')
@@ -778,7 +791,7 @@ test.describe('Codex 会话回收站', () => {
     await expect(page.locator('.empty-title')).toHaveText('回收站是空的')
 
     await page.locator('.cx-tab', { hasText: '会话' }).click()
-    await expect(page.locator('.titlebar-count')).toHaveText('4 条')
+    await expect(page.locator('.workspace-page-count')).toHaveText('4 条')
     await expect(page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]')).toBeVisible()
   })
 
@@ -786,35 +799,34 @@ test.describe('Codex 会话回收站', () => {
     await bootUnlocked(page, SEED_TRASH)
     await gotoTab(page, '回收站', '.thr-row')
     await expect(page.locator('.thr-row')).toHaveCount(2)
-    await expect(page.locator('.titlebar-count')).toHaveText('0 个账号 · 2 条会话')
+    await expect(page.locator('.workspace-page-count')).toHaveText('0 个账号 · 2 条会话')
     // 停在账号档与回收站档都不该去扫官方会话目录
     expect(await e2e.count(page, LIST_CMD)).toBe(0)
 
     const first = page.locator('.thr-row').first()
     await expect(first.locator('.thr-title')).toHaveText('查配额刷新链路')
-    await expect(first.locator('.thr-l2')).toContainText(/删除/)
-    await expect(first.locator('.thr-l2')).toContainText('2.0 KB')
-    await expect(first.locator('.badge')).toHaveText('demo-notes')
+    await expect(first.locator('.thr-meta')).toContainText(/删除/)
+    await expect(first.locator('.thr-meta')).toContainText('2.0 KB')
+    await expect(first.locator('.badge')).toHaveText('会话 · demo-notes')
     const second = page.locator('.thr-row').nth(1)
     await expect(second.locator('.thr-title')).toHaveText('sess-u6u…')
-    await expect(second.locator('.thr-l2')).toContainText('3.0 MB')
+    await expect(second.locator('.thr-meta')).toContainText('3.0 MB')
 
-    await second.locator('.action-btn.danger').click()
+    await second.getByRole('button', { name: /彻底删除会话/ }).click()
     await expect(page.locator('.confirm-dialog')).toContainText('删除后无法恢复')
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '已永久删除 1 条回收站会话，释放约 3.0 MB')
     expect(await argOf(page, DELETE_CMD, 'sessionIds')).toEqual(['sess-u6u7u8u9u0'])
     await expect(page.locator('.thr-row')).toHaveCount(1)
 
-    // 「清空」住在自己那一节的头上：两份留底各清各的
-    const sessSec = page.locator('.thr-sec', { hasText: '会话' })
-    await sessSec.locator('.thr-sec-act').click()
+    // 清空会话只处理会话留底。
+    await page.getByRole('button', { name: /^清空(已删除)?会话$/ }).click()
     await expect(page.locator('.confirm-dialog')).toContainText('永久删除回收站中的 1 条会话？')
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '已清空 Codex 会话回收站，永久删除 1 条会话，释放约 2.0 KB')
     await expect(page.locator('.empty-title')).toHaveText('回收站是空的')
     // 两份留底都空了，节头连同「清空」一起退场
-    await expect(page.locator('.thr-sec-act')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^清空(已删除)?会话$/ })).toHaveCount(0)
     expect(await e2e.count(page, LIST_CMD)).toBe(0)
   })
 
@@ -849,7 +861,7 @@ test.describe('Codex 会话回收站', () => {
   test('系统程序打不开：一条红色 toast，列表一条不少', async ({ page }) => {
     await bootUnlocked(page, { ...SEED_TRASH, codex: { ...SEED_TRASH.codex, openFail: true } })
     await gotoTab(page, '会话', '.sess-row')
-    await page.locator('.sess-row').first().click()
+    await expect(page.locator('.sess-row').first()).toHaveAttribute('aria-expanded', 'true')
     await page.locator('.sess-acts').getByRole('button', { name: '打开位置', exact: true }).click()
     await expectToast(page, '打开系统程序失败（e2e）')
     await expect(page.locator('.sess-row')).toHaveCount(2)
@@ -867,8 +879,8 @@ test.describe('Codex 会话回收站', () => {
   test('移到回收站失败：红色 toast，官方列表与留底都不动', async ({ page }) => {
     await bootUnlocked(page, { ...SEED_SESSIONS, codex: { ...SEED_SESSIONS.codex, trashFail: true } })
     await gotoTab(page, '会话', '.sess-row')
-    await page.locator('.sess-row').first().click()
-    await page.locator('.sess-card .trash-btn').click()
+    await expect(page.locator('.sess-row').first()).toHaveAttribute('aria-expanded', 'true')
+    await page.locator('.sess-detail .trash-btn').click()
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '会话移入回收站失败（e2e）')
     await expect(page.locator('.sess-row')).toHaveCount(4)
@@ -918,15 +930,20 @@ test.describe('Codex 账号回收站', () => {
     await expect(page.locator(until).first()).toBeVisible()
   }
 
-  test('两份留底分区显示：账号在上、会话在下，页头各计各的', async ({ page }) => {
+  test('两份留底混排，分段可按类型筛选并显示对应清空入口', async ({ page }) => {
     await gotoTrash(page)
-    await expect(page.locator('.thr-sec-title')).toHaveText(['账号', '会话'])
-    await expect(page.locator('.titlebar-count')).toHaveText('2 个账号 · 1 条会话')
+    await expect(page.locator('.thr-tabs button')).toHaveText(['全部 3', '账号 2', '会话 1'])
+    await expect(page.locator('.thr-row')).toHaveCount(3)
+    await page.getByRole('tab', { name: '会话 1' }).click()
+    await expect(page.locator('.thr-row')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: '清空已删除会话' })).toBeVisible()
+    await page.getByRole('tab', { name: '账号 2' }).click()
+    await expect(page.getByRole('button', { name: '清空已删除账号' })).toBeVisible()
     const first = page.locator('.thr-row[data-rid]').first()
     await expect(first.locator('.thr-title')).toHaveText('旧手机上的号')
-    await expect(first.locator('.badge')).toHaveText('plus')
+    await expect(first.locator('.badge')).toHaveText('账号 · plus')
     await expect(first.locator('.thr-sub')).toHaveText('old@e2e.dev')
-    await expect(first.locator('.thr-l2')).toContainText(/删除/)
+    await expect(first.locator('.thr-meta')).toContainText(/删除/)
     await expect(page.locator('.thr-row[data-rid]').nth(1).locator('.thr-title')).toHaveText('gone@e2e.dev')
     // 标题已经是邮箱时，第二行不得再复读一遍
     await expect(page.locator('.thr-row[data-rid]').nth(1).locator('.thr-sub')).toHaveCount(0)
@@ -965,7 +982,7 @@ test.describe('Codex 账号回收站', () => {
   test('彻底删除只掉一行；清空发的是刚看到的那批 id', async ({ page }) => {
     await gotoTrash(page)
     const gone = await page.locator('.thr-row[data-rid]').first().getAttribute('data-rid')
-    await page.locator('.thr-row[data-rid]').first().locator('.action-btn.danger').click()
+    await page.locator('.thr-row[data-rid]').first().getByRole('button', { name: /彻底删除账号/ }).click()
     await expect(page.locator('.confirm-dialog')).toContainText('永久删除账号「旧手机上的号」？')
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '账号已彻底删除')
@@ -973,7 +990,7 @@ test.describe('Codex 账号回收站', () => {
     await expect(page.locator('.thr-row[data-rid]')).toHaveCount(1)
 
     const rest = await page.locator('.thr-row[data-rid]').first().getAttribute('data-rid')
-    await page.locator('.thr-sec', { hasText: '账号' }).locator('.thr-sec-act').click()
+    await page.getByRole('button', { name: /^清空(已删除)?账号$/ }).click()
     await expect(page.locator('.confirm-dialog')).toContainText('永久删除回收站中的 1 个账号？')
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '已彻底删除 1 个账号')
@@ -981,7 +998,7 @@ test.describe('Codex 账号回收站', () => {
     await expect(page.locator('.thr-row[data-rid]')).toHaveCount(0)
     // 账号那一节清空不牵连会话那一节
     await expect(page.locator('.thr-row[data-sid]')).toHaveCount(1)
-    await expect(page.locator('.titlebar-count')).toHaveText('0 个账号 · 1 条会话')
+    await expect(page.locator('.workspace-page-count')).toHaveText('0 个账号 · 1 条会话')
   })
 
   test('批量删除也是逐条留底', async ({ page }) => {
@@ -999,7 +1016,7 @@ test.describe('Codex 账号回收站', () => {
 
     await page.locator('.cx-tab', { hasText: '回收站' }).click()
     await expect(page.locator('.thr-row[data-rid]')).toHaveCount(2)
-    await expect(page.locator('.titlebar-count')).toHaveText('2 个账号 · 0 条会话')
+    await expect(page.locator('.workspace-page-count')).toHaveText('2 个账号 · 0 条会话')
   })
 
   test('留底读不到：错误块与重试，不读成「回收站是空的」', async ({ page }) => {
@@ -1211,7 +1228,7 @@ test.describe('Codex 用量图', () => {
     await expect(page.locator('[data-metric="output"] dd')).toHaveText('5,020')
     await expect(page.locator('.usg-facts')).toContainText('其中推理 1,300')
     await expect(page.locator('.usg-count')).toHaveText('5 次请求 · 4 条会话')
-    await expect(page.locator('.titlebar-count')).toHaveText('5 次请求')
+    await expect(page.locator('.workspace-page-count')).toHaveText('5 次请求')
 
     // 主图按总量标定；净输入、输出两个小图使用各自的刻度。
     await expect(page.locator('.usg-col')).toHaveCount(30)
@@ -1235,10 +1252,12 @@ test.describe('Codex 用量图', () => {
       expect(bar.fresh).toBeCloseTo(fresh / bar.total * 100, 4)
       expect(bar.cached).toBeCloseTo(cached / bar.total * 100, 4)
     }
+    await page.getByRole('tab', { name: /每日明细/ }).click()
     await expect(page.locator('.usg-day-row')).toHaveCount(4)
     await expect(page.locator('.usg-day-total').first()).toHaveText('1.37万')
     await expect(page.locator('.usg-scan')).toHaveText('4 个文件 · 1.7 s')
 
+    await page.getByRole('tab', { name: /按模型/ }).click()
     await expect(page.locator('.usg-model-row')).toHaveCount(2)
     await expect(page.locator('.usg-model-row').first().locator('.usg-model-name')).toHaveText('gpt-5.1-codex')
     await expect(page.locator('.usg-model-row').first().locator('.usg-model-num')).toHaveText('6.19万')
@@ -1306,15 +1325,15 @@ test.describe('Codex 用量图', () => {
     await expect(page.locator('.usg-num')).toHaveText('6.51万')
 
     await page.locator('.cx-tab', { hasText: '会话' }).click()
-    await page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]').click()
-    await page.locator('.sess-card .trash-btn').click()
+    await expect(page.locator('.sess-row[data-sid="sess-a1b2c3d4e5"]')).toHaveAttribute('aria-expanded', 'true')
+    await page.locator('.sess-detail .trash-btn').click()
     await page.locator(CONFIRM_OK, { hasText: '确定' }).click()
     await expectToast(page, '已将 1 条会话移到回收站')
 
     await page.locator('.cx-tab', { hasText: '用量' }).click()
     await expect(page.locator('.usg-num')).toHaveText('5.14万')
     await expect(page.locator('.usg-col[data-recorded="true"]')).toHaveCount(3)
-    await expect(page.locator('.titlebar-count')).toHaveText('4 次请求')
+    await expect(page.locator('.workspace-page-count')).toHaveText('4 次请求')
     // 返回用量档补扫官方目录，统计包含刚完成的移动。
     expect(await e2e.count(page, USAGE_CMD)).toBe(2)
   })

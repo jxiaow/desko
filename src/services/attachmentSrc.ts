@@ -1,6 +1,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { invoke } from './transport'
 import { isWebRuntime } from './runtime'
+import { fileShortcutsApi } from './api/fileShortcuts'
 
 /**
  * 库里只存**相对**形态：
@@ -54,6 +55,13 @@ export function attachmentNameFromSrc(src: string | null | undefined): string | 
   } catch {
     return null
   }
+}
+
+export async function openNoteAttachment(src: string) {
+  const name = attachmentNameFromSrc(src)
+  if (isWebRuntime() || !name || name === '.' || name === '..' || /[:\u0000-\u001f\u007f]/.test(name)) return
+  await ensureAttachmentBase()
+  if (baseDir) await fileShortcutsApi.openFile(`${baseDir}/${name}`)
 }
 
 const SRC_ATTR = /src="([^"]*)"/g

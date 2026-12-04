@@ -63,15 +63,14 @@ onMounted(() => { void refresh(); poll = setInterval(() => { if (!busy.value) vo
 onUnmounted(() => { active = false; clearInterval(poll) })
 </script>
 <template>
-  <div class="group-content web-access-pane">
-    <h4>{{ title }}</h4>
-    <div class="web-head">
-      <div class="setting-status">
+  <div class="panel web-access-pane">
+    <div class="setting-item web-head">
+      <div class="setting-info setting-status">
         <span class="live-dot" :class="{ idle: !status.running }" :aria-label="status.running ? '服务运行中' : '服务未启动'" />
-        <span>{{ status.running ? '服务运行中' : '服务未启动' }}</span>
+        <strong>{{ title }} · <span>{{ status.running ? '服务运行中' : '服务未启动' }}</span></strong>
         <span v-if="status.running" class="web-scope">{{ status.lan ? '· 本机与局域网' : '· 仅本机' }}</span>
       </div>
-      <button v-if="status.running" class="action-btn" type="button" :disabled="busy" @click="requestStop">{{ busy ? '正在停止…' : '停止服务' }}</button>
+      <button v-if="status.running" class="action-btn danger" type="button" :disabled="busy" @click="requestStop">{{ busy ? '正在停止…' : '停止服务' }}</button>
       <button v-else class="action-btn primary" type="submit" form="web-access-form" :disabled="busy">{{ busy ? '正在启动…' : '启动 Web 服务' }}</button>
     </div>
 
@@ -114,19 +113,17 @@ onUnmounted(() => { active = false; clearInterval(poll) })
   </div>
 </template>
 <style scoped>
-h4 { margin: 0 0 12px; font-size: var(--text-base); font-weight: 600; }
 .web-access-pane { display: flex; flex-direction: column; }
 .web-access-pane p { margin: 0; line-height: 1.7; }
-/* 行与行之间交给 .setting-item 的 8px 内距呼吸，其余块自己补 6px 才和组题那一档对齐 */
-.web-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-bottom: 6px; }
+.web-head .setting-status { flex-direction: row; flex-wrap: wrap; gap: 6px; }
 .web-scope { color: var(--text-muted); }
-.web-addresses { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); margin-top: 6px; padding: var(--space-2) var(--space-3); background: var(--sunken); border-radius: var(--radius); }
+.web-addresses { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: 7px 14px; }
 .web-address { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.web-address-url { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--text-sm); line-height: 1.6; user-select: text; }
+.web-address-url { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--accent); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; user-select: text; }
 .web-address .action-btn { flex-shrink: 0; }
 .web-port { width: 84px; }
 .web-access-pane code { font-family: inherit; }
-.web-access-pane .pane-hint { margin-top: 6px; }
+.web-access-pane .pane-hint { padding: 7px 14px; }
 .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; z-index: 1; cursor: pointer; }
 .switch input:focus-visible + .switch-slider { outline: 2px solid var(--accent); outline-offset: 2px; }
 form { display: flex; flex-direction: column; }

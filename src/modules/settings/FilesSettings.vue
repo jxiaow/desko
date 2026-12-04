@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import OptionSelect from '../../components/shared/OptionSelect.vue'
 import { TERMINALS, readTerminal, saveTerminal } from '../../services/terminal'
 import type { TerminalId } from '../../services/terminal'
 import { useToastStore } from '../../stores/toast'
@@ -11,7 +10,6 @@ const terminal = ref<TerminalId>('auto')
 const terminalDesc = computed(
   () => TERMINALS.find((t) => t.id === terminal.value)?.desc ?? ''
 )
-const terminalOptions = TERMINALS.map((t) => ({ value: t.id, label: t.name }))
 
 const saveTerminalPref = async (id: TerminalId) => {
   if (id === terminal.value) return
@@ -32,12 +30,10 @@ onMounted(async () => {
         <span class="setting-name">在终端中打开</span>
         <span class="setting-desc">{{ terminalDesc }}</span>
       </div>
-      <div class="setting-control">
-        <OptionSelect
-          :model-value="terminal"
-          :options="terminalOptions"
-          @update:model-value="saveTerminalPref($event as TerminalId)"
-        />
+      <div class="seg" role="group" aria-label="默认终端">
+        <button v-for="item in TERMINALS" :key="item.id" type="button"
+          :class="{ on: terminal === item.id }" :aria-pressed="terminal === item.id"
+          @click="saveTerminalPref(item.id)">{{ item.id === 'cmd' ? 'CMD' : item.name }}</button>
       </div>
     </div>
   </div>

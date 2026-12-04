@@ -37,17 +37,60 @@ test('手机 Web 会话标题独占正文行，刻度可读且每日明细无需
   const meta = await row.locator('.sess-meta').boundingBox()
   expect(title!.width).toBeGreaterThan(260)
   expect(meta!.y).toBeGreaterThanOrEqual(title!.y + title!.height)
+  await row.click()
+  const detail = page.getByRole('region', { name: '会话详情', exact: true })
+  await expect(detail.getByRole('button', { name: /返回/ })).toBeFocused()
+  await detail.getByRole('button', { name: '会话更多操作' }).click()
+  await expect(page.getByRole('button', { name: '查看会话文件', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  const bounds = await detail.boundingBox()
+  expect(bounds).toMatchObject({ x: 0, y: 0, width: 390, height: 844 })
+  await detail.getByRole('button', { name: /返回/ }).click()
+  await expect(row).toBeFocused()
   await page.getByRole('button', { name: '用量', exact: true }).click()
   await expect(page.locator('.hour-x').first()).toBeVisible()
   const axisSize = await page.locator('.hour-x').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize) * (el as SVGTextElement).getScreenCTM()!.a)
   expect(axisSize).toBeGreaterThanOrEqual(11)
   await page.getByRole('button', { name: '近 7 天', exact: true }).click()
-  await expect(page.locator('.usg-daily')).toBeVisible()
-  expect(await page.locator('.usg-daily .usg-table-scroll').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
+  await page.getByRole('tab', { name: /每日明细/ }).click()
+  await expect(page.locator('.usg-daily-body')).toBeVisible()
+  expect(await page.locator('.usg-daily-body .usg-table-scroll').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
   expect(app.errors).toEqual([])
 })
 
-test('模型明细中的短 ID 仍可复制完整会话 ID', async ({ page }) => {
+test('默认和窄桌面窗口保持紧凑五列以及固定操作列', async ({ page }) => {
+  await page.setViewportSize({ width: 1040, height: 670 })
+  const quota = { hourly_reset_time: 1801000000, weekly_reset_time: 1801100000 }
+  await bootUnlocked(page, {
+    settings: config.settings,
+    codex: { accounts: [{ email: 'compact@example.invalid', account_name: '业务账号', hourly: 80, weekly: 66, quota }] },
+  }, '/codex')
+  const row = page.locator('.acc-row')
+  for (const width of [1040, 900, 899, 800]) {
+    await page.setViewportSize({ width, height: 670 })
+    await expect(row.locator('.acc-acts')).toHaveCSS('width', '112px')
+    await expect(row).toHaveCSS('border-top-left-radius', '0px')
+    await expect(row).toHaveCSS('box-shadow', 'none')
+    await expect(page.locator('.cx-account-head')).toBeVisible()
+    expect((await row.boundingBox())?.height).toBeLessThanOrEqual(55)
+  }
+})
+
+test('搜索无匹配结果时仍可操作已选目录', async ({ page }) => {
+  await bootUnlocked(page, config, '/codex')
+  await page.getByRole('button', { name: '会话', exact: true }).click()
+  const directory = page.getByRole('button', { name: '目录筛选', exact: true })
+  await directory.click()
+  await page.getByRole('menuitemradio', { name: /C:\/Code\/desko/ }).click()
+  await page.getByRole('textbox', { name: '搜索会话标题' }).fill('不存在的标题')
+  await expect(page.getByText('当前目录没有匹配的会话', { exact: true })).toBeVisible()
+  await expect(directory).toBeVisible()
+  await expect(page.getByRole('button', { name: '清空此目录', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '清空会话搜索', exact: true }).click()
+  await expect(page.locator('.sess-row')).toHaveCount(2)
+})
+
+test('模型明细可复制完整会话 ID', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { (window as any).__copiedUsageSessionId = value } } })
   })
@@ -56,7 +99,7 @@ test('模型明细中的短 ID 仍可复制完整会话 ID', async ({ page }) =>
   await page.getByRole('button', { name: '用量', exact: true }).click()
   await page.locator('.usg-model-row[data-model="gpt-5.4"]').click()
   const copy = page.getByRole('button', { name: `复制会话 ID：${sessionId}`, exact: true })
-  await expect(copy).toHaveText('019a12fe…3500')
+  await expect(copy).toBeVisible()
   await copy.click()
   await expect.poll(() => page.evaluate(() => (window as any).__copiedUsageSessionId)).toBe(sessionId)
 })

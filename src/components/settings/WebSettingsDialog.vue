@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, watch } from 'vue'
-import { WORKSPACE_THEMES as THEMES, WORKSPACE_ACCENTS as ACCENTS, appearance, chooseTheme, chooseAccent, chooseBackgroundAtmosphere, polarityOf } from '../../services/theme'
+import AppearanceSettings from './AppearanceSettings.vue'
+import './settings-dialog.css'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useToastStore } from '../../stores/toast'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
@@ -16,25 +17,27 @@ const CodexSettings = defineAsyncComponent(() => import('../../modules/settings/
 const props = defineProps<{ initialTab?: SettingsTabId }>()
 const emit = defineEmits<{ close: []; lock: []; openChangeNoteKey: [mode: 'unlock' | 'change'] }>()
 const toast = useToastStore()
-const tabs = [{id:'appearance',label:'外观'},{id:'notes',label:'小记'},{id:'modules',label:'模块'},{id:'fileshare',label:'局域网传输'},{id:'codex',label:'Codex'}]
-const tab = ref(props.initialTab ?? 'appearance')
-watch(() => props.initialTab, value => { tab.value = value ?? 'appearance' })
-watch(tab, value => { if (value === 'fileshare' && moduleFlags.fileshare) void fsRefresh() }, { immediate: true })
+const tabs = [
+  { id: 'appearance', label: '外观' },
+  { id: 'notes', label: '笔记' },
+  { id: 'modules', label: '模块' },
+  { id: 'fileshare', label: '局域网传输' },
+  { id: 'codex', label: 'Codex' },
+] as const
+const resolveTab = (id?: SettingsTabId) => tabs.find(item => item.id === id)?.id ?? 'appearance'
+const tab = ref(resolveTab(props.initialTab))
+const body = ref<HTMLElement | null>(null)
+const tabLabel = computed(() => tabs.find(item => item.id === tab.value)?.label)
+watch(() => props.initialTab, value => { tab.value = resolveTab(value) })
+watch(tab, value => {
+  if (body.value) body.value.scrollTop = 0
+  if (value === 'fileshare' && moduleFlags.fileshare) void fsRefresh()
+}, { immediate: true })
 const saving = ref(false)
 useEscapeClose(() => emit('close'))
 const panel = ref<HTMLElement | null>(null)
 const { trapFocus } = useDialogFocus(panel, { initialFocus: '.web-setting-tabs [aria-pressed="true"]' })
 
-async function save(action: () => Promise<boolean>) {
-  if (saving.value) return
-  saving.value = true
-  try {
-    const saved = await action()
-    if (!saved) toast.showToast('外观已切换，但未能保存', 'error')
-  } finally {
-    saving.value = false
-  }
-}
 async function changeModule(id: typeof WEB_MODULE_IDS[number], event: Event) {
   if (saving.value) return
   saving.value = true
@@ -45,66 +48,94 @@ async function changeModule(id: typeof WEB_MODULE_IDS[number], event: Event) {
 </script>
 
 <template>
-  <div class="dialog-overlay" @click.self="emit('close')">
-    <section ref="panel" class="dialog web-settings" role="dialog" aria-modal="true" aria-label="浏览器设置" tabindex="-1" @keydown.tab="trapFocus">
-      <header class="dialog-header">
-        <h3>浏览器设置</h3>
-        <button class="dialog-close" type="button" aria-label="关闭" @click="emit('close')"><AppIcon name="x" :size="16" /></button>
+  <div class="dialog-overlay settings-overlay" @click.self="emit('close')">
+    <section ref="panel" class="dialog modal wide web-settings settings-surface" role="dialog" aria-modal="true" aria-label="浏览器设置" tabindex="-1" @keydown.tab="trapFocus">
+      <header class="dialog-header settings-head modal-head">
+        <h3><span class="web-settings-mobile-title">浏览器设置</span><span class="web-settings-pane-title">{{ tabLabel }}</span></h3>
+        <button class="dialog-close modal-close" type="button" aria-label="关闭" @click="emit('close')"><AppIcon name="x" :size="16" /></button>
       </header>
-      <div class="dialog-body">
-        <nav class="web-setting-tabs" aria-label="浏览器设置分类">
-          <button v-for="item in tabs" :key="item.id" class="btn-secondary" type="button" :aria-pressed="tab === item.id" @click="tab = item.id as SettingsTabId">{{ item.label }}</button>
-        </nav>
+      <nav class="settings-nav web-setting-tabs" aria-label="浏览器设置分类">
+        <h2 class="web-settings-nav-title">设置</h2>
+        <div class="nav-group-label web-settings-nav-title">通用</div>
+        <button v-for="item in tabs" :key="item.id" class="nav-tab web-setting-tab" :class="{ on: tab === item.id }" type="button" :aria-pressed="tab === item.id" @click="tab = item.id">{{ item.label }}</button>
+      </nav>
+      <div ref="body" class="modal-body">
         <template v-if="tab === 'notes'">
           <NotesSettings @open-change-note-key="emit('openChangeNoteKey', $event)" />
         </template>
-        <template v-else-if="tab === 'modules'">
-          <label v-for="id in WEB_MODULE_IDS" :key="id" class="web-module-option"><span>{{ moduleById(id).title }}</span><input type="checkbox" role="switch" :aria-label="moduleById(id).title" :checked="moduleFlags[id]" :disabled="saving" @change="changeModule(id, $event)" /></label>
-        </template>
+        <div v-else-if="tab === 'modules'" class="group-content">
+          <div v-for="id in WEB_MODULE_IDS" :key="id" class="setting-item">
+            <div class="setting-info">
+              <span class="setting-name">{{ moduleById(id).title }}</span>
+              <span class="setting-desc">{{ moduleById(id).desc }}</span>
+            </div>
+            <label class="switch" :class="{ off: saving }">
+              <input type="checkbox" role="switch" :aria-label="moduleById(id).title" :checked="moduleFlags[id]" :disabled="saving" @change="changeModule(id, $event)" />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </div>
         <template v-else-if="tab === 'fileshare'"><FileshareSettings v-if="moduleFlags.fileshare" /><p v-else class="web-access-note">请先在模块页开启局域网传输。</p></template>
         <template v-else-if="tab === 'codex'"><CodexSettings v-if="moduleFlags.codex" /><p v-else class="web-access-note">请先在模块页开启 Codex。</p></template>
-        <template v-else>
-        <h4>底色</h4>
-        <div class="web-choices" role="group" aria-label="底色">
-          <button v-for="theme in THEMES" :key="theme.id" type="button" class="web-theme theme-scope" :data-theme="theme.id" :data-base="polarityOf(theme.id)" data-accent="graphite" data-atmosphere="off" :aria-pressed="appearance.theme === theme.id" :disabled="saving" @click="save(() => chooseTheme(theme.id))">{{ theme.name }}</button>
-        </div>
-        <h4>强调色</h4>
-        <div class="web-choices" role="group" aria-label="强调色">
-          <button v-for="accent in ACCENTS" :key="accent.id" type="button" class="btn-secondary web-accent" :aria-pressed="appearance.accent === accent.id" :disabled="saving" @click="save(() => chooseAccent(accent.id))"><i :data-base="polarityOf(appearance.theme)" :data-accent="accent.id" />{{ accent.name }}</button>
-        </div>
-        <label class="web-atmosphere"><input type="checkbox" role="switch" :checked="appearance.backgroundAtmosphere" :disabled="saving" @change="save(() => chooseBackgroundAtmosphere(($event.target as HTMLInputElement).checked))" />背景氛围</label>
-        </template>
+        <AppearanceSettings v-else />
       </div>
-      <footer class="dialog-footer">
-        <button class="btn-secondary" type="button" @click="emit('lock')">退出浏览器访问</button>
-        <button class="btn-primary" type="button" @click="emit('close')">完成</button>
+      <footer class="dialog-footer modal-foot">
+        <button class="btn btn-danger-soft" type="button" @click="emit('lock')">退出浏览器访问</button>
+        <button class="btn btn-primary" type="button" @click="emit('close')">完成</button>
       </footer>
     </section>
   </div>
 </template>
 
 <style scoped>
-.web-setting-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
-.web-setting-tabs [aria-pressed='true'] { color: var(--accent); border-color: var(--accent); }
-.web-module-option { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; font-size: var(--text-sm); }
-.web-settings { width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
-.dialog-body { overflow: auto; }
-h4 { margin: 0 0 10px; color: var(--text-secondary); font-size: var(--text-label); font-weight: 600; }
-h4:not(:first-child) { margin-top: 20px; }
-.web-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-.web-theme { min-width: 44px; min-height: 36px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-app); color: var(--text); cursor: pointer; }
-.web-choices button[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 2px; }
-.web-accent { display: inline-flex; align-items: center; gap: 6px; }
-.web-accent i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
-.web-atmosphere { display: flex; align-items: center; gap: 8px; margin-top: 20px; font-size: var(--text-sm); }
-.web-access-note { margin: 20px 0 0; color: var(--text-muted); font-size: var(--text-description); line-height: 1.6; }
+.web-settings {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'nav header' 'nav body' 'nav footer';
+}
+.web-settings .settings-head { grid-area: header; }
+.web-settings .modal-body { grid-area: body; min-width: 0; }
+.web-settings .modal-foot { grid-area: footer; }
+.web-setting-tabs { grid-area: nav; min-width: 0; }
+.web-settings-mobile-title { display: none; }
+.web-access-note { margin: 0; color: var(--text-3); }
 @media (max-width: 760px) {
-  .web-settings { width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
-  .dialog-header { padding-top: max(16px, env(safe-area-inset-top)); }
-  .dialog-body { flex: 1; min-height: 0; padding: 16px; }
-  .dialog-footer { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-  .web-setting-tabs { flex-wrap: nowrap; overflow-x: auto; }
-  .web-setting-tabs button { flex-shrink: 0; min-height: 44px; }
-  .web-theme, .web-accent, .dialog-footer button, .dialog-close { min-height: 44px; }
+  .settings-overlay > .modal.wide.web-settings {
+    width: 100%;
+    height: 100%;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: 'header' 'nav' 'body' 'footer';
+  }
+  .web-settings .settings-head { padding-top: env(safe-area-inset-top); }
+  .web-settings .modal-foot { justify-content: space-between; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .web-settings-mobile-title { display: inline; }
+  .web-settings-pane-title, .web-setting-tabs .web-settings-nav-title { display: none; }
+  .web-setting-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--stage-bg);
+  }
+  .web-setting-tabs .web-setting-tab {
+    width: auto;
+    min-height: 28px;
+    flex-shrink: 0;
+    padding: 0 11px;
+    border-radius: 5px;
+    background: var(--chip-bg);
+    font-size: 11px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .web-setting-tabs .web-setting-tab.on { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 500; }
+  .web-setting-tabs .web-setting-tab.on::before { display: none; }
 }
 </style>

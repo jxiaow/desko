@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import BrandLogo from '../shared/BrandLogo.vue'
-import AmbientBackground from '../shared/AmbientBackground.vue'
-import AppIcon from '../shared/AppIcon.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { isWebRuntime } from '../../services/runtime'
 import { useAuthStore } from '../../stores/auth'
+import AppIcon from '../shared/AppIcon.vue'
 
 const emit = defineEmits<{ unlockComplete: [] }>()
 const { unlock } = useAuthStore()
@@ -79,7 +77,8 @@ const rotateQuote = () => {
 
 /** 报错时解锁中枢 X 轴轻晃（0.35s）；WAAPI 直接驱动，不重建 DOM，输入焦点不丢 */
 const shake = () => {
-  stackEl.value?.animate(
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  stackEl.value?.animate?.(
     [
       { transform: 'translateX(0)' },
       { transform: 'translateX(-5px)' },
@@ -122,369 +121,106 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="unlock-page">
-    <AmbientBackground />
+  <main class="unlock-page auth-page">
+    <div class="lock-stack" ref="stackEl">
+      <header v-if="!webRuntime" class="lock-clock">
+        <div class="lock-time" aria-label="当前时间">{{ currentTime }}</div>
+        <div class="lock-date">{{ currentDate }}</div>
+      </header>
+      <h1 v-else class="lock-title">Desko 登录</h1>
 
-    <!-- 方案 A：Win11 纯粹无界流 (Cardless Flow) -->
-    <main class="unlock-canvas">
-      <div class="cardless-stack">
-        <!-- 1. 顶部纯粹时间与日期 -->
-        <header class="cl-clock-group">
-          <div class="cl-time" aria-label="当前时间">{{ currentTime }}</div>
-          <div class="cl-date">{{ currentDate }}</div>
-        </header>
+      <button v-if="!webRuntime" class="lock-quote" type="button" aria-label="切换题词" title="点击切换题词" @click="rotateQuote">
+        <span class="auth-sr-only">{{ currentQuote }}</span>
+        <span aria-hidden="true">「&nbsp;</span>
+        <span
+          v-for="(ch, i) in quoteChars"
+          :key="`${quoteIndex}-${i}`"
+          class="quote-ch"
+          :class="quotePhase"
+          :style="{ transitionDelay: `${quotePhase === 'out' ? i * 12 : i * 24}ms` }"
+          aria-hidden="true"
+        >{{ ch }}</span>
+        <span aria-hidden="true">&nbsp;」</span>
+      </button>
 
-        <!-- 2. 中部解锁中枢（无卡片包裹，直接浮于底板） -->
-        <section class="cl-auth-group" ref="stackEl">
-          <div class="lock-tile">
-            <BrandLogo />
-          </div>
+      <form class="lock-form" :aria-busy="unlocking" @submit.prevent="doUnlock">
+        <div class="auth-password-field">
+          <input
+            v-model="unlockPwd"
+            class="unlock-input"
+            :type="revealed ? 'text' : 'password'"
+            :placeholder="webRuntime ? '输入桌面主密码' : '输入主密码解锁...'"
+            aria-label="主密码"
+            :aria-describedby="unlockErr ? 'unlock-error' : undefined"
+            autocomplete="current-password"
+            @input="unlockErr = ''"
+            autofocus
+          />
+          <button
+            type="button"
+            :aria-label="revealed ? '隐藏密码' : '显示密码'"
+            :data-tip="revealed ? '隐藏密码' : '显示密码'"
+            @click="revealed = !revealed"
+          >
+            <AppIcon :name="revealed ? 'eyeOff' : 'eye'" />
+          </button>
+        </div>
+        <button class="unlock-btn auth-submit" type="submit" :aria-label="webRuntime ? '登录' : '解锁'" :disabled="unlocking">
+          {{ unlocking ? (webRuntime ? '正在登录…' : '正在解锁…') : (webRuntime ? '登录' : '解锁案头 Desko') }}
+        </button>
+        <div class="unlock-error-slot auth-error-slot" aria-live="polite"><span id="unlock-error" class="unlock-error">{{ unlockErr }}</span></div>
+      </form>
 
-          <h1 class="lock-title">{{ webRuntime ? 'Desko 登录' : 'Desko 工作台' }}</h1>
-          <p class="lock-sub">{{ webRuntime ? '输入桌面主密码以继续' : '输入主密码解锁' }}</p>
-
-          <form class="lock-form" :aria-busy="unlocking" @submit.prevent="doUnlock">
-            <div class="unlock-field">
-              <AppIcon class="unlock-field-icon" name="lock" :size="16" />
-              <input
-                class="unlock-input"
-                :type="revealed ? 'text' : 'password'"
-                v-model="unlockPwd"
-                :placeholder="webRuntime ? '输入桌面主密码' : '输入主密码解锁'"
-                aria-label="主密码"
-                autocomplete="current-password"
-                @input="unlockErr = ''"
-                autofocus
-              />
-              <button
-                class="reveal-btn"
-                type="button"
-                :title="revealed ? '隐藏密码' : '显示密码'"
-                :aria-label="revealed ? '隐藏密码' : '显示密码'"
-                @click="revealed = !revealed"
-              >
-                <AppIcon :name="revealed ? 'eyeOff' : 'eye'" :size="15" />
-              </button>
-              <button
-                class="unlock-btn"
-                type="submit"
-                :title="webRuntime ? '登录' : '解锁'"
-                :aria-label="webRuntime ? '登录' : '解锁'"
-                :disabled="unlocking"
-              >
-                <AppIcon name="arrowRight" :size="13" />
-              </button>
-            </div>
-
-            <!-- 防跳动错误槽：20px 定高，只切透明度 -->
-            <div class="unlock-error-slot" :class="{ 'is-active': !!unlockErr }" aria-live="polite">
-              <span class="unlock-error">{{ unlockErr }}</span>
-            </div>
-          </form>
-        </section>
-
-        <!-- 3. 底部静雅题词（逐字错峰换句） -->
-        <footer class="cl-quote-box">
-          <p class="masthead-line" aria-hidden="true">
-            <span
-              v-for="(ch, i) in quoteChars"
-              :key="`${quoteIndex}-${i}`"
-              class="quote-ch"
-              :class="quotePhase"
-              :style="{ transitionDelay: `${quotePhase === 'out' ? i * 12 : i * 24}ms` }"
-            >{{ ch }}</span>
-          </p>
-        </footer>
-      </div>
-    </main>
-  </div>
+      <footer v-if="webRuntime" class="lock-brand"><span class="brand-mark" aria-hidden="true">D</span><span>案头 Desko · 本地加密保护</span></footer>
+    </div>
+  </main>
 </template>
 
 <style scoped>
-.unlock-page {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--bg-lock, var(--bg));
-}
-
-/* 视口全景居中画布 */
-.unlock-canvas {
-  position: relative;
-  z-index: 10;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-/* 纯粹无界纵向流：各层紧凑排列 */
-.cardless-stack {
-  width: 100%;
-  max-width: min(520px, 92vw);
+.lock-stack {
+  width: min(380px, 92%);
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 22px;
+  padding-bottom: 24px;
   text-align: center;
 }
-
-/* 1. 时钟组 */
-.cl-clock-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.lock-time {
+  font: 600 64px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
 }
-
-.cl-time {
-  font-family: var(--font-display, inherit);
-  font-size: clamp(56px, 6vw, 68px);
-  font-weight: 280;
-  letter-spacing: -0.03em;
-  line-height: 1;
-  color: var(--text);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
-}
-
-.cl-date {
-  font-size: 14px;
-  font-weight: 450;
-  color: var(--text-secondary, var(--text-muted));
-  margin-top: 6px;
-  letter-spacing: 0.02em;
-}
-
-/* 2. 解锁中枢：距上方时钟仅 28px，收束在 290px 黄金聚焦宽 */
-.cl-auth-group {
-  margin-top: 28px;
-  width: 100%;
-  max-width: 290px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.lock-tile {
-  width: 52px;
-  height: 52px;
-  flex-shrink: 0;
-  border-radius: 15px;
-  background: var(--bg-surface, var(--panel-bg, #ffffff));
-  border: 1px solid var(--border);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 10px;
-}
-
-.lock-tile svg {
-  width: 36px;
-  height: 36px;
-}
-
-.lock-title {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-  margin-bottom: 2px;
-}
-
-.lock-sub {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 18px;
-}
-
-.lock-form {
-  width: 100%;
-}
-
-/* 输入控件组 */
-.unlock-field {
-  position: relative;
-  width: 100%;
-  height: 38px;
-  display: flex;
-  align-items: center;
-}
-
-.unlock-field-icon {
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  color: var(--text-faint, var(--text-muted));
-  pointer-events: none;
-}
-
-.unlock-input {
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  padding: 0 68px 0 36px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius, 8px);
-  font-size: var(--text-sm, 13px);
-  font-family: inherit;
-  color: var(--text);
-  background: var(--bg-surface, #ffffff);
-  outline: none;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-  transition: border-color var(--transition, 0.15s), box-shadow var(--transition, 0.15s), background-color var(--transition, 0.15s);
-}
-
-.unlock-input::placeholder {
-  color: var(--text-muted);
-}
-
-.unlock-input::-ms-reveal,
-.unlock-input::-ms-clear {
-  display: none;
-}
-
-.unlock-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-.unlock-field:focus-within .unlock-field-icon {
-  color: var(--accent);
-}
-
-.reveal-btn {
-  position: absolute;
-  right: 33px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-ib, 4px);
+.lock-date { margin-top: 8px; font-size: 14px; color: var(--text-secondary); letter-spacing: 0.04em; }
+.lock-title { font-size: 18px; font-weight: 600; }
+.lock-quote {
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
-  transition: color var(--transition, 0.15s), background-color var(--transition, 0.15s);
-}
-
-.reveal-btn:hover {
-  color: var(--text);
-  background: var(--hover, rgba(0, 0, 0, 0.04));
-}
-
-.unlock-btn {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-sm, 6px);
-  background: var(--accent);
-  color: var(--accent-on, #ffffff);
-  cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
-  transition: background-color var(--transition, 0.15s), transform 0.1s;
-}
-
-.unlock-btn svg {
-  width: 13px;
-  height: 13px;
-}
-
-.unlock-btn:hover {
-  background: var(--accent-hover);
-  transform: translateY(-50%) scale(1.04);
-}
-
-.unlock-btn:active {
-  background: var(--accent-active);
-  transform: translateY(-50%) scale(0.96);
-}
-
-/* 报错占位槽：定高零跳动 */
-.unlock-error-slot {
-  width: 100%;
-  height: 20px;
-  margin-top: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--transition, 0.15s);
-}
-
-.unlock-error-slot.is-active {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.unlock-error {
-  font-size: var(--text-xs, 12px);
-  color: var(--danger, #ef4444);
-  white-space: nowrap;
-}
-
-/* 3. 底部题词：贴在输入框下方 22px，支持长句优雅折行，杜绝截断 */
-.cl-quote-box {
-  margin-top: 22px;
-  width: 100%;
-  max-width: min(480px, 88vw);
-  display: flex;
-  justify-content: center;
-  padding: 0 12px;
-  box-sizing: border-box;
-}
-
-.masthead-line {
-  position: relative;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-size: 13.5px;
-  font-weight: 400;
-  line-height: 1.7;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-  text-align: center;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
   text-wrap: balance;
-  word-break: break-word;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
 }
-
-/* 逐字错峰动画 */
+.auth-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.lock-form { width: min(300px, 100%); display: grid; gap: 10px; }
+.lock-quote + .lock-form { margin-top: 6px; }
+.unlock-btn { height: 34px; font-size: 13px; }
+.lock-title + .lock-form .auth-error-slot { position: static; min-height: 18px; margin-top: 0; }
+.lock-brand { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 11px; }
+.lock-brand .brand-mark { width: 16px; height: 16px; font-size: 10px; }
 .quote-ch {
   display: inline-block;
   opacity: 0;
-  transform: translateY(5px);
-  filter: blur(2px);
-  transition:
-    opacity 0.45s cubic-bezier(0.2, 0.9, 0.3, 1),
-    transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1),
-    filter 0.45s ease;
+  transform: translateY(4px);
+  transition: opacity 260ms ease, transform 260ms ease;
 }
-.quote-ch.in {
-  opacity: 1;
-  transform: translateY(0);
-  filter: blur(0);
-}
-.quote-ch.out {
-  opacity: 0;
-  transform: translateY(-5px);
-  filter: blur(2px);
+.quote-ch.in { opacity: 1; transform: none; }
+.quote-ch.out { transform: translateY(-4px); }
+@media (prefers-reduced-motion: reduce) {
+  .quote-ch, .quote-ch.in, .quote-ch.out { opacity: 1; transform: none; transition: none; }
 }
 </style>

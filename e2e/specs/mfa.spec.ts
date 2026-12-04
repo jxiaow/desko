@@ -15,8 +15,7 @@ function card(page: Page, issuer: string) {
 }
 
 async function gotoMfa(page: Page, seed = SEED) {
-  await bootUnlocked(page, seed)
-  await page.locator('a.nav-item[href="/mfa"]').click()
+  await bootUnlocked(page, seed, '/mfa')
   await expect(page.locator('.mfa-card')).toHaveCount(2)
 }
 
@@ -42,13 +41,37 @@ test.describe('MFA 验证码', () => {
   })
 
   test('导航进入后渲染 seed 令牌，码按位分组', async ({ page }) => {
-    await gotoMfa(page)
+    await bootUnlocked(page, SEED)
+    await page.locator('a.nav-item[href="/mfa"]').click()
+    await expect(page).toHaveURL(/\/mfa$/)
     // seed 时间倒序：Google（8 位）在前
     await expect(card(page, 'Google').locator('.card-code')).toHaveText('1234 5678')
     await expect(card(page, 'GitHub').locator('.card-code')).toHaveText('123 456')
     await expect(card(page, 'GitHub').locator('.card-label')).toHaveText('alice@example.com')
+    await expect(card(page, 'GitHub').locator('.dot')).toHaveCSS('background-color', 'rgb(36, 41, 47)')
     await expect(card(page, 'GitHub').locator('.timer-text')).toHaveText(/\d+s/)
     expect(await e2e.count(page, 'mfa_codes')).toBeGreaterThanOrEqual(1)
+  })
+
+  test('进入过期警示后倒计时与进度同色，归零后刷新下一期', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-04T10:00:18Z') })
+    await page.clock.pauseAt(new Date('2026-12-04T10:00:19Z'))
+    await gotoMfa(page)
+    const token = card(page, 'GitHub')
+    const timer = token.locator('.timer-text')
+    const fill = token.locator('.mfa-progress-fill')
+    await expect(timer).toHaveText('11s')
+    await expect(token).not.toHaveClass(/expiring/)
+    const border = await token.evaluate(el => getComputedStyle(el).borderColor)
+    await page.clock.runFor(2_000)
+    await expect(timer).toHaveText('9s')
+    await expect(token).toHaveClass(/expiring/)
+    await expect(token).not.toHaveCSS('border-color', border)
+    await expect(fill).toHaveCSS('background-color', await timer.evaluate(el => getComputedStyle(el).color))
+    await page.clock.runFor(9_000)
+    await expect(timer).toHaveText('30s')
+    await expect(token).not.toHaveClass(/expiring/)
+    expect(await e2e.count(page, 'mfa_codes')).toBeGreaterThanOrEqual(2)
   })
 
   test('点击卡片复制验证码', async ({ page }) => {
@@ -66,18 +89,40 @@ test.describe('MFA 验证码', () => {
     await gotoMfa(page)
     await card(page, 'GitHub').click()
     await expect.poll(() => page.evaluate(() => (window as any).__COPIED__)).toBe('123456')
+    await expect(card(page, 'GitHub').locator('.card-copy')).toHaveText('已复制')
     await expectToast(page, '验证码已复制')
+    await expect(card(page, 'GitHub').locator('.card-copy')).toHaveText('点击复制')
+  })
+
+  test('按服务名与账号筛选，清除无结果筛选后焦点回到搜索框', async ({ page }) => {
+    await gotoMfa(page)
+    const stage = page.locator('.stage-bar')
+    const search = stage.getByRole('searchbox', { name: '按服务名或账号搜索' })
+    await expect(stage.getByRole('heading', { name: '验证码', exact: true })).toBeVisible()
+    await search.fill('  google  ')
+    await expect(page.locator('.card-issuer')).toHaveText(['Google'])
+    await search.fill('EXAMPLE.COM')
+    await expect(page.locator('.card-issuer')).toHaveText(['GitHub'])
+    await search.fill('missing')
+    await expect(page.getByRole('heading', { name: '没有匹配的验证码' })).toBeVisible()
+    await expect(stage.getByText('2 个令牌')).toBeVisible()
+    await page.getByRole('button', { name: '清除筛选' }).click()
+    await expect(search).toBeFocused()
+    await expect(page.locator('.mfa-token')).toHaveCount(2)
   })
 
   test('otpauth 链接添加成功后列表刷新', async ({ page }) => {
     await gotoMfa(page)
-    await page.locator('.page-bar .btn-primary').click()
+    const trigger = page.getByRole('button', { name: '添加验证码', exact: true })
+    await trigger.click()
+    await expect(page.locator('.uri-box')).toBeFocused()
     await page.locator('.uri-box').fill(
       'otpauth://totp/Notion%3Acarol?secret=JBSWY3DPEHPK3PXP&issuer=Notion',
     )
-    await page.locator('.dialog-footer .btn-primary').click()
+    await page.getByRole('button', { name: '添加', exact: true }).click()
     await expectToast(page, '已添加')
     await expect(page.locator('.mfa-card')).toHaveCount(3)
+    await expect(trigger).toBeFocused()
     const calls = await page.evaluate(() =>
       (window as any).__E2E__.invocations
         .filter((i: any) => i.cmd === 'mfa_add_uri')
@@ -89,14 +134,20 @@ test.describe('MFA 验证码', () => {
 
   test('手输非法密钥：报后端文案且弹窗不关', async ({ page }) => {
     await gotoMfa(page)
-    await page.locator('.page-bar .btn-primary').click()
-    await page.locator('.seg-btn', { hasText: '手动密钥' }).click()
-    await page.locator('.form-group input[placeholder="如 alice@example.com"]').fill('dave')
-    await page.locator('.form-group input[placeholder*="JBSWY3DPEHPK3PXP"]').fill('0000!!')
-    await page.locator('.dialog-footer .btn-primary').click()
+    const trigger = page.getByRole('button', { name: '添加验证码', exact: true })
+    await trigger.click()
+    const dialog = page.getByRole('dialog', { name: '添加验证码' })
+    await dialog.getByRole('tab', { name: '粘贴 otpauth URI' }).press('ArrowRight')
+    await expect(dialog.getByRole('tab', { name: '手动输入密钥' })).toBeFocused()
+    await dialog.getByLabel('账号标签').fill('dave')
+    await dialog.getByLabel('Base32 密钥').fill('0000!!')
+    await dialog.getByRole('button', { name: '添加', exact: true }).click()
     await expectToast(page, '密钥不是有效的 Base32 字符串')
-    await expect(page.locator('.dialog .seg')).toBeVisible()
+    await expect(dialog).toBeVisible()
     expect(await e2e.count(page, 'mfa_codes')).toBeGreaterThanOrEqual(1)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
   })
 
   test('删除走确认弹窗，确认后调 mfa_remove', async ({ page }) => {
@@ -106,8 +157,14 @@ test.describe('MFA 验证码', () => {
       (window as any).__E2E__.snapshot().mfa.find((t: any) => t.issuer === 'GitHub').id,
     )
     await gh.hover()
-    await tipButton(gh, '删除').click()
+    const trigger = tipButton(gh, '删除')
+    await trigger.click()
     await expect(page.locator('.confirm-dialog')).toBeVisible()
+    await expect(page.locator('.confirm-dialog').getByRole('button', { name: '取消' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    expect(await e2e.count(page, 'mfa_remove')).toBe(0)
+    await trigger.click()
     await page.locator('.confirm-dialog .btn-danger').click()
     await expect(page.locator('.mfa-card')).toHaveCount(1)
     const removed = await page.evaluate(() =>
@@ -120,9 +177,9 @@ test.describe('MFA 验证码', () => {
 
   test('识别图片按钮走文件选择并调 mfa_read_image', async ({ page }) => {
     await gotoMfa(page)
-    await page.locator('.page-bar .btn-primary').click()
+    await page.getByRole('button', { name: '添加验证码', exact: true }).click()
     await e2e.queueDialog(page, 'C:/e2e/qr.png')
-    await page.locator('button', { hasText: '识别图片' }).click()
+    await page.getByRole('button', { name: '识别二维码图片' }).click()
     await expect
       .poll(() => e2e.count(page, 'mfa_read_image'))
       .toBe(1)

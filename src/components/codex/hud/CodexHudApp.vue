@@ -21,18 +21,22 @@ import {
 
 const state = ref<CodexHudState | null>(null)
 const expanded = ref(false)
+const renderedExpanded = ref(false)
+const expansionOffset = ref<{ x: number; y: number } | null>(null)
+const opening = computed(() => expanded.value && !renderedExpanded.value)
 const pinned = ref(false)
 const appWindow = getCurrentWindow()
 const ariaLabel = computed(() => {
   if (!state.value) return 'Codex 桌面挂件'
-  const base = hudAriaLabel(state.value)
-  if (!expanded.value) return `${base}；悬停展开，点击角色看下一个动作`
+  const base = state.value.locked ? 'Codex 桌面挂件：应用已锁定' : hudAriaLabel(state.value)
+  if (!renderedExpanded.value) return `${base}；悬停展开，点击角色互动`
   if (pinned.value) return `${base}；已固定展开，可在挂件设置中取消，点击面板打开 Codex`
-  return `${base}；移开鼠标收起，点击角色看下一个动作，点击面板打开 Codex`
+  return `${base}；移开鼠标收起，点击角色互动，点击面板打开 Codex`
 })
 
 /** 掠过窗口不该弹面板，停一下才算“想看”；这个停留时长就是两者的分界。 */
 const HOVER_DWELL_MS = 160
+const HOVER_LEAVE_MS = 80
 const DRAG_SETTLE_MS = 150
 
 let unlisten: UnlistenFn[] = []
@@ -40,13 +44,16 @@ let revealed = false
 let revealing = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let dwellTimer: ReturnType<typeof setTimeout> | undefined
+let hoverLeaveTimer: ReturnType<typeof setTimeout> | undefined
 let dragSettleTimer: ReturnType<typeof setTimeout> | undefined
 let sceneTimer: ReturnType<typeof setTimeout> | undefined
 let moveTimer: ReturnType<typeof setTimeout> | undefined
 let armed = false
 let dragging = false
 let hovered = false
+let resizeRequest = 0
 let pressedPanel = false
+let pressedPet = false
 let pressX = 0
 let pressY = 0
 let ambientEnabled = true
@@ -74,6 +81,12 @@ function applyTheme(next: CodexHudState): void {
   root.setAttribute('data-atmosphere', next.theme.atmosphere ? 'on' : 'off')
 }
 
+function waitForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  })
+}
+
 /** 窗口先隐着等首帧：字体与两帧绘制都落定后再 show，避免纸/墨闪一下。 */
 async function revealAfterPaint(): Promise<void> {
   if (revealing) return
@@ -83,12 +96,10 @@ async function revealAfterPaint(): Promise<void> {
       ? document.fonts.ready
       : Promise.resolve()
     await Promise.race([fonts, new Promise((resolve) => setTimeout(resolve, 600))])
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    })
+    await waitForPaint()
     await invoke('desko_hud_reveal')
     revealed = true
-    if (expanded.value) await invoke('desko_hud_set_expanded', { expanded: true })
+    if (pinned.value) setExpanded(true)
     resetDirector()
     scheduleScene(HUD_FIRST_SCENE_MS)
   } catch {
@@ -114,7 +125,9 @@ async function applyPayload(payload: CodexHudEventPayload): Promise<void> {
   if (payload.reveal) {
     clearDwell()
     hovered = false
-    expanded.value = pinned.value
+    resizeRequest++
+    expanded.value = false
+    renderedExpanded.value = false
     cancelMove()
     resetDirector()
   } else {
@@ -141,12 +154,45 @@ async function applyPayload(payload: CodexHudEventPayload): Promise<void> {
   if (payload.reveal) void revealAfterPaint()
 }
 
-function setExpanded(next: boolean): void {
+async function setExpanded(next: boolean): Promise<void> {
   if (expanded.value === next) return
+  const request = ++resizeRequest
+  if (next) expansionOffset.value = null
   expanded.value = next
-  void invoke('desko_hud_set_expanded', { expanded: next }).catch(() => {
+  if (!next) {
+    clearTimeout(hoverLeaveTimer)
+    renderedExpanded.value = false
+  }
+  try {
+    if (next) {
+      const offset = await invoke<{ x: number; y: number } | null>(
+        'desko_hud_set_expanded', { expanded: true, preview: true },
+      )
+      if (request !== resizeRequest) return
+      // 贴边避让前先画出隐藏旧面板的帧，避免原生窗口沿用旧画面移动。
+      expansionOffset.value = offset
+      await nextTick()
+      await waitForPaint()
+      if (request !== resizeRequest) return
+    }
+    const offset = await invoke<{ x: number; y: number } | null>(
+      'desko_hud_set_expanded', { expanded: next },
+    )
+    if (request !== resizeRequest) return
+    if (next) {
+      expansionOffset.value = offset
+      if (offset?.x || offset?.y) {
+        // 等 WebView 画完换位后的空帧，再开始展开。
+        await waitForPaint()
+        if (request !== resizeRequest) return
+      }
+    }
+    renderedExpanded.value = next
+  } catch {
+    if (request !== resizeRequest) return
     expanded.value = !next
-  })
+    renderedExpanded.value = !next
+  }
 }
 
 function clearDwell(): void {
@@ -258,6 +304,19 @@ async function playLifeMove(): Promise<void> {
   await playMove(move, takeGap())
 }
 
+const petMoves = ['bounce', 'wiggle', 'spin'] as const
+function playPetMove(): void {
+  if (reducedMotion.value || !state.value) return
+  void playMove(petMoves[Math.floor(Math.random() * petMoves.length)], takeGap())
+}
+
+function openHudSettings(): void {
+  void invoke('desko_hud_open_codex', { settings: true }).catch(() => {})
+}
+function hideFromHud(): void {
+  void emitTo('main', 'codex-hud:request-close').catch(() => {})
+}
+
 /** 右键打开原生设置入口。 */
 function onContextMenu(): void {
   void invoke('desko_hud_context_menu').catch(() => {})
@@ -274,16 +333,30 @@ function armHoverReveal(): void {
 
 /** 角色只占窗口上半，指针进角色才算“要看”；4px 透明边上掠过不该弹。 */
 function onSpritePointerEnter(): void {
+  clearTimeout(hoverLeaveTimer)
   hovered = true
   stopScenes()
   armHoverReveal()
+}
+
+function onRootPointerEnter(): void {
+  if (!expanded.value) return
+  clearTimeout(hoverLeaveTimer)
+  hovered = true
 }
 
 function onRootPointerLeave(): void {
   armed = false
   hovered = false
   clearDwell()
-  if (!pinned.value) setExpanded(false)
+  clearTimeout(hoverLeaveTimer)
+  if (expanded.value && !pinned.value) {
+    // 原生窗口重排可能短暂派发 leave/enter。等指针确实离开再收起。
+    hoverLeaveTimer = setTimeout(() => {
+      if (!hovered && !pinned.value) setExpanded(false)
+      resumeSchedule()
+    }, HOVER_LEAVE_MS)
+  }
   resumeSchedule()
 }
 
@@ -308,7 +381,9 @@ function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0) return
   armed = true
   stopScenes()
-  pressedPanel = !!(event.target as Element | null)?.closest?.('.tag')
+  const target = event.target as Element | null
+  pressedPanel = !!target?.closest?.('.tag')
+  pressedPet = !!target?.closest?.('.hud-pet-action')
   pressX = event.clientX
   pressY = event.clientY
 }
@@ -328,10 +403,13 @@ function onPointerUp(event: PointerEvent): void {
     if (pressedPanel) {
       if (!pinned.value) setExpanded(false)
       void invoke('desko_hud_open_codex').catch(() => {})
+    } else if (pressedPet) {
+      playPetMove()
     } else {
       void playLifeMove()
     }
   }
+  pressedPet = false
   pressedPanel = false
   if (!dragging) resumeSchedule()
 }
@@ -364,8 +442,7 @@ onMounted(async () => {
     await listen<CodexHudEventPayload>('codex-hud:state', (event) => {
       void applyPayload(event.payload)
     }),
-    await appWindow.onMoved(({ payload }) => {
-      // 生活场景不搬窗口，能收到 Moved 的就只有用户拖动。
+    await listen<{ x: number; y: number }>('codex-hud:drag-moved', ({ payload }) => {
       markDragging()
       if (!revealed) return
       clearTimeout(saveTimer)
@@ -381,12 +458,14 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  resizeRequest++
   motionMedia.removeEventListener('change', onMotionPreferenceChange)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   clearTimeout(saveTimer)
   clearTimeout(dragSettleTimer)
   clearTimeout(sceneTimer)
   clearTimeout(moveTimer)
+  clearTimeout(hoverLeaveTimer)
   clearDwell()
   unlisten.forEach((stop) => stop())
   unlisten = []
@@ -396,24 +475,38 @@ onUnmounted(() => {
 <template>
   <div
     class="hud"
-    role="img"
+    :class="{
+      'hud-opening': opening,
+      'hud-repositioning': opening && (expansionOffset?.x || expansionOffset?.y),
+    }"
+    :style="{
+      '--hud-open-x': `${expansionOffset?.x ?? 0}px`,
+      '--hud-open-y': `${expansionOffset?.y ?? 0}px`,
+      '--hud-heading-delay': expansionOffset?.y ? '95ms' : '45ms',
+    }"
+    role="group"
     :aria-label="ariaLabel"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
+    @pointerenter="onRootPointerEnter"
     @pointerleave="onRootPointerLeave"
     @contextmenu.prevent="onContextMenu"
   >
     <CodexHudSprite
       v-if="state"
       :state="state"
-      :expanded="expanded"
+      :expanded="renderedExpanded"
       :pinned="pinned"
       :move="moveId"
       idle
       react
       @pointerenter="onSpritePointerEnter"
+      @toggle="setExpanded(!expanded)"
+      @pet="playPetMove"
+      @settings="openHudSettings"
+      @hide="hideFromHud"
     />
   </div>
 </template>
@@ -424,9 +517,11 @@ onUnmounted(() => {
   height: 100%;
   padding: 4px;
   display: flex;
+  container-type: inline-size;
   align-items: flex-start;
-  justify-content: center;
   overflow: hidden;
   cursor: pointer;
 }
+.hud-opening :deep(.hud-character),
+.hud-repositioning :deep(.sprite) { visibility: hidden; }
 </style>

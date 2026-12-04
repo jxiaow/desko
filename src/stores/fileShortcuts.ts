@@ -35,17 +35,18 @@ export const useFileShortcutsStore = defineStore('fileShortcuts', () => {
     }
   }
 
-  const addShortcut = async (name: string, path: string, shortcutType: 'file' | 'folder') => {
-    const created = await api.createFileShortcut({ name, path, shortcut_type: shortcutType })
+  const addShortcut = async (name: string, path: string, shortcutType: 'file' | 'folder', notes?: string) => {
+    const created = await api.createFileShortcut({ name, path, shortcut_type: shortcutType, ...(notes !== undefined && { notes }) })
     shortcuts.value.unshift(created)
     return created
   }
 
-  const updateShortcut = async (id: string, name: string, path: string, shortcutType: 'file' | 'folder') => {
-    await api.updateFileShortcut(id, { name, path, shortcut_type: shortcutType })
+  const updateShortcut = async (id: string, name: string, path: string, shortcutType: 'file' | 'folder', notes?: string) => {
+    const changes = { name, path, shortcut_type: shortcutType, ...(notes !== undefined && { notes }) }
+    await api.updateFileShortcut(id, changes)
     const idx = shortcuts.value.findIndex(s => s.id === id)
     if (idx !== -1) {
-      shortcuts.value[idx] = { ...shortcuts.value[idx], name, path, shortcut_type: shortcutType }
+      shortcuts.value[idx] = { ...shortcuts.value[idx], ...changes }
     }
   }
 

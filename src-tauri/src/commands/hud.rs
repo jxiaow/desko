@@ -4,9 +4,10 @@ use codex_core::models::codex::{
 };
 use codex_core::modules::{codex_account, codex_quota, codex_session_manager};
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
-    AppHandle, Emitter, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 
@@ -15,9 +16,10 @@ use crate::AppState;
 const HUD_LABEL: &str = "codex-hud";
 const MAIN_LABEL: &str = "main";
 const HUD_URL: &str = "hud.html";
-const HUD_WIDTH: f64 = 136.0;
-const HUD_HEIGHT: f64 = 74.0;
-const HUD_EXPANDED_HEIGHT: f64 = 144.0;
+const HUD_WIDTH: f64 = 140.0;
+const HUD_EXPANDED_WIDTH: f64 = 272.0;
+const HUD_HEIGHT: f64 = 66.0;
+const HUD_EXPANDED_HEIGHT: f64 = 148.0;
 const HUD_MARGIN: i32 = 24;
 const POSITION_KEY: &str = "codex_hud_position";
 const MENU_SETTINGS: &str = "hud-settings";
@@ -29,6 +31,15 @@ struct HudPosition {
     y: i32,
 }
 
+#[derive(Default)]
+pub struct HudPlacement(Mutex<HudWindowPlacement>);
+
+#[derive(Default)]
+struct HudWindowPlacement {
+    position: Option<PhysicalPosition<i32>>,
+    compact_origin: Option<PhysicalPosition<i32>>,
+}
+
 fn read_saved_position(state: &AppState) -> Option<PhysicalPosition<i32>> {
     let db = state.db.lock().ok()?;
     let raw = db.get_meta(POSITION_KEY).ok().flatten()?;
@@ -36,52 +47,22 @@ fn read_saved_position(state: &AppState) -> Option<PhysicalPosition<i32>> {
     Some(PhysicalPosition::new(position.x, position.y))
 }
 
-fn clamp_to_work_area(
-    position: PhysicalPosition<i32>,
-    app: &AppHandle<impl Runtime>,
-    window: &WebviewWindow<impl Runtime>,
-) -> Result<PhysicalPosition<i32>, String> {
-    let Some(monitor) = app
-        .monitor_from_point(position.x as f64, position.y as f64)
-        .map_err(|err| err.to_string())?
-    else {
-        return Ok(position);
-    };
-    Ok(clamp_to_monitor(position, monitor.work_area(), window)?)
-}
-
-/// 展开态只向下长，角色位置必须一动不动：定位与钳制一律按展开高度预留底边空间。
-fn reserve_height(window: &WebviewWindow<impl Runtime>) -> Result<i32, String> {
-    let scale = window.scale_factor().map_err(|err| err.to_string())?;
-    let expanded = (HUD_EXPANDED_HEIGHT * scale).round() as i32;
-    let current = i32::try_from(window.outer_size().map_err(|err| err.to_string())?.height)
-        .map_err(|_| "挂件窗口高度超出范围".to_string())?;
-    Ok(expanded.max(current))
-}
-
 fn clamp_to_monitor(
     position: PhysicalPosition<i32>,
     work_area: &tauri::PhysicalRect<i32, u32>,
-    window: &WebviewWindow<impl Runtime>,
-) -> Result<PhysicalPosition<i32>, String> {
-    let size = window.outer_size().map_err(|err| err.to_string())?;
-    let window_width = i32::try_from(size.width)
-        .map_err(|_| "挂件窗口宽度超出范围".to_string())?;
-    let window_height = reserve_height(window)?;
-    let area_width = i32::try_from(work_area.size.width)
-        .map_err(|_| "显示器宽度超出范围".to_string())?;
-    let area_height = i32::try_from(work_area.size.height)
-        .map_err(|_| "显示器高度超出范围".to_string())?;
+    size: PhysicalSize<u32>,
+) -> PhysicalPosition<i32> {
+    let max_offset = |total: u32, used: u32| {
+        i32::try_from(total.saturating_sub(used)).unwrap_or(i32::MAX)
+    };
+    let origin = work_area.position;
+    let max_x = origin.x.saturating_add(max_offset(work_area.size.width, size.width));
+    let max_y = origin.y.saturating_add(max_offset(work_area.size.height, size.height));
+    PhysicalPosition::new(position.x.clamp(origin.x, max_x), position.y.clamp(origin.y, max_y))
+}
 
-    let min_x = work_area.position.x;
-    let min_y = work_area.position.y;
-    let max_x = min_x.saturating_add(area_width).saturating_sub(window_width).max(min_x);
-    let max_y = min_y.saturating_add(area_height).saturating_sub(window_height).max(min_y);
-
-    Ok(PhysicalPosition::new(
-        position.x.clamp(min_x, max_x),
-        position.y.clamp(min_y, max_y),
-    ))
+fn compact_size(scale: f64) -> PhysicalSize<u32> {
+    tauri::LogicalSize::new(HUD_WIDTH, HUD_HEIGHT).to_physical(scale)
 }
 
 fn place_hud_window<R: Runtime>(
@@ -90,13 +71,12 @@ fn place_hud_window<R: Runtime>(
     saved: Option<PhysicalPosition<i32>>,
 ) -> Result<(), String> {
     if let Some(saved) = saved {
-        let visible = app
+        if let Some(monitor) = app
             .monitor_from_point(saved.x as f64, saved.y as f64)
             .map_err(|err| err.to_string())?
-            .is_some();
-        if visible {
+        {
             return window
-                .set_position(clamp_to_work_area(saved, app, window)?)
+                .set_position(clamp_to_monitor(saved, monitor.work_area(), compact_size(monitor.scale_factor())))
                 .map_err(|err| err.to_string());
         }
     }
@@ -105,20 +85,17 @@ fn place_hud_window<R: Runtime>(
         return Ok(());
     };
     let work_area = monitor.work_area();
-    let size = window.outer_size().map_err(|err| err.to_string())?;
-    let window_width = i32::try_from(size.width)
-        .map_err(|_| "挂件窗口宽度超出范围".to_string())?;
-    let window_height = reserve_height(window)?;
+    let size = compact_size(monitor.scale_factor());
     let margin = (HUD_MARGIN as f64 * monitor.scale_factor()).round() as i32;
     let x = work_area.position.x
         + i32::try_from(work_area.size.width)
             .map_err(|_| "显示器宽度超出范围".to_string())?
-        - window_width
+        - size.width as i32
         - margin;
     let y = work_area.position.y
         + i32::try_from(work_area.size.height)
             .map_err(|_| "显示器高度超出范围".to_string())?
-        - window_height
+        - size.height as i32
         - margin;
 
     window
@@ -129,17 +106,30 @@ fn place_hud_window<R: Runtime>(
         .map_err(|err| err.to_string())
 }
 
-/// 拖动期间也要给面板留出下探空间：越界的窗口就地夹回，角色不会跳到屏幕外。
-fn clamp_window_to_monitor(window: &WebviewWindow<impl Runtime>) -> Result<(), String> {
+fn on_hud_moved(window: &WebviewWindow<impl Runtime>) -> Result<(), String> {
     let position = window.outer_position().map_err(|err| err.to_string())?;
-    let Some(monitor) = window.current_monitor().map_err(|err| err.to_string())? else {
-        return Ok(());
+    let state = window.state::<HudPlacement>();
+    let clamped = match window.current_monitor().map_err(|err| err.to_string())? {
+        Some(monitor) => {
+            let size = window.outer_size().map_err(|err| err.to_string())?;
+            clamp_to_monitor(position, monitor.work_area(), size)
+        }
+        None => position,
     };
-    let clamped = clamp_to_monitor(position, monitor.work_area(), window)?;
-    if clamped.x == position.x && clamped.y == position.y {
-        return Ok(());
+    {
+        let mut placement = state.0.lock().map_err(|err| err.to_string())?;
+        if placement.position == Some(position) {
+            return Ok(());
+        }
+        placement.position = Some(clamped);
+        placement.compact_origin = None;
     }
-    window.set_position(clamped).map_err(|err| err.to_string())
+    if clamped != position {
+        window.set_position(clamped).map_err(|err| err.to_string())?;
+    }
+    window
+        .emit_to(HUD_LABEL, "codex-hud:drag-moved", HudPosition { x: clamped.x, y: clamped.y })
+        .map_err(|err| err.to_string())
 }
 
 /// 隐藏挂件的唯一收口：先藏窗口，再由主窗口把 `codex_hud_enabled` 落回 false 并销毁。
@@ -191,6 +181,14 @@ fn create_hud_window<R: Runtime>(
         .build()
         .map_err(|err| format!("无法创建挂件窗口：{err}"))?;
 
+    if let Err(err) = place_hud_window(app, &window, saved) {
+        let _ = window.destroy();
+        return Err(err);
+    }
+
+    *window.state::<HudPlacement>().0.lock().map_err(|err| err.to_string())? =
+        HudWindowPlacement::default();
+
     let app_for_close = app.clone();
     let window_for_close = window.clone();
     window.on_window_event(move |event| match event {
@@ -199,7 +197,7 @@ fn create_hud_window<R: Runtime>(
             dismiss_hud(&app_for_close);
         }
         WindowEvent::Moved(_) => {
-            let _ = clamp_window_to_monitor(&window_for_close);
+            let _ = on_hud_moved(&window_for_close);
         }
         _ => {}
     });
@@ -218,10 +216,6 @@ fn create_hud_window<R: Runtime>(
         _ => {}
     });
 
-    if let Err(err) = place_hud_window(app, &window, saved) {
-        let _ = window.destroy();
-        return Err(err);
-    }
     Ok(())
 }
 
@@ -293,26 +287,94 @@ pub fn desko_hud_set_tray(app: AppHandle, checked: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn desko_hud_open_codex(app: AppHandle) -> Result<(), String> {
+pub fn desko_hud_open_codex(app: AppHandle, settings: Option<bool>) -> Result<(), String> {
     let Some(window) = app.get_webview_window(MAIN_LABEL) else {
         return Err("主窗口不可用".into());
     };
     window.show().map_err(|err| err.to_string())?;
     window.unminimize().map_err(|err| err.to_string())?;
     window.set_focus().map_err(|err| err.to_string())?;
-    app.emit_to(MAIN_LABEL, "codex-hud:open", ())
+    let event = if settings.unwrap_or(false) {
+        "codex-hud:open-settings"
+    } else {
+        "codex-hud:open"
+    };
+    app.emit_to(MAIN_LABEL, event, ())
         .map_err(|err| err.to_string())
 }
 
+#[derive(Serialize)]
+pub struct HudExpansionOffset {
+    x: f64,
+    y: f64,
+}
+
 #[tauri::command]
-pub fn desko_hud_set_expanded(app: AppHandle, expanded: bool) -> Result<(), String> {
+pub fn desko_hud_set_expanded(
+    app: AppHandle,
+    expanded: bool,
+    preview: Option<bool>,
+) -> Result<Option<HudExpansionOffset>, String> {
     let Some(window) = app.get_webview_window(HUD_LABEL) else {
-        return Ok(());
+        return Ok(None);
     };
-    let height = if expanded { HUD_EXPANDED_HEIGHT } else { HUD_HEIGHT };
-    window
-        .set_size(tauri::LogicalSize::new(HUD_WIDTH, height))
-        .map_err(|err| err.to_string())
+    let size = if expanded {
+        tauri::LogicalSize::new(HUD_EXPANDED_WIDTH, HUD_EXPANDED_HEIGHT)
+    } else {
+        tauri::LogicalSize::new(HUD_WIDTH, HUD_HEIGHT)
+    };
+    let position = window.outer_position().map_err(|err| err.to_string())?;
+    let monitor = window.current_monitor().map_err(|err| err.to_string())?;
+    let scale = window.scale_factor().map_err(|err| err.to_string())?;
+    let state = window.state::<HudPlacement>();
+    let (target, offset) = {
+        let mut placement = state.0.lock().map_err(|err| err.to_string())?;
+        let desired = placement.compact_origin.unwrap_or(position);
+        let target = monitor.as_ref().map_or(desired, |monitor| {
+            clamp_to_monitor(desired, monitor.work_area(), size.to_physical(scale))
+        });
+        // 将收起窗口的屏幕位置换算成展开窗口里的 CSS 像素。
+        let offset = expanded.then(|| HudExpansionOffset {
+            x: (f64::from(position.x) - f64::from(target.x)) / scale,
+            y: (f64::from(position.y) - f64::from(target.y)) / scale,
+        });
+        if preview.unwrap_or(false) {
+            return Ok(offset);
+        }
+        placement.compact_origin = (expanded && target != desired).then_some(desired);
+        // 展开避让和收起归位的 Moved 事件不会触发拖动或覆盖保存位置。
+        placement.position = Some(target);
+        (target, offset)
+    };
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+        // 无边框窗口的外部尺寸和客户区尺寸相同。位置和尺寸一起更新，避免产生中间帧。
+        let size = size.to_physical::<i32>(scale);
+        let hwnd = HWND(window.hwnd().map_err(|err| err.to_string())?.0);
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                target.x,
+                target.y,
+                size.width,
+                size.height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        }
+        .map_err(|err| err.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        window.set_size(size).map_err(|err| err.to_string())?;
+        if target != position {
+            window.set_position(target).map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(offset)
 }
 
 #[tauri::command]
@@ -461,6 +523,25 @@ pub async fn desko_hud_refresh_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_hud_reaches_work_area_edge_on_scaled_monitor() {
+        let work_area = tauri::PhysicalRect {
+            position: PhysicalPosition::new(-1920, 0),
+            size: PhysicalSize::new(1920, 1040),
+        };
+        let edge = PhysicalPosition::new(0, 1040);
+        let compact = compact_size(1.5);
+        let expanded = tauri::LogicalSize::new(HUD_EXPANDED_WIDTH, HUD_EXPANDED_HEIGHT)
+            .to_physical(1.5);
+
+        let compact_position = clamp_to_monitor(edge, &work_area, compact);
+        assert_eq!(compact_position, PhysicalPosition::new(-210, 941));
+        assert_eq!(
+            clamp_to_monitor(compact_position, &work_area, expanded),
+            PhysicalPosition::new(-408, 818)
+        );
+    }
 
     #[test]
     fn locked_payload_only_exposes_render_fields() {

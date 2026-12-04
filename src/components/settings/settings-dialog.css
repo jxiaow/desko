@@ -1,0 +1,130 @@
+.settings-overlay {
+  background: rgb(0 0 0 / 56%);
+}
+
+.settings-overlay > .modal.wide.settings-surface {
+  width: min(760px, 94%);
+  height: min(540px, 90%);
+  max-width: none;
+  max-height: none;
+  border-radius: 12px;
+  background: var(--stage-bg);
+}
+
+.settings-dialog { flex-direction: row; }
+.settings-nav {
+  flex: 0 0 184px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 10px;
+  border-right: 1px solid var(--border);
+  background: var(--shell-bg);
+}
+
+.settings-nav h2 { margin: 0; padding: 2px 8px 10px; font-size: 14px; font-weight: 600; }
+.settings-nav .nav-group-label {
+  padding: 10px 8px 4px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+
+.settings-nav .nav-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.settings-nav .nav-tab:hover { background: var(--hover-bg); color: var(--text-1); }
+.settings-nav .nav-tab.on {
+  background: var(--nav-active);
+  color: var(--text-1);
+  font-weight: 500;
+  box-shadow: var(--nav-active-shadow);
+}
+.settings-nav .nav-tab.on::before {
+  content: '';
+  position: absolute;
+  inset: 8px auto 8px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.settings-surface :is(.nav-tab, .btn, .seg button, .chip, .theme-chip):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.settings-surface .settings-head {
+  min-height: 46px;
+  justify-content: space-between;
+  padding-inline: 22px 16px;
+}
+.settings-surface .settings-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.settings-surface .modal-body { padding: 18px 22px; }
+.settings-surface .modal-body > * { flex-shrink: 0; }
+
+.settings-surface .group-content {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--rim);
+}
+
+:root .settings-overlay .settings-surface .modal-body .setting-item {
+  width: 100%;
+  min-height: 46px;
+  margin: 0;
+  padding: 7px 14px;
+  gap: 12px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+}
+:root .settings-overlay .settings-surface .modal-body .setting-item:last-child { border-bottom: 0; }
+:root .settings-overlay .settings-surface .modal-body .setting-item:hover { background: var(--hover-bg); }
+.settings-surface .setting-info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.settings-surface .modal-body .setting-name { font-size: 12px; }
+.settings-surface .modal-body .setting-desc { display: block; overflow: visible; font-size: 11px; color: var(--text-3); }
+.settings-surface .settings-section-label { margin: 14px 0 6px; font-size: 12px; color: var(--text-3); }
+.settings-surface .settings-section-label:first-child { margin-top: 0; }
+.settings-surface .pane-hint { margin: 0; }
+
+.settings-surface :is(.btn, .action-btn, .seg, .seg > button, .chip, .row-btn, .btn-primary, .btn-secondary) {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.settings-surface :is(.btn, .action-btn):disabled { opacity: .45; }
+.settings-surface .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.settings-surface .seg > button { flex: 0 0 auto; }
+.settings-surface .switch:has(input:disabled) { opacity: .45; }
+.settings-surface .number-input { height: 26px; border-radius: 7px; background: var(--input-bg); }
+
+.settings-surface .modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  flex-shrink: 0;
+}
+.settings-surface .modal-foot .btn { height: 30px; padding: 0 14px; border-radius: 7px; font-size: 12px; }
+
+@media (max-width: 760px) {
+  .web-settings.settings-surface .modal-body { padding: 14px max(14px, env(safe-area-inset-right)) 14px max(14px, env(safe-area-inset-left)); }
+  .web-settings.settings-surface .modal-foot .btn { height: 32px; border-radius: 8px; }
+}

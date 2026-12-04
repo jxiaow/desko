@@ -16,7 +16,7 @@ export interface LocalPath {
   notes: string
   isNew: boolean
   isDeleted: boolean
-  /** 库里存的是旧格式（整条地址），保存时改写回库 */
+  /** 用户编辑过或从旧地址格式归一化，保存时更新 */
   dirty: boolean
 }
 
@@ -122,6 +122,7 @@ export interface FileShortcut {
   name: string
   path: string
   shortcut_type: 'file' | 'folder'
+  notes?: string
   created_at: number
 }
 
@@ -129,10 +130,12 @@ export interface CreateFileShortcutInput {
   name: string
   path: string
   shortcut_type: 'file' | 'folder'
+  notes?: string
 }
 
 export interface UpdateFileShortcutInput {
   name?: string
   path?: string
   shortcut_type?: 'file' | 'folder'
+  notes?: string
 }

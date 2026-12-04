@@ -6,6 +6,7 @@ import { formatTokenCount as compact, formatUsageCost, usageDays, type UsageRang
 const props = defineProps<{ buckets: CodexUsageBucket[]; range: UsageRange; updatedAt: number }>()
 const days = computed(() => usageDays(props.buckets, props.range, new Date(props.updatedAt)))
 const activeKey = ref('')
+const showBreakdown = ref(false)
 const selected = computed(() => days.value.find(day => day.key === activeKey.value) ?? [...days.value].reverse().find(day => day.recorded))
 const numberFormat = new Intl.NumberFormat('zh-CN')
 const num = (value: number) => numberFormat.format(value)
@@ -51,14 +52,10 @@ function move(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section class="rcard daily-chart" aria-label="每日用量趋势">
-    <header class="daily-heading">
-      <h3>每日用量</h3>
-      <span v-if="days.length">{{ days[0].key }} — {{ days[days.length - 1].key }}</span>
-    </header>
+  <section class="daily-chart" aria-label="每日用量趋势">
     <div class="daily-plots">
-      <div v-for="plot in plots" :key="plot.key" class="usage-series" :class="{ 'total-series': plot.key === 'total' }" role="group" :aria-label="plot.label">
-        <div class="series-heading"><h4><i v-if="plot.key !== 'total'" :class="`sw-${plot.key}`" />{{ plot.label }}</h4><span v-if="plot.key !== 'total'">独立刻度</span><span v-else>Token</span></div>
+      <div v-for="plot in plots" v-show="plot.key === 'total' || showBreakdown" :key="plot.key" class="usage-series" :class="{ 'total-series': plot.key === 'total' }" role="group" :aria-label="plot.label">
+        <div v-if="plot.key !== 'total'" class="series-heading"><h4><i :class="`sw-${plot.key}`" />{{ plot.label }}</h4><span>独立刻度</span></div>
         <div class="usage-plot" :class="{ 'daily-plot': plot.key === 'total' }" :data-days="days.length">
           <div class="usg-scale" aria-hidden="true" :data-metric="plot.key" :data-max="plot.maximum">
             <span>{{ compact(plot.maximum) }}</span><span>{{ compact(plot.maximum / 2) }}</span><span>0</span>
@@ -71,6 +68,7 @@ function move(event: KeyboardEvent) {
                   <span v-for="metric in metrics" :key="metric.key" class="usg-bar usg-segment" :class="`usg-${metric.key}`" :data-metric="metric.key" :data-value="value(day, metric.key)" :style="{ height: height(value(day, metric.key), day.totalTokens) }" />
                 </span>
                 <span v-else class="usg-bar" :class="[`usg-${plot.key}`, { 'has-value': value(day, plot.key) > 0 }]" :data-metric="plot.key" :data-value="value(day, plot.key)" :style="{ height: height(value(day, plot.key), plot.maximum) }" aria-hidden="true" />
+                <span v-if="plot.key === 'total' && days.length <= 7 && day.totalTokens" class="usg-bar-value" :style="{ bottom: height(day.totalTokens, plot.maximum) }" aria-hidden="true">{{ compact(day.totalTokens) }}</span>
                 <span class="usg-x" :class="{ 'tick-regular': label(index), 'tick-compact': index === 0 || index === Math.floor((days.length - 1) / 2) || index === days.length - 1 }">{{ day.key.slice(5) }}</span>
               </button>
             </div>
@@ -83,18 +81,23 @@ function move(event: KeyboardEvent) {
       <div v-if="selected" class="daily-legend">
         <span v-for="metric in metrics" :key="metric.key" :title="`${num(value(selected, metric.key))} Token`"><i :class="`sw-${metric.key}`" />{{ metric.label }} {{ compact(value(selected, metric.key)) }}</span>
       </div>
+      <button class="daily-expand" type="button" :aria-expanded="showBreakdown" @click="showBreakdown = !showBreakdown">{{ showBreakdown ? '收起分项趋势' : '分项趋势' }}</button>
     </div>
   </section>
 </template>
 
 <style scoped>
-.daily-chart { padding:16px 18px 0; container:daily-chart / inline-size; }
-.daily-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 14px; }
-.daily-heading h3 { margin:0; font-size:var(--text-base); font-weight:600; color:var(--text); }
-.daily-heading > span { font-size:var(--text-xs); color:var(--text-muted); font-variant-numeric:tabular-nums; }
-.daily-plots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px; margin-top:14px; }
+.daily-chart { container:daily-chart / inline-size; }
+.daily-plots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
 .usage-series { --plot-height:76px; min-width:0; padding-top:12px; border-top:1px solid var(--border); container:usage-series / inline-size; }
-.total-series { --plot-height:128px; grid-column:1 / -1; padding-top:0; border-top:0; }
+.total-series { --plot-height:86px; grid-column:1 / -1; padding-top:0; border-top:0; }
+.total-series .usage-plot { margin-top: 15px; margin-bottom: 24px; grid-template-columns: minmax(0, 1fr); }
+.total-series :is(.usg-scale, .metric-grid) { display: none; }
+.total-series .daily-column.selected { background: transparent; }
+.total-series .usg-stack { border-radius: 4px 4px 1px 1px; }
+.usg-bar-value { position: absolute; padding-bottom: 3px; font: 10.5px var(--font-mono); color: var(--text-muted); pointer-events: none; }
+.daily-expand { margin-inline-start: auto; padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: inherit; cursor: pointer; white-space: nowrap; }
+.daily-expand:hover { background: var(--hover); }
 .series-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .series-heading h4 { display:flex; align-items:center; gap:6px; margin:0; font-size:var(--text-sm); font-weight:500; color:var(--text-secondary); }
 .series-heading h4 i { width:8px; height:8px; border-radius:2px; }
@@ -116,12 +119,12 @@ function move(event: KeyboardEvent) {
 .usg-bar, .usg-stack { pointer-events:none; }
 .usg-bar.has-value, .usg-stack.has-value { min-height:2px; }
 .usg-segment { flex-shrink:0; width:100%; max-width:none; border-radius:0; }
-.usg-output, .sw-output { background:var(--usage-output); }.usg-cached, .sw-cached { background:var(--usage-cached); }.usg-fresh, .sw-fresh { background:var(--usage-fresh); }
+.usg-output, .sw-output { background:var(--usage-output); }.usg-cached, .sw-cached { background:var(--usage-cache-hatch), var(--usage-cached); }.usg-fresh, .sw-fresh { background:var(--usage-fresh); }
 .usg-x { position:absolute; top:100%; left:50%; transform:translateX(-50%); padding-top:8px; white-space:nowrap; font-size:var(--text-xs); color:var(--text-muted); font-variant-numeric:tabular-nums; }
 .usg-x:not(.tick-regular) { display:none; }
 .daily-column:first-child .usg-x { left:0; transform:none; }
 .daily-column:last-child .usg-x { left:auto; right:0; transform:none; }
-.daily-readout { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; min-height:46px; padding:10px 0; border-top:1px solid var(--border); font-size:var(--text-sm); color:var(--text-muted); }
+.daily-readout { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:32px; padding:3px 0; border-top:1px solid var(--border); font-size:var(--text-xs); color:var(--text-muted); }
 .daily-readout b { margin-right:12px; font-weight:500; color:var(--text-secondary); }.daily-readout strong { margin-right:3px; font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; }
 .no-record { margin-left:8px; }.daily-legend { display:flex; flex-wrap:wrap; gap:8px 14px; }.daily-legend span { display:flex; align-items:center; gap:5px; font-variant-numeric:tabular-nums; }.daily-legend i { width:10px; height:10px; border-radius:2px; }
 @container daily-chart (max-width:520px) { .usage-series { grid-column:1 / -1; } }

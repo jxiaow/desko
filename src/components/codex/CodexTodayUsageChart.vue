@@ -6,7 +6,7 @@ import { formatTokenCount as compact, formatUsageCost, usageHours, usageWindowFr
 const props = defineProps<{ report: CodexSessionUsageReport; updatedAt: number }>()
 const chart = ref<SVGSVGElement | null>(null)
 const chartWidth = ref(800)
-const chartHeight = 180
+const chartHeight = 134
 let observer: ResizeObserver | undefined
 onMounted(() => {
   observer = new ResizeObserver(([entry]) => {
@@ -55,7 +55,7 @@ function hourTitle(hour: CodexUsageHour, format: (value: number) => string): str
 </script>
 
 <template>
-  <section class="rcard today-chart" aria-label="今日小时用量趋势">
+  <section class="today-chart" aria-label="今日小时用量趋势">
     <div class="today-heading">
       <h3>每小时用量</h3>
       <div class="today-heading-meta">
@@ -99,7 +99,7 @@ function hourTitle(hour: CodexUsageHour, format: (value: number) => string): str
 .today-heading h3 { margin: 0; font-size: var(--text-base); font-weight: 600; color: var(--text); }
 .today-heading-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: var(--text-xs); color: var(--text-muted); }
 .today-peak b { font-weight: 500; color: var(--text-secondary); }
-.hourly-svg { display: block; width: 100%; height: 180px; overflow: visible; margin-top: 8px; }
+.hourly-svg { display: block; width: 100%; height: 134px; overflow: visible; margin-top: 8px; }
 .hour-grid line { stroke: color-mix(in srgb, var(--border) 50%, transparent); stroke-dasharray: 3 4; }
 .hour-grid text, .hour-x, .hour-future-label { fill: var(--text-muted); font-size: var(--text-xs); font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 .hour-future { fill: color-mix(in srgb, var(--border) 25%, transparent); opacity: .5; }
@@ -110,7 +110,7 @@ function hourTitle(hour: CodexUsageHour, format: (value: number) => string): str
 .hour-dot { fill: var(--accent); }
 .hour-target { fill: transparent; cursor: pointer; }
 .hour-target:focus-visible { outline: none; stroke: var(--accent); stroke-width: 2; }
-.hour-detail { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; padding-top: 8px; font-size: var(--text-sm); color: var(--text-muted); }
+.hour-detail { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; padding: 0 0 9px; font-size: var(--text-sm); color: var(--text-muted); }
 .hour-detail b { font-weight: 500; color: var(--text-secondary); }
 @media (max-width: 600px) { .today-heading-meta { flex-basis: 100%; justify-content: space-between; } }
 </style>

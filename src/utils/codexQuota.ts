@@ -140,6 +140,17 @@ export function codexCredits(account: CodexQuotaAccount): CodexCredits | null {
   return unlimited || remaining !== null ? { remaining, total: null, percentage: null, unlimited, resetTime: null, monthly: false } : null
 }
 
+/** 每个窗口单独采样，主读数切到周额度时可以使用它此前已收到的样本。 */
+export function codexQuotaTrendReadings(account: CodexQuotaAccount) {
+  const readings = [...codexQuotaWindows(account), ...codexAdditionalQuotaWindows(account)].map(window => {
+    const label = window.label === '周额度' ? '7 天额度' : window.label
+    return { key: `${window.id}:${label}`, label, percentage: window.percentage }
+  })
+  const credits = codexCredits(account)
+  if (credits?.percentage != null) readings.push({ key: 'credits', label: 'Credits', percentage: credits.percentage })
+  return readings
+}
+
 export function codexQuotaRemaining(account: CodexQuotaAccount): number | null {
   const percentages = codexQuotaWindows(account).map(window => window.percentage)
   const credits = codexCredits(account)

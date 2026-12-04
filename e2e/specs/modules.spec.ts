@@ -38,7 +38,7 @@ test.describe('模块开关', () => {
     await expect(page.locator('.onb-page')).toBeVisible()
     await expect(page.locator('.onb-title')).toHaveText('选择要启用的模块')
     await expect(page.locator('.module-tile')).toHaveCount(8)
-    await expect(page.locator('.onb-count')).toHaveText('点击模块开始启用')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 0 / 8 个模块')
     await expect(page.locator('.onb-cta')).toBeDisabled()
     await page.evaluate(async () => {
       const path = '/src/services/transport.ts'
@@ -63,9 +63,9 @@ test.describe('模块开关', () => {
       expect(await e2e.count(page, cmd)).toBe(0)
     }
 
-    await page.locator('.module-tile', { hasText: '小记' }).click()
+    await page.locator('.module-tile', { hasText: '笔记' }).click()
     await expect(page).toHaveURL(/\/start$/)
-    await expect(page.locator('.onb-count')).toHaveText('已启用 1 个模块')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 1 / 8 个模块')
     await expect(page.locator('.onb-cta')).toBeEnabled()
     await expect(page.locator('.module-tile[aria-pressed="true"]')).toHaveCount(1)
     await expect(page.locator('#app-sidebar')).toHaveCount(0)
@@ -88,20 +88,20 @@ test.describe('模块开关', () => {
       await dialog.locator('.settings-pane:visible .setting-item .setting-name').evaluateAll((els) =>
         els.map((el) => el.textContent?.trim()),
       ),
-    ).toEqual(['小记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex'])
+    ).toEqual(['笔记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex'])
   })
 
   test('关核心页：入口当场收起，当前页带回下一个开启的模块，重开即恢复', async ({ page }) => {
     await bootUnlocked(page, {}, '/notes')
     const dialog = await openSettings(page, 'modules')
-    await moduleNameRow(page, '小记').locator('.switch-slider').click()
+    await moduleNameRow(page, '笔记').locator('.switch-slider').click()
     await expectToast(page, '设置已保存')
     await expect(page).toHaveURL(/\/entries$/)
     expect(await e2e.count(page, 'set_setting')).toBeGreaterThan(0)
     await waitForToastGone(page)
 
-    await moduleNameRow(page, '小记').locator('.switch-slider').click()
-    await expectToast(page, '小记已开启')
+    await moduleNameRow(page, '笔记').locator('.switch-slider').click()
+    await expectToast(page, '笔记已开启')
     await dialog.locator('.dialog-close').click()
     await expect(page.locator('a.nav-item[href="/notes"]')).toHaveCount(1)
     await page.locator('a.nav-item[href="/notes"]').click()
@@ -126,7 +126,7 @@ test.describe('模块开关', () => {
 
   test('核心页关掉的解锁预取不跑：锁定再解锁仍不发收藏请求', async ({ page }) => {
     await bootUnlocked(page, { settings: { entries_enabled: 'false' } })
-    await page.locator('button[title="锁定"]').click()
+    await page.getByRole('button', { name: '锁定', exact: true }).click()
     await page.locator('.unlock-input').fill('e2e-master-123')
     await page.locator('.unlock-btn').click()
     await expect(page.locator('.app-layout')).toBeVisible()
@@ -151,13 +151,13 @@ test.describe('模块开关', () => {
     await page.getByRole('menuitem', { name: '设置', exact: true }).click()
     const dialog = page.locator('.settings-dialog')
     await dialog.locator('.nav-tab', { hasText: '模块' }).click()
-    await moduleNameRow(page, '小记').locator('.switch-slider').click()
-    await expectToast(page, '小记已开启')
+    await moduleNameRow(page, '笔记').locator('.switch-slider').click()
+    await expectToast(page, '笔记已开启')
     await dialog.locator('.dialog-close').click()
 
     await expect(page).toHaveURL(/\/start$/)
     await expect(page.locator('.module-tile[aria-pressed="true"]')).toHaveCount(1)
-    await expect(page.locator('.onb-count')).toHaveText('已启用 1 个模块')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 1 / 8 个模块')
     await expect(page.locator('#app-sidebar')).toHaveCount(0)
 
     await page.locator('.onb-cta').click()
@@ -174,14 +174,14 @@ test.describe('模块开关', () => {
     await expect(page.locator('.onb-cta')).toBeInViewport()
     expect(await page.locator('.content-inner.onb-page').evaluate((el) => el.scrollTop)).toBe(0)
 
-    for (const name of ['小记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex']) {
+    for (const name of ['笔记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex']) {
       const tile = page.locator('.module-tile', { hasText: name })
       await tile.click()
       await expect(tile).toHaveAttribute('aria-pressed', 'true')
       await expect(page).toHaveURL(/\/start$/)
       await expect(page.locator('#app-sidebar')).toHaveCount(0)
     }
-    await expect(page.locator('.onb-count')).toHaveText('已启用 8 个模块')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 8 / 8 个模块')
     await expect(page.locator('#app-sidebar')).toHaveCount(0)
     await expect(page).toHaveURL(/\/start$/)
 

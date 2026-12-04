@@ -356,23 +356,10 @@ pub fn lock_note(state: State<AppState>, id: String) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 单条再开：域已开就免口令（口令只需输一次）
+/// 已锁回的条目没有会话 DEK，须经口令解锁或显式恢复后才能重新读取。
 #[tauri::command]
 pub fn unlock_note(state: State<AppState>, id: String) -> Result<String, AppError> {
-    let master = state.master_key.lock().map_err(lock_err)?;
-    master.as_ref().ok_or(AppError::NotUnlocked)?;
-    let lock = {
-        let db = state.db.lock().map_err(lock_err)?;
-        db.get_note_lock(&id)?.ok_or_else(|| AppError::Database("这条小记没有加密".to_string()))?
-    };
-    if let Ok(dek) = get_dek(&state, &id) {
-        if let Ok(html) = read_cipher(&lock, &dek) { return Ok(html); }
-        drop_dek(&state, &id);
-    }
-    let ndk = get_note_key(&state)?;
-    let dek = open_wrap(&lock.wrap_pass, &ndk)?;
-    put_dek(&state, &id, dek.clone())?;
-    read_cipher(&lock, &dek)
+    reveal_note(state, id)
 }
 
 #[tauri::command]
@@ -418,6 +405,31 @@ pub fn reveal_note(state: State<AppState>, id: String) -> Result<String, AppErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relocked_note_requires_passphrase_even_when_domain_is_open() {
+        use crate::{commands::notes, db::CreateNoteInput};
+
+        let state = crate::test_state();
+        *state.master_key.lock().unwrap() = Some(vec![7; 32]);
+        let passphrase = "fixture-note-password";
+        note_key_setup_with_state(&state, passphrase.into()).unwrap();
+        let note = notes::create_note(State::from_ref(&state), CreateNoteInput {
+            title: "private note".into(),
+            content_html: "<p>secret</p>".into(),
+            category: None,
+        }).unwrap();
+        lock_note(State::from_ref(&state), note.id.clone()).unwrap();
+        relock_note(State::from_ref(&state), note.id.clone()).unwrap();
+
+        assert!(note_key_status(State::from_ref(&state)).unwrap().is_open);
+        assert!(unlock_note(State::from_ref(&state), note.id.clone()).is_err());
+        assert!(note_key_unlock_with_state(&state, "wrong".into()).is_err());
+        assert!(reveal_note(State::from_ref(&state), note.id.clone()).is_err());
+
+        note_key_unlock_with_state(&state, passphrase.into()).unwrap();
+        assert_eq!(reveal_note(State::from_ref(&state), note.id).unwrap(), "<p>secret</p>");
+    }
 
     /// 旧逐条模型的一条加密小记：正文用 DEK 封进 cipher，DEK 由主密钥 + note id 封进 wrap_master
     fn legacy_row(id: &str, master_key: &[u8], html: &str) -> (String, NoteLockRow) {

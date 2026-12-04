@@ -28,6 +28,7 @@ import TitleBar from './components/layout/TitleBar.vue'
 import Sidebar from './components/layout/Sidebar.vue'
 import CodexWorkspace from './components/layout/CodexWorkspace.vue'
 import ModuleRouterView from './components/layout/ModuleRouterView.vue'
+import WebTabBar from './components/layout/WebTabBar.vue'
 import WebModuleDrawer from './components/layout/WebModuleDrawer.vue'
 import SetupPage from './components/auth/SetupPage.vue'
 import UnlockPage from './components/auth/UnlockPage.vue'
@@ -36,7 +37,6 @@ import { isWebRuntime } from './services/runtime'
 import { sidebarCollapsed } from './services/sidebar'
 import WebSettingsDialog from './components/settings/WebSettingsDialog.vue'
 import SettingsDialog from './components/settings/SettingsDialog.vue'
-import ChangePasswordDialog from './components/settings/ChangePasswordDialog.vue'
 import NoteLockDialog from './components/notes/NoteLockDialog.vue'
 import ToastNotification from './components/shared/ToastNotification.vue'
 import ConfirmDialog from './components/shared/ConfirmDialog.vue'
@@ -60,15 +60,13 @@ const passwordStore = usePasswordStore()
 const { evictExpiredPasswords, clearSensitiveState } = passwordStore
 const { clearClipboardTimer } = useClipboard()
 
-const toastRight = computed(() => directoryVisible.value ? 'var(--workspace-directory-width)' : '0px')
 const showSettings = ref(false)
 const showWebModules = ref(false)
 const settingsInitialTab = ref<SettingsTabId>('appearance')
-const showChangePassword = ref(false)
 const compactSidebarQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 899px)') : null
 const compactSidebar = ref(compactSidebarQuery?.matches ?? false)
 const syncCompactSidebar = (event: MediaQueryListEvent) => { compactSidebar.value = event.matches }
-const sidebarIsCompact = computed(() => !isWebRuntime() && (sidebarCollapsed.value || compactSidebar.value))
+const sidebarIsCompact = computed(() => compactSidebar.value || (!isWebRuntime() && sidebarCollapsed.value))
 /** 小记口令没在手时，设置页那一步得先解锁再改，mode 就是当前该问哪一句 */
 const noteKeyMode = ref<'unlock' | 'change' | null>(null)
 
@@ -94,12 +92,11 @@ let lockInFlight: Promise<void> | null = null
 let lockGeneration = 0
 let lockIsForced = false
 let lockResetsDrafts = false
-const finishLock = async () => {
+const finishLock = async (resetDrafts: boolean) => {
   // 挂件保留最近一次额度；账号与会话仍随应用锁定清除。
   suspendCodexHudData()
   showWebModules.value = false
   showSettings.value = false
-  showChangePassword.value = false
   noteKeyMode.value = null
   clearConfirm()
   // Browser logout may wait for an offline server. Hide private UI and clear
@@ -109,11 +106,11 @@ const finishLock = async () => {
   if (webLogout) appState.value = 'locked'
   else await lock()
   clearSensitiveState()
-  if (webLogout) {
+  if (webLogout || resetDrafts) {
     useEntriesStore().entries = []
     useFileShortcutsStore().shortcuts = []
-    toastStore.toast = { show: false, message: '', type: 'info' }
   }
+  if (webLogout) toastStore.toast = { show: false, message: '', type: 'info' }
   // 会话明文随密钥一起收回，禁用过的模块也清理。
   lockEnabledModules()
   // 撤销旧密码清除定时器，避免解锁后的新剪贴板被误删。
@@ -147,7 +144,7 @@ const doLock = (request: LockRequest = {}): Promise<void> => {
         return
       }
     }
-    if (generation === lockGeneration) await finishLock()
+    if (generation === lockGeneration) await finishLock(resetDrafts)
   }
   const task = run().finally(() => {
     if (generation === lockGeneration) { lockInFlight = null; lockIsForced = false; lockResetsDrafts = false }
@@ -210,8 +207,15 @@ onUnmounted(() => {
   window.removeEventListener('desko:web-session-expired', onWebSessionExpired)
 })
 
-// Ctrl/Cmd+B 只切换当前模块的辅助目录。
 function onGlobalKey(e: KeyboardEvent) {
+  if (!isWebRuntime() && appState.value === 'unlocked' && !e.defaultPrevented && !e.isComposing
+    && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+    e.preventDefault()
+    if (!e.repeat) void doLock()
+    return
+  }
+
+  // Ctrl/Cmd+B 只切换当前模块的辅助目录。
   if (isPageShortcutBlocked(e)) return
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'b' && directoryAvailable.value) {
     e.preventDefault()
@@ -221,7 +225,7 @@ function onGlobalKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="app-root codex-layout" :class="{ 'locked-bg': appState === 'locked', 'sidebar-collapsed': sidebarIsCompact, 'sidebar-hidden': appState === 'unlocked' && sidebarHidden, 'web-runtime': isWebRuntime() }" :style="{ '--sidebar-rail-w': appState === 'unlocked' && sidebarHidden ? '0px' : undefined, '--toast-side': 'var(--sidebar-rail-w)', '--toast-right': toastRight }">
+  <div class="app-root app-win codex-layout" :class="{ 'auth-shell': appState !== 'unlocked', 'sidebar-collapsed': sidebarIsCompact, 'sidebar-hidden': appState === 'unlocked' && sidebarHidden, 'web-runtime': isWebRuntime() }" :style="{ '--sidebar-rail-w': appState === 'unlocked' && sidebarHidden ? '0px' : undefined }">
     <!-- 锁定/初始化态：顶栏浮在页面上；解锁态：顶栏横跨工作区。 -->
     <TitleBar
       v-if="appState !== 'unlocked'"
@@ -234,26 +238,26 @@ function onGlobalKey(e: KeyboardEvent) {
 
     <template v-else>
       <TitleBar :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
-      <div class="app-layout">
-        <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" @open-settings="openSettingsAppearance" @lock="doLock" />
+      <div class="app-layout win-body">
+        <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" :compact="sidebarIsCompact" @open-settings="openSettingsAppearance" @lock="doLock" />
         <CodexWorkspace :directory-visible="directoryVisible" :directory-compact="directoryCompact" :directory-pinned="directoryPinned" @close-directory="closeDirectory" @toggle-directory="toggleDirectory" @toggle-directory-pin="toggleDirectoryPin"><ModuleRouterView /></CodexWorkspace>
       </div>
+      <WebTabBar v-if="isWebRuntime()" :more-open="showWebModules" @more="showWebModules = true" />
     </template>
 
     <WebModuleDrawer
       v-if="showWebModules && appState === 'unlocked' && isWebRuntime()"
       @close="showWebModules = false"
       @open-settings="showWebModules = false; openSettingsAppearance()"
+      @lock="doLock"
     />
 
     <SettingsDialog
       v-if="showSettings && appState === 'unlocked' && !isWebRuntime()"
       :initial-tab="settingsInitialTab"
-      workspace-layout
       @close="showSettings = false"
-      @open-change-password="showChangePassword = true"
       @open-change-note-key="noteKeyMode = $event"
-      @entries-refreshed="bootModules"
+      @restored="appState === 'unlocked' && doLock({ forced: true, resetDrafts: true })"
     />
 
     <WebSettingsDialog
@@ -261,11 +265,6 @@ function onGlobalKey(e: KeyboardEvent) {
       :initial-tab="settingsInitialTab"
       @close="showSettings = false" @lock="doLock"
       @open-change-note-key="noteKeyMode = $event"
-    />
-
-    <ChangePasswordDialog
-      v-if="showChangePassword && appState === 'unlocked'"
-      @close="showChangePassword = false"
     />
 
     <NoteLockDialog
@@ -283,8 +282,4 @@ function onGlobalKey(e: KeyboardEvent) {
 
 <style scoped>
 .app-root.web-runtime { height: 100dvh; }
-.web-runtime :deep(.dialog) { max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); }
-@media (max-width: 760px) {
-  .web-runtime :deep(.web-settings) { max-width: 100vw; max-height: 100dvh; }
-}
 </style>

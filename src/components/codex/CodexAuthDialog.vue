@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { listen } from '../../services/events'
 import { isWebRuntime } from '../../services/runtime'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { writeClipboardText } from '../../utils/clipboard'
 import { openExternal } from '../../utils/openExternal'
 import { codexApi } from '../../services/api/codex'
@@ -13,6 +14,7 @@ import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import AppIcon from '../shared/AppIcon.vue'
 import CodexImportDialog from './CodexImportDialog.vue'
+import CodexAuthTabs from './CodexAuthTabs.vue'
 
 const props = defineProps<{ reauthAccountId?: string | null }>()
 const emit = defineEmits<{ close: [] }>()
@@ -20,7 +22,9 @@ const toast = useToastStore()
 const dialog = ref<HTMLElement | null>(null)
 const { trapFocus } = useDialogFocus(dialog)
 const showImport = ref(false)
-useEscapeClose(close, () => !showImport.value)
+const importForm = ref<InstanceType<typeof CodexImportDialog> | null>(null)
+const keyInput = ref<HTMLInputElement | null>(null)
+useEscapeClose(close)
 
 type Mode = 'oauth' | 'device' | 'apikey'
 type Attempt =
@@ -31,7 +35,12 @@ const session = ref<Attempt | null>(null)
 const phase = ref<'idle' | 'starting' | 'waiting' | 'finishing' | 'failed'>('idle')
 const loginError = ref('')
 const working = ref(false)
-const busy = computed(() => working.value || phase.value === 'finishing')
+const busy = computed(() => working.value || phase.value === 'finishing' || !!importForm.value?.pending)
+watch(busy, locked => {
+  if (!locked && dialog.value && document.activeElement === dialog.value) {
+    dialog.value.querySelector<HTMLButtonElement>('.dialog-close')?.focus({ preventScroll: true })
+  }
+}, { flush: 'post' })
 const portBusy = ref(false)
 const callbackUrl = ref('')
 const apiKey = ref('')
@@ -75,6 +84,10 @@ async function changeMode(next: Mode) {
   } catch (e) {
     if (active) { phase.value = 'failed'; loginError.value = `取消上次授权失败：${errText(e)}` }
   } finally { if (active) working.value = false }
+  if (active && next === 'apikey' && mode.value === next) {
+    await nextTick()
+    keyInput.value?.focus({ preventScroll: true })
+  }
 }
 
 async function openImport() {
@@ -89,6 +102,28 @@ async function openImport() {
   } catch (e) {
     if (active) { phase.value = 'failed'; loginError.value = `取消上次授权失败：${errText(e)}` }
   } finally { if (active) working.value = false }
+}
+
+async function selectAuthTab(next: Mode | 'import') {
+  if (busy.value) return
+  if (next === 'import') {
+    if (!showImport.value) {
+      await openImport()
+      await nextTick()
+      if (showImport.value) dialog.value?.querySelector<HTMLButtonElement>('#codex-auth-import')?.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (showImport.value) {
+    showImport.value = false
+    await nextTick()
+    if (next === mode.value && next === 'apikey') {
+      keyInput.value?.focus({ preventScroll: true })
+      return
+    }
+  }
+  await changeMode(next)
+  if (next !== 'apikey') dialog.value?.querySelector<HTMLButtonElement>(`#codex-auth-${next}`)?.focus({ preventScroll: true })
 }
 
 function failLogin(epoch: number, loginId: string, message: string) {
@@ -197,9 +232,16 @@ async function addApiKey() {
   finally { if (active) working.value = false }
 }
 
+const { copied, showCopied } = useCopyFeedback()
 async function copy(text: string, label: string) {
   if (!text || phase.value !== 'waiting') return
-  try { await writeClipboardText(text); if (active) toast.showToast(`${label}已复制`) }
+  try {
+    await writeClipboardText(text)
+    if (active) {
+      showCopied(label)
+      toast.showToast(`${label}已复制`)
+    }
+  }
   catch { if (active) toast.showToast('复制失败', 'error') }
 }
 async function openInBrowser(url: string) {
@@ -216,7 +258,11 @@ function discard() {
   session.value = null
   if (attempt) void codexApi.oauthCancel(attempt.loginId).catch(() => {})
 }
-function close() { discard(); emit('close') }
+function close() {
+  if (busy.value) return
+  discard()
+  emit('close')
+}
 onUnmounted(discard)
 onMounted(() => {
   void codexApi.oauthPortInUse().then(value => { if (active) portBusy.value = value }).catch(() => {})
@@ -224,72 +270,62 @@ onMounted(() => {
 </script>
 
 <template>
-  <CodexImportDialog v-if="showImport" @close="showImport = false" @imported="emit('close')" />
-  <div v-else class="dialog-overlay" @click.self="close">
+  <div class="dialog-overlay" @click.self="close">
     <section ref="dialog" class="dialog auth-dialog" role="dialog" aria-modal="true" :aria-label="reauthAccountId ? '重新登录 Codex 账号' : '添加 Codex 账号'" :aria-busy="busy" tabindex="-1" @keydown.tab="trapFocus">
       <header class="dialog-header">
         <h3>{{ reauthAccountId ? '重新登录 Codex 账号' : '添加 Codex 账号' }}</h3>
-        <button class="dialog-close" type="button" aria-label="关闭" @click="close"><AppIcon name="x" :size="16" /></button>
+        <button class="dialog-close" type="button" aria-label="关闭" :disabled="busy" @click="close"><AppIcon name="x" :size="16" /></button>
       </header>
-      <div class="auth-tabs">
-        <div class="seg" role="tablist" :aria-label="reauthAccountId ? '重新登录方式' : '账号添加方式'">
-          <button id="codex-auth-oauth" class="seg-btn" :class="{ on: mode === 'oauth' }" type="button" role="tab" :aria-selected="mode === 'oauth'" aria-controls="codex-auth-content" :disabled="busy" @click="changeMode('oauth')">浏览器登录</button>
-          <button id="codex-auth-device" class="seg-btn" :class="{ on: mode === 'device' }" type="button" role="tab" :aria-selected="mode === 'device'" aria-controls="codex-auth-content" :disabled="busy" @click="changeMode('device')">设备码</button>
-          <button v-if="!reauthAccountId" id="codex-auth-apikey" class="seg-btn" :class="{ on: mode === 'apikey' }" type="button" role="tab" :aria-selected="mode === 'apikey'" aria-controls="codex-auth-content" :disabled="busy" @click="changeMode('apikey')">API Key</button>
+      <CodexAuthTabs :mode="showImport ? 'import' : mode" :reauth="!!reauthAccountId" :busy="busy" @change="selectAuthTab" />
+      <CodexImportDialog v-if="showImport" ref="importForm" @close="close" @imported="emit('close')" />
+      <template v-else>
+        <div id="codex-auth-content" class="dialog-body auth-content" role="tabpanel" :aria-labelledby="`codex-auth-${mode}`">
+          <p v-if="reauthAccountId" class="reauth-identity">正在重新登录：<strong>{{ reauthAccount?.account_name || reauthAccount?.email || '当前账号' }}</strong><template v-if="reauthAccount?.account_name"> · {{ reauthAccount.email }}</template></p>
+          <template v-if="mode === 'oauth'">
+            <p class="lead">通过 OpenAI 官方页面登录。</p>
+            <p v-if="portBusy && !session" class="note warn">回调端口被占用，请退出其他正在登录的 Codex，或改用设备码。</p>
+            <template v-if="session?.mode === 'oauth'">
+              <div class="login-state"><span class="chip">{{ phase === 'failed' ? '授权失败' : phase === 'finishing' ? '正在完成登录…' : '等待授权…' }}</span></div>
+              <div class="auth-address"><code class="mono url">{{ session.authUrl }}</code><div class="address-actions">
+                <button class="action-btn" type="button" :disabled="phase !== 'waiting'" :class="{ 'copy-confirmed': copied === '授权地址' }" @click="copy(session.authUrl, '授权地址')">{{ copied === '授权地址' ? '✓ 已复制' : '复制地址' }}</button>
+                <button class="action-btn" type="button" :disabled="phase !== 'waiting'" @click="openInBrowser(session.authUrl)">打开授权页</button>
+              </div></div>
+              <div v-if="phase === 'waiting'" class="form-group cb-row">
+                <label for="codex-callback">回调地址（未自动返回时填写）</label>
+                <input id="codex-callback" v-model="callbackUrl" aria-label="回调地址" type="text" spellcheck="false" :disabled="busy" placeholder="http://localhost:1455/callback?code=…" @keyup.enter="submitCallback" />
+              </div>
+            </template>
+          </template>
+          <template v-else-if="mode === 'device'">
+            <p class="lead">在 OpenAI 验证页输入设备码完成登录。</p>
+            <template v-if="session?.mode === 'device'">
+              <div class="login-state"><span class="chip">{{ phase === 'failed' ? '授权失败' : phase === 'finishing' ? '正在完成登录…' : '等待授权…' }}</span></div>
+              <div class="code-box"><span class="code-label mono">{{ session.userCode }}</span><button class="action-btn" type="button" :disabled="phase !== 'waiting'" :class="{ 'copy-confirmed': copied === '设备码' }" @click="copy(session.userCode, '设备码')"><AppIcon :name="copied === '设备码' ? 'check' : 'copy'" :size="13" />{{ copied === '设备码' ? '已复制' : '复制码' }}</button></div>
+              <div class="auth-address"><code class="mono url">{{ session.verificationUrl }}</code><button class="action-btn" type="button" :disabled="phase !== 'waiting'" @click="openInBrowser(session.verificationUrl)">打开验证页</button></div>
+            </template>
+          </template>
+          <template v-else>
+            <p class="lead">密钥保存在 Desko，切换账号后用于 Codex。</p>
+            <div class="form-group"><label for="cx-key">API Key <span class="req" aria-hidden="true">*</span></label><input id="cx-key" ref="keyInput" v-model="apiKey" class="mono" type="password" autocomplete="off" spellcheck="false" :disabled="busy" placeholder="sk-…" @keyup.enter="addApiKey" /></div>
+            <div class="form-group"><label for="cx-base">自定义接口地址（可留空）</label><input id="cx-base" v-model="apiBaseUrl" class="mono" type="text" spellcheck="false" :disabled="busy" placeholder="https://…/v1" @keyup.enter="addApiKey" /></div>
+          </template>
+          <p v-if="loginError" class="dialog-err" role="alert">{{ loginError }}</p>
         </div>
-        <button v-if="!reauthAccountId" class="auth-import-link" type="button" :disabled="busy" @click="openImport">导入已有凭据 <AppIcon name="arrowRight" :size="12" /></button>
-      </div>
-      <div id="codex-auth-content" class="dialog-body auth-content" role="tabpanel" :aria-labelledby="`codex-auth-${mode}`">
-        <p v-if="reauthAccountId" class="reauth-identity">正在重新登录：<strong>{{ reauthAccount?.account_name || reauthAccount?.email || '当前账号' }}</strong><template v-if="reauthAccount?.account_name"> · {{ reauthAccount.email }}</template></p>
-        <template v-if="mode === 'oauth'">
-          <p class="lead">通过 OpenAI 官方页面登录。</p>
-          <p v-if="portBusy && !session" class="note warn">回调端口被占用，请退出其他正在登录的 Codex，或改用设备码。</p>
-          <template v-if="session?.mode === 'oauth'">
-            <div class="login-state"><span class="chip">{{ phase === 'failed' ? '授权失败' : phase === 'finishing' ? '正在完成登录…' : '等待授权…' }}</span></div>
-            <div class="auth-address"><code class="mono url">{{ session.authUrl }}</code><div class="address-actions">
-              <button class="action-btn" type="button" :disabled="phase !== 'waiting'" @click="copy(session.authUrl, '授权地址')">复制地址</button>
-              <button class="action-btn" type="button" :disabled="phase !== 'waiting'" @click="openInBrowser(session.authUrl)">打开授权页</button>
-            </div></div>
-            <div v-if="phase === 'waiting'" class="form-group cb-row">
-              <label for="codex-callback">回调地址（未自动返回时填写）</label>
-              <input id="codex-callback" v-model="callbackUrl" aria-label="回调地址" type="text" spellcheck="false" :disabled="busy" placeholder="http://localhost:1455/callback?code=…" @keyup.enter="submitCallback" />
-            </div>
-          </template>
-        </template>
-        <template v-else-if="mode === 'device'">
-          <p class="lead">在 OpenAI 验证页输入设备码完成登录。</p>
-          <template v-if="session?.mode === 'device'">
-            <div class="login-state"><span class="chip">{{ phase === 'failed' ? '授权失败' : phase === 'finishing' ? '正在完成登录…' : '等待授权…' }}</span></div>
-            <div class="code-box"><span class="code-label mono">{{ session.userCode }}</span><button class="action-btn" type="button" :disabled="phase !== 'waiting'" @click="copy(session.userCode, '设备码')"><AppIcon name="copy" :size="13" />复制码</button></div>
-            <div class="auth-address"><code class="mono url">{{ session.verificationUrl }}</code><button class="action-btn" type="button" :disabled="phase !== 'waiting'" @click="openInBrowser(session.verificationUrl)">打开验证页</button></div>
-          </template>
-        </template>
-        <template v-else>
-          <p class="lead">密钥保存在 Desko，切换账号后用于 Codex。</p>
-          <div class="form-group"><label for="cx-key">API Key <span class="req" aria-hidden="true">*</span></label><input id="cx-key" v-model="apiKey" class="mono" type="password" autocomplete="off" spellcheck="false" :disabled="busy" placeholder="sk-…" @keyup.enter="addApiKey" /></div>
-          <div class="form-group"><label for="cx-base">自定义接口地址（可留空）</label><input id="cx-base" v-model="apiBaseUrl" class="mono" type="text" spellcheck="false" :disabled="busy" placeholder="https://…/v1" @keyup.enter="addApiKey" /></div>
-        </template>
-        <p v-if="loginError" class="dialog-err" role="alert">{{ loginError }}</p>
-      </div>
-      <footer class="dialog-footer">
-        <button class="btn-secondary" type="button" @click="close">取消</button>
-        <button v-if="mode === 'apikey'" class="btn-primary" type="button" :disabled="busy || !apiKey.trim()" @click="addApiKey">{{ busy ? '正在添加…' : '添加' }}</button>
-        <button v-else-if="phase === 'failed'" class="btn-primary" type="button" :disabled="busy" @click="startLogin">{{ busy ? '正在发起…' : mode === 'device' ? '重新取码' : '重新发起' }}</button>
-        <button v-else-if="phase === 'waiting' && session?.mode === 'oauth' && callbackUrl.trim()" class="btn-primary" type="button" :disabled="busy" @click="submitCallback">{{ busy ? '正在提交…' : '提交回调' }}</button>
-        <button v-else-if="phase === 'waiting' || phase === 'finishing'" class="btn-primary" type="button" disabled>{{ phase === 'finishing' ? '正在完成登录…' : '等待授权…' }}</button>
-        <button v-else class="btn-primary" type="button" :disabled="busy" @click="startLogin">{{ busy ? '正在发起…' : mode === 'device' ? '取设备码' : '开始登录' }}</button>
-      </footer>
+        <footer class="dialog-footer">
+          <button class="btn-secondary" type="button" :disabled="busy" @click="close">取消</button>
+          <button v-if="mode === 'apikey'" class="btn-primary" type="button" :disabled="busy || !apiKey.trim()" @click="addApiKey">{{ busy ? '正在添加…' : '添加' }}</button>
+          <button v-else-if="phase === 'failed'" class="btn-primary" type="button" :disabled="busy" @click="startLogin">{{ busy ? '正在发起…' : mode === 'device' ? '重新取码' : '重新发起' }}</button>
+          <button v-else-if="phase === 'waiting' && session?.mode === 'oauth' && callbackUrl.trim()" class="btn-primary" type="button" :disabled="busy" @click="submitCallback">{{ busy ? '正在提交…' : '提交回调' }}</button>
+          <button v-else-if="phase === 'waiting' || phase === 'finishing'" class="btn-primary" type="button" disabled>{{ phase === 'finishing' ? '正在完成登录…' : '等待授权…' }}</button>
+          <button v-else class="btn-primary" type="button" :disabled="busy" @click="startLogin">{{ busy ? '正在发起…' : mode === 'device' ? '取设备码' : '开始登录' }}</button>
+        </footer>
+      </template>
     </section>
   </div>
 </template>
 
 <style scoped>
-/* 紧凑精致定高：消除多余留白且杜绝滚动条 */
-.auth-dialog { width: 520px; height: min(360px, calc(100dvh - 40px)); }
-.auth-tabs { padding: 0 var(--space-4); flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.auth-tabs .seg { margin-bottom: 0; }
-.auth-import-link { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 4px 0; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-.auth-import-link:hover:not(:disabled) { color: var(--text-brand); }
+.auth-dialog { width: min(440px, calc(100vw - 32px)); height: min(360px, calc(100dvh - 40px)); }
 .auth-content { min-height: 0; overflow-y: auto; scrollbar-gutter: auto; padding: 8px 20px 14px 20px; }
 .auth-content .form-group { margin-bottom: 10px; }
 .auth-content .form-group label { margin-bottom: 4px; }

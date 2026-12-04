@@ -101,34 +101,26 @@ pub async fn codex_empty_session_trash_across_instances(
         .map_err(|error| format!("清空 Codex 会话回收站后台任务失败: {}", error))?
 }
 
-/// 在系统文件管理器里打开这条会话 rollout 所在目录。
+/// 在系统文件管理器里定位这条会话的 rollout。
 #[tauri::command]
-pub async fn codex_open_session_location(
-    app: AppHandle,
-    session_id: String,
-) -> Result<(), String> {
-    let dir = tauri::async_runtime::spawn_blocking(move || {
-        codex_session_manager::resolve_session_location_dir(session_id)
+pub async fn codex_open_session_location(session_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = codex_session_manager::resolve_session_rollout_path(session_id)?;
+        tauri_plugin_opener::reveal_item_in_dir(path)
+            .map_err(|error| format!("打开 Codex 会话位置失败: {}", error))
     })
     .await
-    .map_err(|error| format!("打开 Codex 会话位置失败: {}", error))??;
-    app.opener()
-        .open_path(dir.to_string_lossy().to_string(), None::<String>)
-        .map_err(|error| format!("打开 Codex 会话位置失败: {}", error))
+    .map_err(|error| format!("打开 Codex 会话位置失败: {}", error))?
 }
 
-/// 用系统默认程序打开这条会话的 rollout JSONL。
+/// 将 rollout JSONL 交给系统打开。
 #[tauri::command]
-pub async fn codex_open_session_rollout(
-    app: AppHandle,
-    session_id: String,
-) -> Result<(), String> {
-    let path = tauri::async_runtime::spawn_blocking(move || {
-        codex_session_manager::resolve_session_rollout_path(session_id)
+pub async fn codex_open_session_rollout(session_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = codex_session_manager::resolve_session_rollout_path(session_id)?;
+        tauri_plugin_opener::open_path(path, None::<&str>)
+            .map_err(|error| format!("打开 Codex 会话文件失败: {}", error))
     })
     .await
-    .map_err(|error| format!("打开 Codex 会话文件失败: {}", error))??;
-    app.opener()
-        .open_path(path.to_string_lossy().to_string(), None::<String>)
-        .map_err(|error| format!("打开 Codex 会话文件失败: {}", error))
+    .map_err(|error| format!("打开 Codex 会话文件失败: {}", error))?
 }

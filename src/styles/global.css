@@ -103,8 +103,8 @@
    public/fonts/NOTICE.md）。拉丁文仍走 Segoe UI，中文不再落微软雅黑。 */
 @font-face {
   font-family: 'HarmonyOS Sans SC';
-  src: url('/fonts/harmonyos-sans-sc.woff2') format('woff2-variations');
-  font-weight: 40 900;
+  src: url('/fonts/harmonyos-sans-sc.woff2') format('woff2');
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
@@ -125,7 +125,7 @@
      v2 起分类色只服务内容侧（头像/徽章/色相钉），界面层只吃灰阶+accent。
 
    :where(:root) 提供 paper+墨蓝 的缺省值。
-   八套底色：纸 / 雪 / 绢 / 雾 / 墨 / 岩 / 夜 / 苔，背景氛围独立开关。
+   八套旧底色：纸 / 雪 / 绢 / 雾 / 墨 / 岩 / 夜 / 苔。
    每套交出完全相同的 96 槽；accent 十档只按极性覆盖
    accent 族 17 槽，所以新增底色不必再配一轮 accent。
    ═══════════════════════════════════════════════════════════════════ */
@@ -266,14 +266,14 @@
   --code-tag: #6a5a99;
   --code-pun: #5e6168;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   /* Consolas 没有中文字形：不在它后面接 UI 中文族，等宽件里的中文（占位符、子路径、代码注释）
      就会回落到宋体，和同一行的无衬线文字明显两种笔形 */
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- ink：中性炭黑。去除棕黄灰染，以清晰字阶和轻描边区分内容面。 ---------- */
-[data-theme="ink"] {
+[data-theme="ink"], :where(:root[data-theme="dark"][data-layout="workspace"]) {
   --accent: #9bbfff;
   --accent-hover: #a9c8ff;
   --accent-active: #86a5dc;
@@ -391,7 +391,7 @@
   --code-tag: #ab8de6;
   --code-pun: #9aa3b0;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -510,7 +510,7 @@
   --code-tag: #6957a0;
   --code-pun: #5b606a;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -630,7 +630,7 @@
   --code-tag: #ac8fe6;
   --code-pun: #8f96a7;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -732,7 +732,7 @@
   --code-com: #5f6069;
   --code-tag: #685896;
   --code-pun: #5e6168;
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -834,7 +834,7 @@
   --code-com: #5d5f68;
   --code-tag: #66549b;
   --code-pun: #5b606a;
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -936,7 +936,7 @@
   --code-com: #abaca5;
   --code-tag: #b89fea;
   --code-pun: #a7acb9;
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -1038,7 +1038,7 @@
   --code-com: #9f9b93;
   --code-tag: #ab8de6;
   --code-pun: #949bac;
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
@@ -1421,7 +1421,8 @@ body {
   background: var(--bg);
   color: var(--text);
   overflow: hidden;
-  text-rendering: geometricPrecision;
+  text-rendering: auto;
+  font-variant-numeric: tabular-nums;
   font-feature-settings: 'kern' 1, 'liga' 1;
 }
 
@@ -1435,10 +1436,7 @@ button, input, select, textarea {
   letter-spacing: inherit;
 }
 
-/* 画布以 sunken 托住内容面，静态柔光沿用锁屏的材质。
-   背景固定到视口，与工具栏、日期行对齐；内容滚动时光场不跟着移动。 */
 .app-root { display: flex; flex-direction: column; height: 100%; overflow: hidden; position: relative; background: var(--bg-app); background-attachment: fixed; }
-.app-root.locked-bg { background: var(--bg-lock); }
 .app-layout { display: flex; flex: 1; overflow: hidden; min-height: 0; }
 .main-area { position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; background: transparent; height: 100%; }
 .main-content { flex: 1; overflow: hidden; display: flex; flex-direction: column; background: transparent; min-height: 0; }
@@ -1481,95 +1479,61 @@ button, input, select, textarea {
 }
 .error-state .retry-btn { margin: 0 auto; }
 
-/* 按钮系统 */
-.btn-primary {
-  padding: 0 var(--space-4);
-  height: 36px;
-  background: var(--accent);
-  color: var(--accent-on);
-  border: none;
-  border-radius: var(--radius);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--transition);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-family: inherit;
+/* 通用按钮。工具栏、行内和弹窗通过上下文调整尺寸。 */
+:where(.btn, .btn-primary, .btn-secondary, .btn-danger) {
+  height: var(--workspace-button-height, 26px);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font: 500 var(--text-xs) var(--font-ui);
   white-space: nowrap;
-  box-shadow: var(--shadow-xs);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
-.btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
+.btn-primary {
+  background: var(--bg-workspace-primary, var(--accent));
+  color: var(--text-workspace-primary, var(--accent-on));
+  font-weight: var(--weight-semibold);
 }
-.btn-primary:active:not(:disabled) {
-  background: var(--accent-active);
-  transform: translateY(0);
-  box-shadow: var(--shadow-xs);
-}
+.btn-primary:hover:not(:disabled) { background: var(--bg-workspace-primary-hover, var(--accent-hover)); }
+.btn-primary:active:not(:disabled) { background: var(--bg-workspace-primary-active, var(--accent-active)); }
 
 .btn-secondary {
-  padding: 0 var(--space-4);
-  height: 36px;
-  background: var(--bg-surface);
+  background: var(--bg-card);
   color: var(--text-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--transition);
-  font-family: inherit;
+  border-color: var(--border);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: var(--hover);
   border-color: var(--border-strong);
   color: var(--text);
 }
-.btn-secondary:active:not(:disabled) {
-  transform: scale(0.98);
-}
-.btn-secondary.active {
+.btn-secondary.active:not(:disabled) {
   background: var(--accent-soft);
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--text-brand);
+  border-color: var(--accent-ring);
 }
 
 .btn-danger {
-  padding: var(--space-2) var(--space-4);
   background: var(--danger);
   color: var(--danger-on);
-  border: none;
-  border-radius: var(--radius);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--transition);
-  font-family: inherit;
+  font-weight: var(--weight-semibold);
 }
-.btn-danger:hover:not(:disabled) {
-  background: var(--danger-hover);
-}
-/* 禁用基态见文件末尾的「淡的是面不是字」一段：它必须后置才压得过 .action-btn.primary
-   这类两类别名，写在按钮系统里会被同权重的变体反过来盖掉。 */
+.btn-danger:hover:not(:disabled) { filter: brightness(1.08); }
 
 /* 对话框系统 */
 .dialog-enter-active, .dialog-leave-active { transition: opacity var(--transition-slow); }
 .dialog-enter-from, .dialog-leave-to { opacity: 0; }
 
-/* 遮罩只做「压暗 + 极轻的四周收拢」，不再用 backdrop-filter：
-   WebView2 在画布（background-attachment: fixed）之上做 backdrop 采样时会发白、
-   出现块状断层，同一个遮罩在设置弹窗正常、在页内弹窗发灰就是这个原因。
-   纯色遮罩在各渲染器上完全一致，弹窗一出现整窗就稳稳定住。 */
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  background:
-    radial-gradient(128% 104% at 50% 46%, transparent 42%, rgba(0, 0, 0, 0.1) 100%),
-    var(--overlay);
+  background: var(--overlay);
+  backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1577,31 +1541,37 @@ button, input, select, textarea {
   isolation: isolate;
 }
 
-.dialog {
-  background: var(--bg-dialog);
-  background-attachment: var(--dialog-background-attachment);
-  border: 1px solid var(--border);
-  /* 弹窗壳是全站圆角最大的一件，吃 --radius-xl（14）；卡/输入件各在下档。 */
-  border-radius: var(--radius-xl);
-  width: 500px;
-  max-height: 85vh;
+/* 表单弹窗与设置共同使用画布底色。 */
+:where(.modal:not(.popover), .dialog, .settings-dialog) {
+  background: var(--bg-dialog-solid, var(--bg-dialog));
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   overflow: hidden;
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-dialog, var(--shadow-pop));
   display: flex;
   flex-direction: column;
 }
 
-/* 窄档：设置页里的小弹窗（密码、连接、档案）共用一档，别各抄一份 420px。 */
-.dialog-sm { width: 420px; }
+:is(.dialog, .modal:where(:not(.popover))) {
+  width: 440px;
+  max-width: calc(100vw - 32px);
+  max-height: min(90dvh, calc(100dvh - 32px));
+}
 
-/* 头 44：标题与关闭钮，不给底描边——壳里第一道线留给底栏，两头都有线就是三段式表格。
-   关闭钮一律靠右（margin-left:auto），标题右侧还能并一条副题或计数。 */
-.dialog-header {
+.dialog-sm, .modal.sm:not(.popover) { width: 380px; }
+.modal.wide:not(.popover) {
+  width: min(760px, calc(100vw - 32px));
+  height: min(540px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+}
+
+:is(.dialog-header, .modal-head) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-4);
+  min-height: 48px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 .dialog-header .dialog-close { margin-left: auto; }
@@ -1616,7 +1586,7 @@ button, input, select, textarea {
 .dialog-logo { width: 22px; height: 22px; flex-shrink: 0; }
 .dialog-logo svg { width: 100%; height: 100%; }
 .dialog-header h3 {
-  font-size: var(--text-dialog-title);
+  font-size: 14px;
   font-weight: var(--weight-semibold);
   line-height: 1.35;
   letter-spacing: normal;
@@ -1644,70 +1614,31 @@ button, input, select, textarea {
 .dialog-close:hover { background: var(--hover); color: var(--text-secondary); }
 .dialog-close:active { transform: scale(0.9); }
 
-.dialog-body { font-size: var(--text-content); line-height: var(--leading-copy); padding: var(--space-4); overflow-y: auto; scrollbar-gutter: stable; flex: 1; }
+:is(.dialog-body, .modal-body) { min-height: 0; font-size: var(--text-content); line-height: var(--leading-copy); padding: 18px 20px; overflow-y: auto; scrollbar-gutter: stable; flex: 1; }
 /* 说明句与输入正文分开：13px 次文字，保持舒适行距。 */
+:is(.dialog-body, .modal-body) > * { flex-shrink: 0; }
+.modal-body { display: flex; flex-direction: column; gap: 14px; }
+
 .dialog-body .lead { display: block; margin: 0 0 var(--space-3); font-size: var(--text-description); line-height: var(--leading-copy); color: var(--text-secondary); }
 /* 贴在字段下方的说明只留上距——它属于上面那个输入框，不是正文里独立的一段。 */
 .dialog-body .form-group .lead { margin: 6px 0 0 }
 /* 校验/提交失败的红色行与成功行：原先 .lock-error / .modal-error 各抄一份完全相同的八行。 */
 .dialog-body .dialog-err { margin: var(--space-2) 0 0; font-size: var(--text-description); line-height: 1.6; color: var(--danger); }
 .dialog-body .dialog-ok { margin: var(--space-2) 0 0; font-size: var(--text-description); line-height: 1.6; color: var(--accent); }
-/* 弹窗底栏：全站一套 —— 46px 透明条 + 一道顶线 + 28px 按钮档（mock .dlg-f）。
-   底栏不再吃 --fill 灰底：壳本身就是白卡，灰条把 46px 变成第二个面，读起来像表格页脚。
-   按钮三档：主=淡染（accent-soft + --text-brand，无描边无投影），次=裸文字（留透明描边防跳动），
-   危险=danger-soft。实底深蓝那颗全站只留给页条与设置类主操作，弹窗里的动作不许比字段重。 */
-.dialog-footer {
+/* 弹窗底栏与工作区按钮共享状态色。 */
+:is(.dialog-footer, .modal-foot) {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: var(--space-2);
-  min-height: 46px;
-  padding: 0 var(--space-4);
-  border-top: 1px solid var(--border);
+  padding: 12px 20px 16px;
   flex-shrink: 0;
 }
-/* 正文里的动作（开始登录、添加子路径、读实际端口）与底栏同一档：
-   弹窗里的按钮一律不得比字段重。 */
-:is(.dialog-footer, .dialog-body) .btn-primary,
-:is(.dialog-footer, .dialog-body) .btn-secondary,
-:is(.dialog-footer, .dialog-body) .btn-danger {
-  height: 28px;
-  padding: 0 var(--space-3);
-  font-size: var(--text-sm);
+:where(.dialog-footer, .modal-foot) :is(.btn, .btn-primary, .btn-secondary, .btn-danger) {
+  height: 30px;
+  padding: 0 14px;
+  font-size: 12px;
   border-radius: 7px;
-  box-shadow: none;
-}
-:is(.dialog-footer, .dialog-body) .btn-primary {
-  background: var(--accent-soft);
-  color: var(--text-brand);
-  font-weight: 600;
-  border: none;
-}
-:is(.dialog-footer, .dialog-body) .btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--text-brand);
-  transform: none;
-}
-:is(.dialog-footer, .dialog-body) .btn-primary:active:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-:is(.dialog-footer, .dialog-body) .btn-secondary {
-  background: none;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-}
-:is(.dialog-footer, .dialog-body) .btn-secondary:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: transparent;
-  color: var(--text);
-}
-:is(.dialog-footer, .dialog-body) .btn-danger {
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-weight: 600;
-}
-:is(.dialog-footer, .dialog-body) .btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
 }
 
 /* 底栏左侧的快捷键提示（原先在收藏表单弹窗里 scoped 一份，第二个弹窗要用就是副本）。
@@ -1793,9 +1724,9 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-search);
-  border-radius: var(--radius);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   box-shadow: none;
   padding: 0 var(--space-3);
   height: 36px;
@@ -1840,7 +1771,7 @@ button, input, select, textarea {
   align-items: center;
   flex-shrink: 0;
 }
-.search-icon svg { width: 16px; height: 16px; }
+.search-icon svg { width: 14px; height: 14px; }
 .search-clear {
   display: flex;
   align-items: center;
@@ -1858,43 +1789,35 @@ button, input, select, textarea {
 }
 .search-clear:hover { background: var(--hover-chrome); color: var(--text-secondary); }
 
-/* 表单件：全站共用一套。原先这几条在 EntryFormDialog 和 FileShortcutsModule 里
-   各抄了一份，ChangePasswordDialog 想要却没有，于是它三个输入框是浏览器默认样式。
-   字段保留 32px 控件高度，正文 14px、标签 13px，跨弹窗共用同一阅读层级。 */
+/* 文本字段与下拉选择共用同一套背景、边线和聚焦反馈。 */
 .form-group { margin-bottom: var(--space-3); }
-.form-group label { display: block; font-size: var(--text-label); line-height: var(--leading-ui); font-weight: var(--weight-medium); color: var(--text-secondary); margin-bottom: 6px; }
-.form-group input,
-.form-group select {
+.form-group label { display: block; font-size: var(--text-xs); line-height: var(--leading-ui); font-weight: var(--weight-medium); color: var(--text-secondary); margin-bottom: 5px; }
+:where(.form-group, .dialog) :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"], [hidden], .search-box input), select, textarea) {
   width: 100%;
-  height: 32px;
-  padding: 0 11px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 7px;
+  font: inherit;
   font-size: var(--text-content);
   outline: none;
-  transition: all var(--transition);
-  font-family: inherit;
+  transition: border-color var(--transition-fast);
   background: var(--bg-input);
   color: var(--text);
 }
-.form-group textarea {
-  width: 100%;
-  padding: 6px 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-content);
-  outline: none;
-  transition: all var(--transition);
-  font-family: inherit;
-  background: var(--bg-input);
-  color: var(--text);
+:where(.form-group, .dialog) :is(input, textarea)::placeholder { color: var(--text-muted); }
+:where(.form-group, .dialog) :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"], [hidden], .search-box input), select, textarea):focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
-.form-group input::placeholder,
-.form-group textarea::placeholder { color: var(--text-muted); }
-.form-group input:focus,
-.form-group textarea:focus,
-.form-group select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); background: var(--bg-input-focus); }
-.form-group textarea { resize: vertical; min-height: 56px; line-height: var(--leading-copy); }
+:where(.form-group, .dialog) textarea {
+  height: auto;
+  min-height: 56px;
+  padding-block: 6px;
+  line-height: var(--leading-copy);
+  resize: vertical;
+}
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: var(--space-3); }
 .form-row .form-group { margin-bottom: 0; }
 
@@ -1998,7 +1921,7 @@ button, input, select, textarea {
 .setting-actions,
 .setting-control { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
-/* 右侧控制轴：按钮与输入件一律 28px 高一档、12px 字，跨行右缘才落在同一条竖线上 */
+/* 设置行的输入件保留 28px 高度，操作按钮使用工作区按钮尺度。 */
 .action-btn,
 .select,
 .select-input,
@@ -2015,6 +1938,7 @@ button, input, select, textarea {
   transition: all var(--transition);
 }
 .action-btn {
+  height: var(--workspace-button-height, 26px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2046,7 +1970,6 @@ button, input, select, textarea {
 .action-btn.primary { background: var(--bg-workspace-primary, var(--accent)); border-color: var(--bg-workspace-primary, var(--accent)); color: var(--text-workspace-primary, var(--accent-on)); }
 .action-btn.primary:hover:not(:disabled) { background: var(--bg-workspace-primary-hover, var(--accent-hover)); border-color: var(--bg-workspace-primary-hover, var(--accent-hover)); }
 .action-btn.primary:active:not(:disabled) { background: var(--bg-workspace-primary-active, var(--accent-active)); border-color: var(--bg-workspace-primary-active, var(--accent-active)); }
-.action-btn.primary:active:not(:disabled) { background: var(--accent-active); }
 
 /* 行内主操作降为淡染：账号列、配置档列里每行都有一颗"切换"，铺实底 accent 就成了
    一排蓝块，把"当前""PRO""状态点"全压下去。实底只留给页面/对话框里那颗唯一的主操作。 */
@@ -2066,31 +1989,36 @@ button, input, select, textarea {
 
 .unit { font-size: var(--text-2xs); color: var(--text-muted); }
 
-.switch { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
-.switch input { opacity: 0; width: 0; height: 0; }
+.switch { position: relative; display: inline-block; width: 34px; height: 19px; flex-shrink: 0; }
+.switch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .switch-slider {
   position: absolute;
   cursor: pointer;
   inset: 0;
-  background-color: var(--border);
-  transition: 0.2s;
-  border-radius: 20px;
+  background-color: var(--track-bg, var(--fill));
+  border: 1px solid var(--border);
+  transition: background-color 160ms ease, border-color 160ms ease;
+  border-radius: 999px;
 }
 .switch-slider:before {
   position: absolute;
   content: "";
-  height: 16px;
-  width: 16px;
+  height: 13px;
+  width: 13px;
   left: 2px;
-  bottom: 2px;
-  background-color: var(--bg-surface);
-  transition: 0.2s;
+  top: 2px;
+  background-color: var(--text-secondary);
+  transition: transform 160ms ease, background-color 160ms ease;
   border-radius: 50%;
-  box-shadow: var(--shadow-xs);
 }
-.switch input:checked + .switch-slider { background-color: var(--accent); }
-.switch input:checked + .switch-slider:before { transform: translateX(16px); }
+.switch input:checked + .switch-slider { background-color: var(--accent); border-color: transparent; }
+.switch input:checked + .switch-slider:before { transform: translateX(15px); background-color: var(--btn-primary-text, var(--accent-on)); }
+.switch input:focus-visible + .switch-slider { outline: 2px solid var(--text-brand); outline-offset: 2px; }
+.switch input:disabled, .switch input:disabled + .switch-slider { cursor: not-allowed; }
 .switch.off { opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) {
+  .switch-slider, .switch-slider::before { transition: none; }
+}
 
 /* 连接态指示灯：8px 实心点带一圈同色微光，呼吸只在"确实连着"时走 */
 .live-dot {
@@ -2186,7 +2114,8 @@ button, input, select, textarea {
 .module-empty-state .empty-actions > button { min-height: 36px; padding-inline: 16px; }
 .module-empty-state .empty-note { margin: 14px 0 0; font-size: var(--text-xs); line-height: 1.7; color: var(--text-muted); }
 .module-empty-state.compact-empty-state { min-height: 250px; }
-.codex-content:has(> :is(.sess-view, .thr-view, .usg-view) > .module-empty-state:not(.compact-empty-state)),
+.codex-content:has(> :is(.sess-view, .thr-view) > .module-empty-state:not(.compact-empty-state)),
+.codex-content:has(> .usg-view > .usg-overview-page > .module-empty-state:not(.compact-empty-state)),
 .codex-content > :is(.sess-view, .thr-view, .usg-view):has(> .module-empty-state:not(.compact-empty-state)) { display: flex; flex-direction: column; flex: 1; }
 .codex-content > :is(.sess-view, .thr-view, .usg-view) > .module-empty-state:not(.compact-empty-state) { flex: 1; }
 @media (max-width: 600px) {
@@ -2194,27 +2123,27 @@ button, input, select, textarea {
   .module-empty-state .empty-actions > button { min-height: 40px; }
 }
 
-/* 滚动条：轨道透明，thumb 是浮在 9px 槽中的一根 3px 细胶囊（3px 透明内衬 + padding-box 裁切），
-   hover 只变亮不变粗。贴边的方条和浮岛卡+发丝描边不是同一只手 */
+/* 细圆角滚动条，悬停时保持轨道宽度。 */
 ::-webkit-scrollbar { width: var(--scrollbar-track); height: var(--scrollbar-track); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar);
-  border: 3px solid transparent;
+  background-color: var(--border-hi, var(--scrollbar));
+  border: 2px solid transparent;
   border-radius: var(--radius-pill);
-  background-clip: padding-box;
+  background-clip: content-box;
   transition: background-color var(--transition);
 }
-/* 必须写 background-color：`background` 简写会把 background-clip 重置回 border-box，
-   透明内衬被填上，thumb 从 3px 涨成整条 9px——看着像 hover 自己加了粗 */
-::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-hover); }
+
+::-webkit-scrollbar-thumb:hover { background-color: var(--text-3, var(--scrollbar-hover)); }
 ::-webkit-scrollbar-corner { background: transparent; }
 
-/* 竖向滚动容器一律预留 9px 槽位：滚动条出现/消失不再让内容横跳 */
+/* 为纵向滚动容器预留滚动条槽位。 */
 .content-inner, .stream, .rail, .sidebar-nav, .dialog-body, .settings-pane, .settings-nav-scroll, .remote-list, .fs-scroll,
 .bd-list, .web-drawer-nav, .note-editor .ProseMirror {
   scrollbar-gutter: stable;
 }
+
+.copy-confirmed { color: var(--success) !important; }
 
 /* 弹性布局里的撑开项 */
 .spacer { flex: 1; }
@@ -2359,16 +2288,10 @@ button, input, select, textarea {
   gap: var(--space-2);
   margin-left: auto;
 }
-/* 搜索框的工具条档：32px、12px 字，底色交给 --bg-canvas-input，描边沿用基础样式。页栏内默认吃这一档；
-   Codex 的控制带行住在页栏之外，与页栏同族，所以和 .page-bar 并列做宿主；
-   其余栏外控件给元素加 .flat 认领同一档，不要再抄一遍令牌——
-   基础 .search-box 那棵是弹窗/表单里的 36px 白底描边档。 */
+/* 工具条内的搜索框使用紧凑尺寸，沿用通用搜索框的背景和描边。 */
 :is(.page-bar, .cx-band-controls) .search-box,
 .search-box.flat {
   height: 32px;
-  /* 输入框要有自己的实底：底色若与画布同值，只剩一圈描边，看着像没画完。 */
-  background: var(--bg-surface);
-  border-radius: 9px;
 }
 :is(.page-bar, .cx-band-controls) .search-box input,
 .search-box.flat input { font-size: var(--text-xs); }
@@ -2377,8 +2300,6 @@ button, input, select, textarea {
 .search-box.lg,
 :is(.page-bar, .cx-band-controls) .search-box.lg {
   height: 36px;
-  background: var(--bg-surface);
-  border-radius: var(--radius);
 }
 .search-box.lg input,
 :is(.page-bar, .cx-band-controls) .search-box.lg input { font-size: var(--text-sm); }
@@ -2389,29 +2310,6 @@ button, input, select, textarea {
   margin-right: var(--space-2);
 }
 :is(.page-bar, .cx-band-controls) :is(.btn-primary, .btn-secondary, .bar-btn) { height: 32px; }
-/* 页头主钮吃强调色：它是一页唯一需要先被看见的动作。
-   hover 只调底色，不抬影、不位移；禁用态继续走文件末尾的统一浅面。 */
-.page-bar .btn-primary:where(:not(.ghost-danger)) {
-  background: var(--accent);
-  color: var(--accent-on);
-  border: 1px solid transparent;
-  border-radius: var(--radius-ib);
-  font-weight: 600;
-  box-shadow: none;
-}
-.page-bar .btn-primary:hover:not(:disabled):not(.ghost-danger) {
-  background: var(--accent-hover);
-  color: var(--accent-on);
-  transform: none;
-  box-shadow: none;
-}
-.page-bar .btn-primary:active:not(:disabled):not(.ghost-danger) {
-  background: var(--accent-active);
-  color: var(--accent-on);
-  transform: none;
-  box-shadow: none;
-}
-
 /* 行列表（inset 轮）：一块白色圆角面板承托，面板内行间只剩发丝细线；
    面板高度随行数收口，工具条浮在灰底上与它形成前后两层；
    行自身的 hover/选中态由各页负责，骨架行同落面板 */
@@ -2512,7 +2410,7 @@ button, input, select, textarea {
 
 /* 面板卡里的按钮（mock .btn-tint 与裸文字）：一行的主操作吃淡染档，其余收成裸文字。
    实底那颗只留给页条——卡里再放一颗会把整页重心压进行内，一行只许一颗有底的。 */
-.tn-card .btn-primary {
+.tn-card .btn-primary:not(.ghost-danger, :disabled) {
   background: var(--accent-soft);
   border: none;
   border-radius: var(--radius-ib);
@@ -2520,13 +2418,13 @@ button, input, select, textarea {
   font-weight: 600;
   box-shadow: none;
 }
-.tn-card .btn-primary:hover:not(:disabled) {
+.tn-card .btn-primary:not(.ghost-danger, :disabled):hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   color: var(--text-brand);
   box-shadow: none;
   transform: none;
 }
-.tn-card .btn-primary:active:not(:disabled) {
+.tn-card .btn-primary:not(.ghost-danger, :disabled):active {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
   color: var(--text-brand);
 }
@@ -2693,7 +2591,7 @@ button, input, select, textarea {
 /* 分类淡染：favicon 到货前/抓不到时的字母兜底按分类 hue 上一点色（13% 底 + 色字），
    --gc-hue 由页面按分类哈希给（收藏页）；到货后走 .grid-slot--icon 的中性/亮底，未分类走基色档。
    字色在色相上掺 35% 墨：纯色字压同色淡底最低只有 2.98:1，掺墨后回 4.5 以上。 */
-:is(.grid-card .grid-slot--hue, .mfa-tile) {
+.grid-card .grid-slot--hue {
   background: color-mix(in srgb, var(--gc-hue) 13%, var(--bg-surface));
   color: color-mix(in srgb, var(--gc-hue) 65%, var(--text));
 }
@@ -2844,14 +2742,14 @@ button.chip.on { background: var(--accent-soft); color: var(--accent) }
 }
 
 /* ---------- 页眉工具条：每个页面顶部唯一一条 chrome。 ---------- */
-/* 34px 见方、平时无底，靠 hover 才亮 —— 与同一行的主按钮拉开重量但不错成两个框 */
-.bar-btn {
-  height: 34px;
-  min-width: 34px;
-  padding: 0 var(--space-2);
+/* 独立图标动作使用透明底，带按钮变体时由变体决定外观。 */
+:where(.bar-btn) {
+  height: var(--workspace-button-height, 26px);
+  min-width: var(--workspace-button-height, 26px);
+  padding: 0 5px;
   border: 1px solid transparent;
   background: transparent;
-  border-radius: var(--radius-ib);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -2864,34 +2762,44 @@ button.chip.on { background: var(--accent-soft); color: var(--accent) }
   font-family: inherit;
   flex-shrink: 0;
 }
-.bar-btn:hover:not(:disabled) { background: var(--hover-chrome); color: var(--text); }
-.bar-btn:active { transform: scale(0.95); }
+.bar-btn:hover:not(:disabled, .btn-primary, .btn-secondary, .ghost-danger) { background: var(--hover); color: var(--text); }
+.bar-btn:active:not(:disabled, .btn-primary, .btn-secondary) { transform: scale(0.95); }
 .bar-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+/* 图标+中文文字按钮的视觉基线校准：HarmonyOS Sans SC 中文字形偏上约 1px，轻向下修正文字与 SVG 中轴对齐 */
+:is(.btn-primary, .btn-secondary, .bar-btn, .create-action, .action-btn):has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+:is(.btn-primary, .btn-secondary, .bar-btn, .create-action, .action-btn):has(> svg) > svg {
+  display: block;
+  flex-shrink: 0;
+}
+:is(.btn-primary, .btn-secondary, .bar-btn, .create-action, .action-btn):has(> svg) > span {
+  display: inline-block;
+  line-height: 1;
+  transform: translateY(1px);
+}
 /* 语义分组之间的竖线：一行里塞三组按钮时靠它断句 */
 .bar-div { width: 1px; align-self: stretch; background: var(--border); margin: 0 var(--space-1); flex-shrink: 0; }
 
 /* ---------- 批量底栏：从列表底部浮起，取代插在顶部的批量条 ---------- */
 .batch-dock {
   position: fixed;
-  bottom: var(--space-5);
-  /* 页内浮底条按「阅读列」居中，不是按视口。fixed + left:50% 量的是视口，
-     左侧站着 208 的侧栏，条子就整体偏左一格——1240 窗下偏了 98px，
-     和它正上方居中的卡片列对不上轴。补半个侧栏宽即回到列的轴线上；
-     侧栏折叠（60）或 web 运行时，这个令牌自己会跟着变，不用另写断点。 */
+  bottom: 14px;
   left: calc(50% + var(--sidebar-rail-w, 0px) / 2);
   transform: translateX(-50%);
   z-index: 120;
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 50px;
+  gap: 8px;
   max-width: calc(100% - 40px);
-  background: var(--bg-dock);
-  background-attachment: var(--floating-background-attachment);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-dock);
-  padding: 0 var(--space-2) 0 var(--space-4);
+  background: var(--surface-2);
+  border: 1px solid var(--border-hi);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  padding: 7px 14px;
 }
 .dock-hint { font-size: var(--text-xs); color: var(--text-muted); white-space: nowrap; }
 .dock-count {
@@ -2903,13 +2811,13 @@ button.chip.on { background: var(--accent-soft); color: var(--accent) }
 }
 .dock-sep { width: 1px; height: 20px; background: var(--border); margin: 0 var(--space-1); flex-shrink: 0; }
 .dock-btn {
-  height: 34px;
+  height: 26px;
   padding: 0 9px;
   border: none;
   background: transparent;
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   color: var(--text-secondary);
-  font-size: var(--text-sm);
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -3043,7 +2951,7 @@ ul[data-type='taskList'] li[data-checked='true'] > div {
 .note-doc strong { font-weight: 600; color: var(--text); }
 .note-doc blockquote { border-left: 2px solid var(--accent-light); padding-left: var(--space-4); color: var(--text-secondary); }
 .note-doc code { font-family: var(--font-mono); font-size: 0.875em; background: var(--code-bg); border-radius: 5px; padding: 2px 5px; color: var(--accent-active); }
-.note-doc pre { font-family: var(--font-mono); font-size: 13.5px; line-height: 22px; color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--code-bd); border-radius: var(--radius); padding: 14px 16px; overflow-x: auto; }
+.note-doc pre { font-family: var(--font-mono); font-size: 14px; line-height: 22px; color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--code-bd); border-radius: var(--radius); padding: 14px 16px; overflow-x: auto; }
 .note-doc pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; }
 .note-doc ul[data-type='taskList'] { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 8px; }
 /* 任务项在 flex 列里，外边距不会塌：li 一旦留 5px，两项之间就多出 10px */
@@ -3052,7 +2960,32 @@ ul[data-type='taskList'] li[data-checked='true'] > div {
 .note-doc ul[data-type='taskList'] li > div { flex: 1 1 auto; min-width: 0; }
 .note-doc ul[data-type='taskList'] input { margin-top: 6px; }
 .note-doc hr { border: none; border-top: 1px solid color-mix(in srgb, var(--text) 26%, transparent); margin: 26px 0; }
+[data-note-file] {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-brand);
+  overflow-wrap: anywhere;
+}
+.note-doc [data-note-file][role="button"] { cursor: pointer; }
+
 .note-doc img[data-note-image] { display: block; max-width: 100%; max-height: 56vh; object-fit: contain; border-radius: 10px; }
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #000));
+  color: var(--btn-primary-text);
+  font-size: 11px;
+  font-weight: 700;
+}
 
 /* 浮层菜单 */
 .popover {
@@ -3066,9 +2999,12 @@ ul[data-type='taskList'] li[data-checked='true'] > div {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
   padding: var(--space-1);
-  min-width: 148px;
+  min-width: min(148px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
 }
-.popover.wide { min-width: 260px; padding: 0; }
+.popover.wide { min-width: min(260px, calc(100vw - 16px)); padding: 0; }
 /* 定宽档：盖掉 148px 下限，给规格化的窄菜单（136px 动作单） */
 .popover.fixed { min-width: 0; }
 /* 全局带（>=1000）的叠层顺序登记在 scripts/check-zindex-stack.mjs 的 LAYERS 表里：
@@ -3169,9 +3105,10 @@ ul[data-type='taskList'] li[data-checked='true'] > div {
 .dock-btn:focus-visible,
 .dialog-close:focus-visible,
 input[type="datetime-local"]:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: none;
 }
 /* 文本类控件鼠标点进去也要有回执，跟 .form-group 字段同一套 :focus 配方 */
 .select:focus,
@@ -3183,13 +3120,13 @@ input[type="datetime-local"]:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 /* 环画在容器上，容器里的输入件本体不再叠第二圈。
    书写区两条同理：列表页的环归 .composer:focus-within（描边+环一体），全屏页整块纸面就是唯一
    书写件、光标本身即焦点回执，套 3px accent 环等于给正文框一道"输入框边"，压回 none。 */
-.search-box input:focus-visible { box-shadow: none; }
+.search-box input:focus-visible { outline: none; box-shadow: none; }
 .ProseMirror:focus-visible { box-shadow: none; }
 
 /* ---------- 弹簧微反馈：只给 transform 换弹性曲线 ----------
@@ -3269,4 +3206,73 @@ input[type="datetime-local"]:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .main-content.page-enter,
   :is(.card-grid, .day-list, .rcard-list) > * { animation: none; }
+}
+
+/* 首启与锁屏共用表单表面，标题栏浮于画布上方。 */
+.auth-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 38px 32px;
+  background-color: var(--stage-bg);
+  background-image: radial-gradient(circle at 50% 28%, var(--accent-soft) 0%, transparent 56%);
+}
+.auth-page > * { margin-block: auto; }
+.auth-page form { position: relative; }
+.auth-password-field { position: relative; }
+.auth-password-field input {
+  width: 100%;
+  height: 36px;
+  padding: 0 36px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.auth-password-field input:focus { border-color: var(--accent); box-shadow: none; }
+.auth-password-field input::-ms-reveal,
+.auth-password-field input::-ms-clear { display: none; }
+.auth-password-field button {
+  position: absolute;
+  inset: 6px 6px auto auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms, color 120ms;
+}
+.auth-password-field button:hover { background: var(--hover); color: var(--text); }
+.auth-password-field svg { stroke-width: 1.85; }
+.auth-submit {
+  width: 100%;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 120ms;
+}
+.auth-submit:hover:not(:disabled) { filter: brightness(1.08); }
+.auth-submit:disabled { opacity: 0.5; cursor: wait; }
+.auth-error-slot {
+  position: absolute;
+  inset: 100% 0 auto;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }

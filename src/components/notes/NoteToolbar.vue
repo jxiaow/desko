@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<{
   showPrimary?: boolean
   /** 未发布内容可提供「放弃」；已有小记自动保存，只需退出编辑 */
   cancelLabel?: string
+  writingBar?: boolean
   /** 编辑工具栏提供撤销/重做，与编辑器快捷键共用历史栈 */
   showHistory?: boolean
   canUndo?: boolean
@@ -80,12 +81,13 @@ const iconSize = computed(() => (props.dense ? 14 : props.plain ? 13 : 12))
         <AppIcon name="redo" :size="iconSize" />
       </button>
     </template>
-    <button  :class="btnCls" type="button" title="添加图片" aria-label="添加图片" @click="emit('addImage')">
-      <AppIcon name="image" :size="iconSize" /><span v-if="!props.dense">图片</span>
+    <slot name="commands" />
+    <button :class="btnCls" type="button" title="插入媒体" :aria-label="props.writingBar ? '插入媒体' : '添加图片'" @click="emit('addImage')">
+      <AppIcon name="image" :size="iconSize" /><span v-if="!props.dense">插入媒体</span>
     </button>
     <!-- 胶囊输入那一栏自带 #标签 插入芯片，这里再放一颗就是同一个动作摆两次 -->
     <button v-if="!props.plain" :class="btnCls" type="button" title="在正文插入 #标签" aria-label="在正文插入 #标签" @click="emit('insertTag')">
-      <AppIcon name="tag" :size="iconSize" /><span v-if="!props.dense">标签</span>
+      <AppIcon name="tag" :size="iconSize" /><span v-if="!props.dense">{{ props.writingBar ? '#标签' : '标签' }}</span>
     </button>
 
     <template v-if="props.note && props.showStateActions">
@@ -189,5 +191,5 @@ const iconSize = computed(() => (props.dense ? 14 : props.plain ? 13 : 12))
   justify-content: flex-end;
   min-width: 24px;
 }
-.go { height: 24px; padding: 0 10px; font-size: 11.5px; border-radius: 6px; }
+.go { height: 24px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 </style>

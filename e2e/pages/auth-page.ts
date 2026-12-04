@@ -41,6 +41,6 @@ export class AuthPage {
   }
 
   async lock() {
-    await this.page.locator('button[title="锁定"]').click()
+    await this.page.getByRole('button', { name: '锁定', exact: true }).click()
   }
 }

@@ -27,7 +27,7 @@ async function args(page: Page) {
 }
 
 for (const width of [800, 1235]) {
-  test(`${width}px 下展开模型可查看所选时间内的会话明细`, async ({ page }) => {
+  test(`${width}px 下进入模型二级页可筛选与返回`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await boot(page, { ...seed, codex: { ...seed.codex, sessions: [
       { sessionId: 'today-a', title: '模型用于代码审查', cwd: 'C:\\demo', daysAgo: 0, input: 1_000_000, cached: 800_000, output: 100_000, model: 'gpt-5.4', turns: 3 },
@@ -40,6 +40,9 @@ for (const width of [800, 1235]) {
     await row.focus()
     await page.keyboard.press('Enter')
     const detail = page.getByRole('region', { name: 'gpt-5.4 会话用量', exact: true })
+    const back = detail.getByRole('button', { name: '返回用量概览' })
+    await expect(back).toBeFocused()
+    await expect(page.getByRole('region', { name: '今日用量', exact: true })).toBeHidden()
     await expect(detail.locator('tbody tr')).toHaveCount(2)
     await expect(detail).toContainText('模型用于代码审查')
     await expect(detail).toContainText('模型用于修复输入法')
@@ -52,8 +55,15 @@ for (const width of [800, 1235]) {
     await page.screenshot({ path: `.tmp/refresh-ime-model/model-sessions-${width}.png` })
     await page.getByRole('button', { name: '近 7 天', exact: true }).click()
     await expect(detail.locator('tbody tr')).toHaveCount(3)
-    await row.click()
+    await detail.getByRole('searchbox').fill('修复输入法')
+    await expect(detail.locator('tbody tr')).toHaveCount(1)
+    await expect(detail).toContainText('模型用于修复输入法')
+    await page.keyboard.press('Escape')
     await expect(detail).toHaveCount(0)
+    await expect(row).toBeFocused()
+    await row.click()
+    await detail.getByRole('button', { name: '返回用量概览' }).click()
+    await expect(row).toBeFocused()
   })
 }
 
@@ -72,18 +82,22 @@ for (const width of [800, 1235]) {
     await page.getByRole('button', { name: '近 7 天', exact: true }).click()
     await expect(page.locator('.usg-cost')).toHaveText('估算金额 $2.53')
     await expect(page.locator('.usg-count')).toHaveText('5 次请求 · 2 条会话')
-    await expect(page.locator('.usg-day-cost')).toHaveText(['$2.20', '$0.3300'])
     await expect(page.locator('.usg-model-cost')).toHaveText(['$2.20', '$0.3300'])
+    await page.getByRole('tab', { name: /每日明细/ }).click()
+    await expect(page.locator('.usg-day-cost')).toHaveText(['$2.20', '$0.3300'])
     expect(await page.locator('.content-inner').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
     await page.screenshot({ path: `.tmp/codex-billing/usage-${width}.png` })
     await page.getByRole('button', { name: '会话', exact: true }).click()
-    await expect(page.locator('.sess-billing dd')).toHaveText(['$2.53', '5'])
-    await expect(page.locator('.grp-tok')).toContainText('请求 5 次')
-    await expect(page.locator('.grp-tok')).toContainText('估算 $2.53')
-    await page.locator('.sess-row[data-sid="priced-today"]').click()
-    const facts = page.locator('.sess-facts')
-    await expect(facts.locator('div').filter({ has: page.getByText('请求数', { exact: true }) }).locator('dd')).toHaveText('3')
-    await expect(facts.locator('div').filter({ has: page.getByText('估算金额（USD）', { exact: true }) }).locator('dd')).toHaveText('$2.20')
+    const summary = page.locator('.sess-summary-strip')
+    await expect(summary).toContainText(/\$2\.53.*5 次请求/)
+    await page.getByRole('button', { name: '目录筛选' }).click()
+    await page.getByRole('menuitemradio', { name: /^demo — / }).click()
+    await expect(summary).toContainText(/\$2\.53.*5 次请求/)
+    const priced = page.locator('.sess-row[data-sid="priced-today"]')
+    if (await priced.getAttribute('aria-expanded') !== 'true') await priced.click()
+    await expect(page.locator('.sess-kpi-cost')).toHaveText('$2.20')
+    await expect(page.locator('.sess-detail-updated')).toContainText('3 次请求')
+    await expect(page.locator('.sess-kpi-pill')).toHaveText('缓存命中 80%')
     expect(await page.locator('.content-inner').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
     await page.screenshot({ path: `.tmp/codex-billing/sessions-${width}.png` })
   })
@@ -97,7 +111,7 @@ test('Terra 与其他模型混用时总金额、模型明细和会话金额都�
   await expect(page.locator('.usg-cost')).toHaveText('估算金额 $2.22')
   await expect(page.locator('.usg-model-row').filter({ hasText: 'gpt-6.1-terra' }).locator('.usg-model-cost')).toHaveText('$0.7400')
   await page.getByRole('button', { name: '会话', exact: true }).click()
-  await expect(page.locator('.sess-billing dd')).toHaveText(['$2.22', '2'])
+  await expect(page.locator('.sess-summary-strip')).toContainText(/\$2\.22.*2 次请求/)
 })
 
 test('未知模型不会显示为免费，仍保留请求数和已知模型的金额', async ({ page }) => {
@@ -109,7 +123,7 @@ test('未知模型不会显示为免费，仍保留请求数和已知模型的�
   await expect(page.locator('.usg-count')).toHaveText('3 次请求 · 2 条会话')
   await expect(page.locator('.usg-model-cost')).toHaveText(['$0.0040', '未定价'])
   await page.getByRole('button', { name: '会话', exact: true }).click()
-  await expect(page.locator('.sess-billing dd')).toHaveText(['未定价', '3'])
+  await expect(page.locator('.sess-summary-strip')).toContainText(/未定价.*3 次请求/)
 })
 
 test('大额用量换算万和亿，悬停仍能核对完整数字', async ({ page }) => {
@@ -120,6 +134,7 @@ test('大额用量换算万和亿，悬停仍能核对完整数字', async ({ pa
   await expect(page.locator('.usg-num')).toHaveAttribute('title', '1,700,000,000 Token')
   await expect(page.locator('.usg-metrics dd')).toHaveText(['3亿', '12亿', '2亿'])
   await page.getByRole('button', { name: '近 7 天', exact: true }).click()
+  await page.getByRole('tab', { name: /每日明细/ }).click()
   await expect(page.locator('.usg-day-total')).toHaveText('17亿')
   await expect(page.locator('.usg-col[data-recorded="true"]')).toHaveAttribute('title', /合计 17亿 Token · 净输入 3亿 · 缓存 12亿 · 输出 2亿/)
   await expect(page.locator('.usg-col[data-recorded="true"]')).toHaveAttribute('aria-label', /合计 1,700,000,000 Token/)
@@ -228,6 +243,7 @@ for (const width of [800, 1235]) {
     ] } })
     await page.getByRole('button', { name: '近 7 天', exact: true }).click()
     const column = page.locator('.usg-col[data-recorded="true"]')
+    await page.getByRole('button', { name: '分项趋势', exact: true }).click()
     const heights = await page.locator('.usg-mini-col[data-recorded="true"] > .usg-bar').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))
     expect(heights).toHaveLength(2)
     expect(heights.every(height => height >= 60)).toBe(true)
@@ -298,6 +314,7 @@ test('今天无记录时明确显示 0，历史记录仍可从近 7 天查看', 
   await expect(page.locator('.hourly-svg [data-hour][data-tokens="0"]')).toHaveCount(Number(await page.locator('.hourly-svg').getAttribute('data-observed')))
   await page.getByRole('button', { name: '近 7 天', exact: true }).click()
   await expect(page.locator('.usg-num')).toHaveText('1,100')
+  await page.getByRole('tab', { name: /每日明细/ }).click()
   await expect(page.locator('.usg-day-total')).toHaveText('1,100')
   await expect(page.locator('.usg-day-row')).toContainText('800')
 })
@@ -310,6 +327,7 @@ test('近 7 天只计入今天至六天前，每日数字可直接阅读', async
   ] } })
   await page.getByRole('button', { name: '近 7 天', exact: true }).click()
   await expect(page.locator('.usg-num')).toHaveText('1.37万')
+  await page.getByRole('tab', { name: /每日明细/ }).click()
   await expect(page.locator('.usg-day-row')).toHaveCount(1)
   await expect(page.locator('.usg-day-total')).toHaveText('1.37万')
 })
@@ -401,6 +419,7 @@ for (const width of [800, 1235]) {
     expect(await page.locator('.content-inner').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
     await page.screenshot({ path: `.tmp/codex-parity/shots/usage-today-${width}.png` })
     await page.getByRole('button', { name: '近 30 天', exact: true }).click()
+    await page.getByRole('tab', { name: /每日明细/ }).click()
     await expect(page.locator('.usg-day-row')).toHaveCount(2)
     await expect(page.locator('.usg-today-mark')).toHaveText('今天')
     expect(await page.locator('.content-inner').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
@@ -421,11 +440,12 @@ test('总量堆叠与真实构成一致，两个分项小图保留日期间的�
     height: element.getBoundingClientRect().height,
     segments: [...element.children].map(part => part.getBoundingClientRect().height),
   })))
-  expect(stacks[0].height).toBeGreaterThan(100)
+  expect(stacks[0].height).toBeGreaterThan(60)
   expect(stacks[1].height / stacks[0].height).toBeCloseTo(0.1, 2)
   expect(stacks[0].segments[0] / stacks[0].height).toBeCloseTo(0.3, 2)
   expect(stacks[0].segments[1] / stacks[0].height).toBeCloseTo(0.6, 2)
   expect(stacks[0].segments[2] / stacks[0].height).toBeCloseTo(0.1, 2)
+  await page.getByRole('button', { name: '分项趋势', exact: true }).click()
   for (const name of ['净输入', '输出']) {
     const plot = page.getByRole('group', { name, exact: true })
     const bars = await plot.locator('[data-recorded="true"] > .usg-bar').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))
@@ -445,6 +465,7 @@ test('少量用量不因百分比舍入成为零柱，并可用键盘读取真�
     { sessionId: 'small', cwd: 'demo', daysAgo: 0, input: 8, cached: 4, output: 4 },
   ] } })
   await page.getByRole('button', { name: '近 7 天', exact: true }).click()
+  await page.getByRole('button', { name: '分项趋势', exact: true }).click()
   const column = page.locator('.usg-col').last()
   await column.focus()
   await expect(column).toBeFocused()
@@ -488,6 +509,7 @@ for (const range of ['近 7 天', '近 30 天']) {
     await page.clock.install({ time: new Date('2026-10-13T04:00:00Z') })
     await boot(page)
     await page.getByRole('button', { name: range, exact: true }).click()
+    await page.getByRole('button', { name: '分项趋势', exact: true }).click()
     const total = page.getByRole('group', { name: '每日总量', exact: true })
     const fresh = page.getByRole('group', { name: '净输入', exact: true })
     const output = page.getByRole('group', { name: '输出', exact: true })
@@ -531,7 +553,8 @@ for (const width of [800, 1235]) {
     })) } })
     await page.getByRole('button', { name: '近 30 天', exact: true }).click()
     const chart = page.getByRole('region', { name: '每日用量趋势', exact: true })
-    await expect(chart.locator('.usage-series')).toHaveCount(3)
+    await chart.getByRole('button', { name: '分项趋势', exact: true }).click()
+    await expect(chart.locator('.usage-series:visible')).toHaveCount(3)
     await expect(chart.locator('.usg-col')).toHaveCount(30)
     const geometry = await chart.locator('.usage-series').evaluateAll(elements => elements.map(element => {
       const box = element.getBoundingClientRect()

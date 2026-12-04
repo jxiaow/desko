@@ -3,14 +3,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageActive } from '../../composables/usePageActive'
 import NoteEditor from './NoteEditor.vue'
 import NoteToolbar from './NoteToolbar.vue'
+import { toggleNoteTask } from '../../utils/toggleNoteTask'
 import NoteAttachments from './NoteAttachments.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
 import AppIcon from '../shared/AppIcon.vue'
-import { formatAbsTime, formatRelativeTime, stripTagsFromHtml } from '../../utils/format'
+import { htmlToText, formatAbsTime, formatRelativeTime, stripTagsFromHtml } from '../../utils/format'
 import { noteDisplay } from '../../utils/noteDisplay'
 import { noteKind } from '../../utils/noteKind'
 import { sanitizeNoteHtml } from '../../utils/sanitizeNoteHtml'
-import { resolveAssetHtml, unreferencedAttachments, type SaveImage } from '../../services/attachmentSrc'
+import { collectAttachmentNames, resolveAssetHtml, unreferencedAttachments, type SaveImage } from '../../services/attachmentSrc'
 import type { Note, Attachment } from '../../types'
 import { noteMeta, type NoteSaveState } from '../../stores/notes'
 import { isWebRuntime } from '../../services/runtime'
@@ -19,6 +20,7 @@ import type { NoteExportFormat } from '../../utils/noteExport'
 
 const pageActive = usePageActive()
 const props = withDefaults(defineProps<{
+  listRow?: boolean
   note: Note
   editing?: boolean
   isBatchMode?: boolean
@@ -32,6 +34,7 @@ const props = withDefaults(defineProps<{
   /** 本卡渲染在归档视图里：动作排换成「取消归档」，书写类动作照旧 */
   archivedView?: boolean
   exportDisabled?: boolean
+  copied?: boolean
   /** 就地编辑时把剪贴板里的图片落盘到这张小记 */
   saveImage?: SaveImage
 }>(), {
@@ -51,6 +54,7 @@ const emit = defineEmits<{
   update: [html: string]
   close: []
   fullscreen: []
+  fullscreenView: []
   view: []
   encrypt: []
   unlock: []
@@ -65,12 +69,13 @@ const emit = defineEmits<{
   select: []
   tagClick: [tag: string]
   removeAttachment: [attachmentId: string]
-  export: [format: NoteExportFormat]
+  export: [format?: NoteExportFormat]
 }>()
 
 const draft = ref(props.note.content_html)
 const editorRef = ref<InstanceType<typeof NoteEditor> | null>(null)
 const rootEl = ref<HTMLElement | null>(null)
+const moreMenu = ref<InstanceType<typeof NoteMoreMenu> | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
 
 /** 截断容差：只藏掉这么多像素就不算截断，别为一行空隙把上限压到块边界 */
@@ -83,12 +88,14 @@ const CLAMP_TOL = 8
 const applyClamp = async () => {
   await nextTick()
   const el = bodyEl.value
-  if (!el || !pageActive.value) return
-  // 内联上限一清就回到 CSS 预算
-  el.style.maxHeight = ''
+  if (!el || !pageActive.value || !el.clientWidth) return
+  if (document.fonts?.status === 'loading') {
+    await document.fonts.ready
+    if (bodyEl.value !== el || !pageActive.value || !el.clientWidth) return
+  }
 
   const style = getComputedStyle(el)
-  const budget = parseFloat(style.maxHeight) || Number.MAX_SAFE_INTEGER
+  const budget = parseFloat(style.getPropertyValue('--memo-max-h')) || Number.MAX_SAFE_INTEGER
   const lineH = parseFloat(style.lineHeight) || 23
   const kids = Array.from(el.children) as HTMLElement[]
   let cut = 0
@@ -108,10 +115,12 @@ const applyClamp = async () => {
   // 首块就超预算时按整行切，至少露得出开头
   if (cut === 0) cut = Math.max(1, Math.floor(budget / lineH)) * lineH
 
-  if (el.scrollHeight > cut + CLAMP_TOL) {
+  // 单行无标题小记的动作留位可能比正文高。整块仍在预算内时无需渐隐。
+  if (el.scrollHeight > budget + 1 && el.scrollHeight > cut + CLAMP_TOL) {
     el.style.maxHeight = `${Math.round(cut)}px`
     el.dataset.clamped = ''
   } else {
+    el.style.maxHeight = ''
     delete el.dataset.clamped
   }
 }
@@ -172,23 +181,12 @@ const openEditor = () => emit('open')
  */
 const toggleTask = (e: MouseEvent, box: HTMLInputElement) => {
   e.preventDefault()
-  const rendered = Array.from(
-    bodyEl.value?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [],
-  )
+  const rendered = Array.from(bodyEl.value?.querySelectorAll('input[type="checkbox"]') ?? [])
   const index = rendered.indexOf(box)
   if (index < 0) return
 
-  const doc = new DOMParser().parseFromString(props.note.content_html, 'text/html')
-  const items = doc.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
-  const target = items[index]
-  if (!target) return
-
-  const checked = !target.hasAttribute('checked')
-  if (checked) target.setAttribute('checked', 'checked')
-  else target.removeAttribute('checked')
-  // Tiptap 的 TaskItem 认 li 上的 data-checked，少记一个进编辑态就弹回
-  target.closest('li')?.setAttribute('data-checked', String(checked))
-  emit('update', doc.body.innerHTML)
+  const html = toggleNoteTask(props.note.content_html, index)
+  if (html !== null) emit('update', html)
 }
 
 /** 加密且明文不在手：整张卡退化成一个锁标识 */
@@ -216,10 +214,7 @@ const kind = computed(() => kindInfo.value.kind)
 const KIND_LABEL: Record<string, string> = {
   link: '链接', command: '命令', task: '待办', code: '代码', image: '图片', text: '小记',
 }
-const kindLabel = computed(() => {
-  if (kind.value === 'text' || !kind.value) return ''
-  return KIND_LABEL[kind.value] ?? ''
-})
+const kindLabel = computed(() => KIND_LABEL[kind.value] ?? '')
 /** 卡底那条 meta 轴上，只有这类内容才多给一个读数 */
 const kindStat = computed(() => {
   const k = kindInfo.value
@@ -233,9 +228,33 @@ const timeTitle = computed(() =>
   `创建于 ${formatAbsTime(props.note.created_at)}${edited.value ? ` · 更新于 ${formatAbsTime(props.note.updated_at)}` : ''}`)
 
 /** 列表标签只在底部展示，与筛选、分类共用 noteMeta 的派生结果。 */
+const rowExcerpt = computed(() => {
+  if (locked.value) return '内容已加密锁定 · 点击输入笔记口令解锁'
+  const fragment = new DOMParser().parseFromString(bodyHtml.value, 'text/html').body
+  if (display.value.hideFirstBlock) fragment.firstElementChild?.remove()
+  return htmlToText(fragment.innerHTML).replace(/\s+/g, ' ').trim()
+})
+const rowStats = computed(() => {
+  if (locked.value) return ''
+  const tasks = kindInfo.value
+  const attachments = collectAttachmentNames(bodyHtml.value).length + visibleAtts.value.length
+  return [
+    tasks.kind === 'task' && tasks.total ? `☑ ${tasks.done}/${tasks.total}` : '',
+    attachments ? `${attachments} 附件` : '',
+  ].filter(Boolean).join(' · ')
+})
 const noteTags = computed(() => (locked.value ? [] : noteMeta(props.note.content_html).tags))
 
 /** 卡是摘要，全文在阅读层：点正文/标题、按 Enter 都是读这条。 */
+const openContextMenu = (event: MouseEvent) => {
+  if (props.isBatchMode || !moreMenu.value) return
+  const target = event.target
+  if (target instanceof Element && target.closest('a, input, button')) return
+  event.preventDefault()
+  rootEl.value?.focus({ preventScroll: true })
+  moreMenu.value.openMenu(event)
+}
+
 const openView = () => {
   // 阅读层关掉后把焦点交还这张卡，而不是被卸载的 DOM 节点
   rootEl.value?.focus({ preventScroll: true })
@@ -256,6 +275,7 @@ const onBodyClick = (e: MouseEvent) => {
     return
   }
   if (locked.value) {
+    rootEl.value?.focus({ preventScroll: true })
     emit('unlock')
     return
   }
@@ -287,13 +307,14 @@ const onUpdate = (value: string) => {
 
 const insertTag = () => editorRef.value?.insertText(' #')
 const insertImage = (src: string) => editorRef.value?.insertImage(src)
+const insertFile = (src: string, name: string) => editorRef.value?.insertFile(src, name)
 /** 就地编辑写的就是这张卡，落盘时替编辑器把目标报上 */
 const saveImageToNote = async (source: File | string) => (await props.saveImage?.(source, props.note.id)) ?? null
 const canUndo = computed(() => !!editorRef.value?.canUndo)
 const canRedo = computed(() => !!editorRef.value?.canRedo)
 
 // 暴露出去的实例只剩这两个键：props 不在代理上，外面要认哪张卡只能靠 noteId
-defineExpose({ insertImage, noteId: computed(() => props.note.id) })
+defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
 </script>
 
 <template>
@@ -301,22 +322,37 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
     v-if="!props.editing"
     ref="rootEl"
     class="memo"
-    :class="{ pinned: props.note.pinned, batchable: props.isBatchMode, 'is-sel': props.isSelected, locked, 'without-title': !display.title }"
+    :class="{ 'note-list-row t-row': props.listRow, pinned: props.note.pinned, batchable: props.isBatchMode, 'is-sel': props.isSelected, locked, 'without-title': !display.title }"
     :data-kind="locked ? 'locked' : kind"
     tabindex="0"
     role="button"
     :aria-pressed="props.isBatchMode ? props.isSelected : undefined"
-    :aria-label="props.isBatchMode ? `选择小记：${titleText}` : locked ? `已加密小记${props.note.title ? '：' + props.note.title : ''}（${formatRelativeTime(props.note.created_at)}，点击解锁）` : `小记：${titleText}（Enter 阅读）`"
+    :aria-label="props.isBatchMode ? `选择${props.listRow ? '笔记' : '小记'}：${titleText}` : locked ? `已加密${props.listRow ? '笔记' : '小记'}${props.note.title ? '：' + props.note.title : ''}（${formatRelativeTime(props.note.created_at)}，点击解锁）` : `${props.listRow ? '笔记' : '小记'}：${titleText}（Enter 阅读）`"
     @click="onBodyClick"
+    @contextmenu="openContextMenu"
     @keydown="onKeydown"
   >
-    <span class="memo-check" :class="{ checked: props.isSelected }" aria-hidden="true" @click.stop="emit('select')">
+    <input v-if="props.listRow && props.isBatchMode" class="note-row-checkbox" type="checkbox"
+      :checked="props.isSelected" :aria-label="`选择笔记：${titleText}`" @click.stop @change="emit('select')" />
+    <template v-if="props.listRow">
+      <div class="note-row-title">
+        <AppIcon v-if="locked" name="lock" :size="13" />
+        <strong>{{ locked ? props.note.title || '已加密笔记' : titleText }}</strong>
+        <AppIcon v-if="props.note.starred" name="star" :size="12" filled />
+      </div>
+      <p v-if="rowExcerpt" class="note-row-excerpt">{{ rowExcerpt }}</p>
+      <div class="note-row-meta">
+        <span :title="timeTitle">{{ formatRelativeTime(props.note.created_at) }}<template v-if="locked"> · 已加密</template><template v-else-if="noteTags.length"> · #{{ noteTags[0] }}</template></span>
+        <span v-if="rowStats">{{ rowStats }}</span>
+      </div>
+    </template>
+    <span v-else class="memo-check" :class="{ checked: props.isSelected }" aria-hidden="true" @click.stop="emit('select')">
       <AppIcon v-if="props.isSelected" name="check" :size="12" />
     </span>
 
-    <div class="memo-head" @click="onHeadClick">
+    <div v-if="!props.listRow" class="memo-head" @click="onHeadClick">
       <div class="head-left-group">
-        <span v-if="props.note.pinned" class="memo-pin" aria-hidden="true"><AppIcon name="pin" :size="12" /></span>
+        <span v-if="props.note.pinned" class="memo-pin" aria-hidden="true"></span>
         <span v-if="display.title" class="memo-title">{{ display.title }}</span>
       </div>
       <span v-if="!locked" class="memo-state">
@@ -327,17 +363,20 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
     <!-- hover 显形的动作排：常用五颗，其余进 ⋯（时间在排后让位，实底不吃正文） -->
     <span v-if="!props.isBatchMode" class="memo-acts" @click.stop>
       <template v-if="locked">
-        <button class="ib" type="button" title="解锁" aria-label="解锁" @click.stop="emit('unlock')">
+        <button v-if="!props.listRow" class="ib" type="button" title="解锁" aria-label="解锁" @click.stop="emit('unlock')">
           <AppIcon name="unlock" :size="14" />
         </button>
-        <NoteMoreMenu v-if="!isWebRuntime()" sealed :note="props.note" :export-disabled="props.exportDisabled" @export="emit('export', $event)" />
+        <NoteMoreMenu v-if="props.listRow || !isWebRuntime()" ref="moreMenu" :list-row="props.listRow" sealed
+          :note="props.note" :export-disabled="props.exportDisabled"
+          @toggle-pin="emit('togglePin')" @toggle-star="emit('toggleStar')" @toggle-archive="emit('toggleArchive')"
+          @delete="emit('delete')" @export="emit('export', $event)" @unlock="emit('unlock')" />
       </template>
       <template v-else>
-        <button class="ib memo-edit memo-desktop-action" type="button" title="编辑" aria-label="编辑" @click.stop="openEditor">
+        <button v-if="!props.listRow" class="ib memo-edit memo-desktop-action" type="button" title="编辑" aria-label="编辑" @click.stop="openEditor">
           <AppIcon name="edit" :size="14" />
         </button>
         <button
-          v-if="!props.archivedView"
+          v-if="!props.listRow && !props.archivedView"
           class="ib memo-desktop-action"
           type="button"
           :class="{ on: props.note.pinned }"
@@ -348,7 +387,7 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
           <AppIcon name="pin" :size="14" />
         </button>
         <button
-          v-else
+          v-else-if="!props.listRow"
           class="ib memo-desktop-action"
           type="button"
           title="取消归档，放回「全部」"
@@ -357,16 +396,21 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
         >
           <AppIcon name="unarchive" :size="14" />
         </button>
-        <button class="ib" type="button" title="复制正文" aria-label="复制正文" @click.stop="emit('copy')">
-          <AppIcon name="copy" :size="14" />
+        <button v-if="!props.listRow" class="ib" type="button" title="复制正文" aria-label="复制正文" :class="{ 'copy-confirmed': props.copied }" @click.stop="emit('copy')">
+          <template v-if="props.copied">✓ 已复制</template>
+          <AppIcon v-else name="copy" :size="14" />
         </button>
         <NoteMoreMenu
+          ref="moreMenu"
           :note="props.note"
+          :list-row="props.listRow"
           :mobile-actions="isWebRuntime()"
+          :copied="props.copied"
+          @copy="emit('copy')"
           :archived-view="props.archivedView"
           :export-disabled="props.exportDisabled"
           @toggle-pin="emit('togglePin')"
-          @view="emit('view')"
+          @view="emit('fullscreenView')"
           @edit="openEditor"
           @toggle-star="emit('toggleStar')"
           @toggle-archive="emit('toggleArchive')"
@@ -379,10 +423,10 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
       </template>
     </span>
 
-    <div v-if="locked" class="memo-locked" :class="{ 'has-title': props.note.title }">
+    <div v-if="!props.listRow && locked" class="memo-locked" :class="{ 'has-title': props.note.title }">
       <span class="lock-disc"><AppIcon name="lock" :size="16" /></span>
       <span class="lock-meta">
-        <span v-if="props.note.title" class="locked-title">{{ props.note.title }}</span>
+        <span class="locked-title">{{ props.note.title || '已加密小记' }}</span>
         <span class="locked-hint">已加密 · 点击解锁</span>
       </span>
       <span v-if="props.note.starred" class="memo-state">
@@ -390,7 +434,7 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
       </span>
       <span class="memo-time" :title="timeTitle">{{ formatRelativeTime(props.note.created_at) }}<template v-if="edited"> · 已编辑</template></span>
     </div>
-    <template v-else>
+    <template v-else-if="!props.listRow">
       <div
         ref="bodyEl"
         class="memo-body"
@@ -401,7 +445,7 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
     </template>
 
     <!-- 卡底 meta 轴 (对齐 Featherlight 原型 card-tail，左侧标签，右侧读数与时间) -->
-    <div v-if="!locked" class="memo-foot" @click="onHeadClick">
+    <div v-if="!props.listRow && !locked" class="memo-foot" @click="onHeadClick">
       <span v-if="noteTags.length" class="memo-tags">
         <button
           v-for="t in noteTags"
@@ -465,28 +509,55 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
 </template>
 
 <style scoped>
+.note-list-row.memo:not(.editing) {
+  display: block;
+  position: relative;
+  padding: 11px 14px;
+  cursor: pointer;
+}
+.note-list-row .note-row-title { display: flex; align-items: center; gap: 6px; padding-right: 26px; font-size: 13px; }
+.note-row-title strong, .note-row-excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-row-title strong { font-weight: 600; }
+.note-row-title svg { flex: none; color: var(--text-3); }
+.note-row-excerpt { margin: 3px 0 0; color: var(--text-2); font-size: 12px; }
+.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font: 10.5px var(--note-mono, var(--font-ui)); color: var(--text-3); }
+.note-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-list-row.memo.batchable { padding-inline-start: 36px; }
+.note-row-checkbox { position: absolute; left: 14px; top: 13px; margin: 0; accent-color: var(--accent); }
+.note-list-row.memo .memo-acts {
+  position: absolute; inset: 10px 10px auto auto; display: flex;
+  opacity: 1; visibility: visible; pointer-events: auto; background: transparent;
+}
+
+.memo-acts .copy-confirmed { width: auto; padding-inline: 5px; white-space: nowrap; }
 .memo {
   --memo-title-color: var(--text);
   position: relative;
-  background: var(--bg-surface);
-  /* Fluent 2 实体便签质感：双层高光发丝边 + 物理景深投影 */
+  background: var(--bg-card, var(--bg-surface));
+  /* 实体纸片卡片：轻盈发丝边 + 物理景深投影 */
   border: 1px solid var(--border-card);
-  border-radius: 8px;
-  padding: 16px 20px;
+  border-radius: 10px;
+  padding: 16px 20px 14px;
   box-shadow: var(--shadow-card-rest);
   container-type: inline-size;
   container-name: slip;
-  transition: box-shadow var(--transition-fast), border-color var(--transition-fast);
+  transition: box-shadow 180ms var(--ease-out, ease), border-color 180ms var(--ease-out, ease), transform 180ms var(--ease-out, ease);
   cursor: pointer;
 }
 /* 浅色卡片标题用柔和深灰，层次仍由字号与字重承担。 */
 :global(:root[data-base="light"]) .memo {
   --memo-title-color: var(--text);
 }
-.memo:hover { border-color: var(--card-line-hover); }
-/* 置顶便签左侧微光呼吸带 */
+.memo:hover {
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--card-line-hover);
+  transform: translateY(-1px);
+}
+/* 置顶卡片：左侧 2.5px 强调色竖线标识 */
 .memo.pinned {
-  border-left: 3px solid var(--accent);
+  background: var(--bg-card, var(--bg-surface));
+  border-left: 2.5px solid var(--accent);
+  padding-left: 18.5px;
 }
 /* 置顶不再给卡面描一道强调色边：置顶已经有「置顶」分组标题说，同一列里两张不同的
    边框色只会让人以为"这张是选中的"。而且它的权重压过了 hover（两者同权、它在后），
@@ -502,8 +573,8 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
   position: relative;
   max-height: var(--memo-max-h);
   overflow: hidden;
-  font-size: 13.5px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.7;
   color: var(--text-secondary);
   word-break: break-word;
   cursor: pointer;
@@ -530,7 +601,7 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
 .memo-body.promoted :deep(> :first-child + *) { margin-top: 0; }
 /* 只有首段为短标题且后面跟着第二段时，才将首段升为标题字阶；单段短笔记保持舒适正文字阶，不整张大加粗 */
 .memo-body.voice-first:has(> :nth-child(2)) :deep(> :first-child) {
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -584,12 +655,12 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
 .memo-body :deep(ul), .memo-body :deep(ol) { padding-left: var(--space-5); }
 .memo-body :deep(li) { margin: 2px 0; }
 .memo-body :deep(li::marker) { color: var(--text-faint); }
-.memo-body :deep(blockquote) { border-left: 3px solid var(--accent); padding-left: var(--space-3); color: var(--text-secondary); }
+.memo-body :deep(blockquote) { border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); padding: 3px 0 3px 12px; font-size: 13px; line-height: 1.65; color: var(--text-muted); }
 .memo-body :deep(code) { font-family: var(--font-mono); font-size: var(--text-xs); background: var(--code-bg); border-radius: 4px; padding: 1.5px 6px; color: var(--accent-active); }
 .memo-body :deep(pre) { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 21px; color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--code-bd); border-radius: 8px; padding: var(--space-2) var(--space-3); overflow-x: auto; }
 .memo-body :deep(pre code) { background: none; border: none; padding: 0; color: inherit; }
 .memo-body :deep(ul[data-type='taskList']) { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 7px; }
-.memo-body :deep(ul[data-type='taskList'] li) { display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--text-secondary); cursor: pointer; }
+.memo-body :deep(ul[data-type='taskList'] li) { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--text-secondary); cursor: pointer; }
 .memo-body :deep(ul[data-type='taskList'] li > div) { flex: 1 1 auto; min-width: 0; }
 .memo-body :deep(ul[data-type='taskList'] input[type="checkbox"]) {
   appearance: none;
@@ -635,14 +706,14 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
    重写 DOM 会把这两件事一起打穿。结构化读数（域名 / 进度 / 字数）放卡底 meta，不塞回正文。 */
 /* 三行预算（66px）只够文字卡：任务清单、代码块、配图各有第二条内容块，
    66px 会把整块砍掉，只剩标题 + meta，分类就白分了。按类型放宽预算，
-   applyClamp 读的是 getComputedStyle 里的 maxHeight，会跟着新值重算整行截断。 */
+   applyClamp 读取实际生效的 --memo-max-h，按对应预算重算整行截断。 */
 .memo[data-kind="task"] .memo-body { --memo-max-h: 180px; }
 .memo[data-kind="code"] .memo-body { --memo-max-h: 180px; }
 .memo[data-kind="image"] .memo-body { --memo-max-h: 160px; }
 /* 链接 / 命令：等宽现代轻底芯片 */
 .memo[data-kind="link"] .memo-body :deep(> :first-child) {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 18px;
   color: var(--accent);
@@ -656,7 +727,7 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
 }
 .memo[data-kind="command"] .memo-body :deep(> :first-child) {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 18px;
   color: var(--text);
@@ -730,67 +801,58 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
   min-width: 0;
   font-size: 15px;
   line-height: 22px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.005em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--memo-title-color);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .memo-time { font-size: var(--text-xs); line-height: 18px; color: var(--text-meta); flex-shrink: 0; }
-/* 置顶卡在标题前挂一枚小图钉：滚过「置顶」小标也认得出 */
-/* 文房工匠 §2.3 的手感微动效落在纯装饰的图钉上：它是 aria-hidden 的静态记号，
-   不给列表入场或任何可点击目标加位移（切页 / 入场仍只动 opacity）。 */
 .memo-pin {
-  display: inline-flex; align-items: center; flex: 0 0 auto;
-  color: var(--text-muted); margin-right: -3px;
-  transition: color var(--transition-fast);
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
-.memo:hover .memo-pin { color: var(--text); }
-.memo:active .memo-pin { color: var(--accent); }
 .memo.batchable .memo-tags { pointer-events: none; }
-/* 卡底 meta 轴：类型 / 时间 / 读数 / 附件 / 标签。常驻一行，不随内容有无跳高。
-   分类字只走中性灰：全屏只有一套强调色，说明性分类不做彩色徽章。 */
+/* 卡底 meta 轴：左侧标签，右侧读数与时间，去除虚线切割 */
 .memo-foot {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed rgba(0, 0, 0, 0.05);
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: none;
   min-height: 18px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 .memo-foot-sp { flex: 1; min-width: 8px; }
-:global(:root[data-base="dark"]) .memo-foot {
-  border-top-color: rgba(255, 255, 255, 0.06);
-}
 .memo-kind {
   font-size: 11px;
   line-height: 16px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.03);
+  font-weight: 400;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-sunken, rgba(15, 23, 42, 0.042));
   color: var(--text-muted);
   flex-shrink: 0;
 }
-:global(:root[data-base="dark"]) .memo-kind {
-  background: rgba(255, 255, 255, 0.05);
-}
-.memo-stat { font-size: 11.5px; line-height: 18px; color: var(--text-meta); flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.memo-att { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; line-height: 18px; color: var(--text-meta); flex-shrink: 0; }
-.memo-time { font-size: 11.5px; line-height: 18px; color: var(--text-meta); flex-shrink: 0; }
-/* 标签按 macOS 备忘录规范呈现为精致细圆角微胶囊 */
+.memo-stat { font-size: 12px; line-height: 18px; color: var(--text-muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.memo-att { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; line-height: 18px; color: var(--text-muted); flex-shrink: 0; }
+.memo-time { font-size: 12px; line-height: 18px; color: var(--text-muted); flex-shrink: 0; }
 .memo-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .tag-pill {
-  height: 18px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.03);
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-sunken, rgba(15, 23, 42, 0.042));
   border: none;
   color: var(--text-muted);
   font-size: 11px;
@@ -820,49 +882,39 @@ defineExpose({ insertImage, noteId: computed(() => props.note.id) })
 .memo-state { display: inline-flex; align-items: center; gap: var(--space-1); transition: opacity var(--transition); }
 .memo:not(.batchable):hover .memo-state, .memo:not(.batchable):focus-within .memo-state { opacity: 0; }
 .state-star { color: var(--warning); display: inline-flex; }
-/* 动作排：Fluent 2 Acrylic 磨砂悬浮胶囊工具条，带微反光刃线与景深微投影 */
+/* 动作排：轻量无框悬停图标组（与标题行齐平，不再套厚重磨砂盒） */
 .memo-acts {
   position: absolute;
-  right: 12px;
-  top: 10px;
+  right: 16px;
+  top: 14px;
   z-index: 15;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px 4px;
-  border-radius: 8px;
-  background: var(--fluent-acrylic-bg, rgba(255, 255, 255, 0.78));
-  backdrop-filter: var(--fluent-acrylic-blur, blur(20px) saturate(180%));
-  -webkit-backdrop-filter: var(--fluent-acrylic-blur, blur(20px) saturate(180%));
-  border: 1px solid var(--fluent-acrylic-border, rgba(0, 0, 0, 0.08));
-  box-shadow: var(--fluent-acrylic-shadow, 0 8px 24px -4px rgba(15, 23, 42, 0.12)), var(--fluent-acrylic-rim, inset 0 1px 0 0 rgba(255, 255, 255, 0.95));
+  padding: 0;
+  border-radius: 6px;
+  background: var(--bg-card, var(--bg-surface));
+  border: 0;
+  box-shadow: none;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--transition-fast), transform var(--transition-fast);
-  transform: translateY(-2px);
+  transition: opacity 150ms var(--ease-out, ease);
 }
 .memo.locked .memo-acts { top: 20px; }
-/* 悬停/聚焦才显形，且不吞正文点击（透明态 pointer-events 关） */
 .memo:hover .memo-acts, .memo:focus-within .memo-acts {
   opacity: 1;
   pointer-events: auto;
-  transform: translateY(0);
 }
-/* 时间在卡底，和动作排不在一条轴上：hover 不再让它整列消失。
-   卡头右端仍只留 .memo-state 一颗让位，动作排的落点不变。 */
 .memo-acts .ib {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+  border-radius: 5px;
+  color: var(--text-muted);
+  transition: background-color 120ms, color 120ms;
 }
 .memo-acts .ib:hover {
-  background: var(--hover-chrome);
+  background: var(--bg-hover, var(--hover-chrome));
   color: var(--text);
-}
-.memo-acts .ib:active {
-  transform: scale(0.92);
 }
 /* 图标尺寸交给 AppIcon 的 :size：它按渲染尺寸反算描边，全窗实笔恒为 1.5px。
    早先这里写 :size="14" 再用 CSS 拉到 16，svg 被放大 14%，描边跟着变成 1.71px——

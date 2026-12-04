@@ -1,18 +1,5 @@
-/* 主题：颜色（和外设字体栈）会换，尺度（圆角/间距/字号）不动。
- *
- * 外观由「底色 × accent × 背景氛围」独立组合：
- *   底色八套，每套交出完全相同的 96 槽；
- *   极性 light / dark 由底色决定（用户不能单设），只用来挂 accent；
- *   accent 十档，覆盖层按 [data-base][data-accent] 填 accent 族 17 槽。
- *   背景氛围独立开关，所有底色共用同一套材质规则。
- * 所以组合数 = 底色 8 × accent 10 × 氛围 2 = 160，但 accent 块只有 2×10=20 个——新增底色不必再配一轮 accent。
- * 这里负责把外观属性挂到 <html> 上，以及存取用户的选择。
- *
- * 读取用的是明文 meta 表，锁屏前也能拿到，所以 main.ts 可以在
- * 首次绘制之前 await 一次，避免"先闪纸色再跳到墨色"。
- * 库里可能还存着旧七套的 ID（light-cool/light-warm/…/jetbrains-dark，
- * 以及更早的 cool/white/classic/dark/dark-carbon/cyber-hacker），
- * 迁移只在读取时查一次表完成，不回写——用户下次切主题时自然落为新值。 */
+/* 工作区使用瓷白浅色、曜石深色和十二种强调色；已保存的 ID 在首绘前归并。
+ * 旧背景氛围值继续随外观戳同步给独立传输网页。 */
 import { reactive, readonly } from 'vue'
 import { fileshareApi } from './api/fileshare'
 import { settingsApi } from './api/settings'
@@ -61,9 +48,13 @@ const LEGACY_ACCENT: Record<string, AccentId> = {
   'light-celadon': 'celadon',
   'nordic-sage': 'celadon',
   'linear-dark': 'plum',
+  'light-cool': 'ink',
+  'swiss-monochrome': 'ink',
+  cool: 'ink',
+  'pure-canvas': 'ink',
 }
 
-/** 底色注册表；背景氛围独立开关，预览消费同一套颜色令牌。 */
+/** 旧底色注册表，预览消费同一套颜色令牌。 */
 export const THEMES = [
   { id: 'paper', name: '纸' },
   { id: 'snow', name: '雪' },
@@ -102,8 +93,8 @@ export const ACCENTS = [
 
 /** 新布局保留浅色(明亮)/深色(暗黑)两套底色；内部 ID 仍为 paper/ink 以保持持久化与测试兼容。 */
 export const WORKSPACE_THEMES = [
-  { id: 'paper', name: '浅色' },
-  { id: 'ink', name: '深色' },
+  { id: 'paper', name: '瓷白浅色' },
+  { id: 'ink', name: '曜石深色' },
 ] as const
 export const WORKSPACE_ACCENTS = [
   { id: 'ink', name: '蓝' },
@@ -170,10 +161,13 @@ const reportThemeStamp = (ap: Appearance) => {
 const applyAppearance = (ap: Appearance) => {
   Object.assign(state, ap)
   const root = document.documentElement
-  root.setAttribute('data-theme', ap.theme)
+  root.setAttribute('data-theme', workspaceLayout ? polarityOf(ap.theme) : ap.theme)
+  const baseChanged = root.dataset.base !== polarityOf(ap.theme)
   root.setAttribute('data-base', polarityOf(ap.theme))
   root.setAttribute('data-accent', ap.accent)
+  // 独立传输网页仍沿用旧配置，App 样式不再消费此属性。
   root.setAttribute('data-atmosphere', ap.backgroundAtmosphere ? 'on' : 'off')
+  if (baseChanged) root.dispatchEvent(new Event('desko:theme-changed'))
   reportThemeStamp(ap)
 }
 
@@ -199,7 +193,11 @@ const readAppearance = async (): Promise<Appearance> => {
   } catch {
     /* 回落默认 */
   }
-  return { theme: theme ?? DEFAULT_APPEARANCE.theme, accent: accent ?? DEFAULT_APPEARANCE.accent, backgroundAtmosphere }
+  const resolvedTheme = theme ?? (workspaceLayout ? 'ink' : DEFAULT_APPEARANCE.theme)
+  const defaultAccent = workspaceLayout
+    ? (polarityOf(resolvedTheme) === 'dark' ? 'teal' : 'celadon')
+    : DEFAULT_APPEARANCE.accent
+  return { theme: resolvedTheme, accent: accent ?? defaultAccent, backgroundAtmosphere }
 }
 
 /** 仅在 bootstrap 首绘前恢复持久化外观；组件直接读取共享状态。 */

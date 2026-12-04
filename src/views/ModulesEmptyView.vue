@@ -16,8 +16,6 @@ const toast = useToastStore()
 const pending = reactive(new Set<ModuleId>())
 
 const enabledCount = computed(() => MODULES.filter((m) => moduleFlags[m.id]).length)
-const countText = computed(() =>
-  enabledCount.value === 0 ? '点击模块开始启用' : `已启用 ${enabledCount.value} 个模块`)
 
 const openModules = () => {
   window.dispatchEvent(new CustomEvent('desko:open-settings-tab', { detail: 'modules' }))
@@ -58,7 +56,7 @@ const enterWorkspace = () => {
     <div class="onb-flow">
       <header class="onb-head">
         <h1 class="onb-title">选择要启用的模块</h1>
-        <p class="onb-lead">可随时在设置中调整</p>
+        <p class="onb-lead">可随时在设置中开关模块，停用后数据仍会保留。</p>
       </header>
 
       <div class="onb-grid" role="group" aria-label="模块选择">
@@ -69,6 +67,7 @@ const enterWorkspace = () => {
           :class="{ 'is-on': moduleFlags[m.id], 'is-busy': pending.has(m.id) }"
           type="button"
           :aria-pressed="moduleFlags[m.id]"
+          :disabled="pending.has(m.id)"
           @click="toggle(m.id)"
         >
           <span class="tile-top">
@@ -85,7 +84,7 @@ const enterWorkspace = () => {
       </div>
 
       <footer class="onb-footer">
-        <span class="onb-count" aria-live="polite">{{ countText }}</span>
+        <span class="onb-count" aria-live="polite">已选择 <strong>{{ enabledCount }}</strong> / {{ MODULES.length }} 个模块</span>
         <button class="btn-primary onb-cta" type="button" :disabled="enabledCount === 0 || pending.size > 0" @click="enterWorkspace">
           进入工作台
           <AppIcon name="arrowRight" :size="13" />
@@ -99,11 +98,14 @@ const enterWorkspace = () => {
 .onb-flow {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  width: min(740px, 100%);
+  margin: 40px auto 0;
 }
 
+.onb-head { text-align: center; }
+
 .onb-title {
-  font-size: var(--text-2xl);
+  font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.35;
@@ -111,29 +113,30 @@ const enterWorkspace = () => {
 }
 
 .onb-lead {
-  margin-top: 8px;
-  margin-bottom: 26px;
-  font-size: var(--text-sm);
+  margin-top: 5px;
+  margin-bottom: 20px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--text-secondary);
 }
 
 .onb-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr));
+  gap: 10px;
 }
 
 .module-tile {
-  min-height: 126px;
+  min-height: 100px;
   padding: 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 18px;
+  gap: 8px;
   border: 1px solid var(--border-card);
-  border-radius: 12px;
-  background: var(--bg-surface);
+  border-radius: 10px;
+  background: transparent;
+  opacity: .62;
   color: var(--text);
   font-family: inherit;
   text-align: left;
@@ -144,8 +147,10 @@ const enterWorkspace = () => {
 .module-tile:hover { border-color: var(--border-card-hover); }
 
 .module-tile.is-on {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: color-mix(in srgb, var(--accent) 5%, var(--bg-surface));
+  border-color: var(--accent-border);
+  box-shadow: var(--rim);
+  opacity: 1;
+  background: var(--surface);
 }
 
 .module-tile.is-busy { cursor: progress; }
@@ -157,31 +162,31 @@ const enterWorkspace = () => {
 }
 
 .tile-icon {
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  background: var(--sunken);
+  border-radius: 7px;
+  background: var(--chip-bg);
   color: var(--text-secondary);
   transition: background-color var(--transition), color var(--transition);
 }
 
 .module-tile.is-on .tile-icon {
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
-  color: var(--text-brand);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .tile-check {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  color: var(--accent-on);
+  border: 1.5px solid var(--border-hi);
+  border-radius: 50%;
+  color: var(--btn-primary-text);
   transition: border-color var(--transition), background-color var(--transition);
 }
 
@@ -205,16 +210,15 @@ const enterWorkspace = () => {
 
 .tile-brief {
   font-size: var(--text-xs);
-  line-height: 1.65;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.45;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .onb-footer {
-  margin-top: auto;
-  padding-top: 22px;
+  margin-top: 20px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -226,13 +230,13 @@ const enterWorkspace = () => {
   color: var(--text-muted);
 }
 
-.onb-cta { flex-shrink: 0; }
+.onb-cta { flex-shrink: 0; height: 34px; padding-inline: 20px; font-size: 13px; }
+.onb-count strong { color: var(--text); }
 
-/* 600px 高的窗口只剩 552px 正文，三行模块卡按原尺寸会把底栏裁掉。 */
 @media (max-height: 640px) {
   .onb-lead { margin-bottom: 12px; }
   .onb-grid { gap: 10px; }
-  .module-tile { min-height: 112px; padding: 10px 12px; gap: 12px; }
+  .onb-flow { margin-top: 20px; }
   .onb-footer { padding-top: 12px; }
 }
 

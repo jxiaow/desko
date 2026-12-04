@@ -46,7 +46,7 @@ test('codex usage and sessions', async ({ page }) => {
   await page.getByRole('button', { name: '会话', exact: true }).click()
   await expect(page.locator('.sess-row')).toHaveCount(6)
   await expect(page.locator('.sess-source')).toHaveText(['WSL', 'WSL', 'WSL'])
-  await expect(page.locator('.sess-hero .hero-num')).toBeVisible()
+  await expect(page.locator('.sess-topbar .hero-num')).toBeVisible()
   await page.mouse.move(0, 0)
   await page.screenshot({ path: 'docs/images/codex-sessions.png', animations: 'disabled' })
 })

@@ -16,7 +16,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: []; record: []; configure: []; retry: [] }>()
 const toastStore = useToastStore()
-useEscapeClose(() => emit('close'))
+useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 const verdictClass = (v: string) => v === 'directOk' ? 'ok' : v === 'unreachable' ? 'bad' : 'warn'
 const needsConfig = computed(() => ['needRoute', 'hostsOnly'].includes(props.report.verdict))
 const needsRetry = computed(() => ['unreachable', 'egressUnknown'].includes(props.report.verdict))
@@ -121,103 +121,95 @@ async function copyConclusion() {
 </script>
 
 <template>
-    <!-- 探测结论：新开一只弹窗，页面上不留常驻结论位 -->
-    <div class="dialog-overlay" @click.self="emit('close')">
-      <div class="dialog concl-dialog" role="dialog" aria-modal="true" aria-label="探测结论">
-        <div class="dialog-header">
-          <h3>探测结论</h3>
-          <button class="dialog-close" type="button" :disabled="busy" title="关闭" @click="emit('close')">
-            <AppIcon name="x" :size="16" />
-          </button>
-        </div>
-        <div class="dialog-body">
-          <div class="concl-head">
-            <AppIcon :name="report.verdict === 'directOk' ? 'check' : 'alert'" :size="18" :class="verdictClass(report.verdict)" />
-            <span class="concl-title">{{ title }}</span>
-          </div>
-          <p class="concl-target mono">{{ addrOf(report) }}</p>
-          <p class="concl-summary">{{ summary }}</p>
-          <div v-if="nextSteps.length" class="concl-next">
-            <h4>下一步</h4>
-            <ol><li v-for="step in nextSteps" :key="step">{{ step }}</li></ol>
-            <p v-if="recorded" class="concl-saved">结果已保存</p>
-            <p v-if="canConfigure && configureCount > 1" class="concl-scope">方案包含清单中 {{ configureCount }} 个待配置目标，请核对。</p>
-          </div>
-          <ul v-if="extraPending.length" class="concl-pending">
-            <li v-for="(p, i) in extraPending" :key="i">
-              <AppIcon name="alert" :size="13" /><span>{{ p }}</span>
-            </li>
-          </ul>
-          <details class="concl-technical">
-            <summary>技术详情</summary>
-            <p class="concl-detail">{{ report.detail }}</p>
-          <dl class="concl-facts">
-            <div v-if="report.target.kind === 'domain'"><dt>系统解析</dt><dd class="mono">{{ answersOf(report) }}</dd></div>
-            <div><dt>实际地址</dt><dd class="mono">{{ realOf(report) }}</dd></div>
-            <div v-if="report.target.kind === 'domain'"><dt>hosts 记录</dt><dd class="mono">{{ pinnedOf(report) }}</dd></div>
-            <div><dt>出口路由</dt><dd>{{ egressOf(report) }}</dd></div>
-            <div><dt>连通性</dt><dd class="mono">{{ probeOf(report) }}</dd></div>
-          </dl>
-            <button class="btn-secondary concl-copy" type="button" @click="copyConclusion"><AppIcon name="copy" :size="13" />复制结论</button>
-          </details>
-        </div>
-        <div class="dialog-footer">
-          <button v-if="needsConfig" class="btn-secondary" type="button" @click="copyDirectTarget">复制直连目标</button>
-          <button class="btn-secondary" type="button" :disabled="busy" @click="emit('close')">关闭</button>
-          <button v-if="needsRetry" class="btn-secondary" type="button" :disabled="busy" @click="emit('retry')">重新探测</button>
-          <button
-            v-if="!recorded"
-            class="btn-primary"
-            type="button"
-            :disabled="!canRecord || busy"
-            @click="emit('record')"
-          >
-            {{ existing ? '更新清单' : '加入清单' }}
-          </button>
-          <button v-else-if="canConfigure" class="btn-primary" type="button" :disabled="busy" @click="emit('configure')">
-            {{ report.verdict === 'directOk' ? '更换直连出口' : `配置直连${configureCount > 1 ? ` ${configureCount}` : ''}` }}
-          </button>
-        </div>
+  <section class="concl-dialog" aria-label="探测结论">
+    <div class="inline-head">
+      <div role="status" class="concl-head" :class="verdictClass(report.verdict)">
+        <AppIcon :name="report.verdict === 'directOk' ? 'check' : 'alert'" :size="14" />
+        <span class="concl-title">{{ title }}</span>
+      </div>
+      <div class="inline-actions">
+        <button class="btn-secondary" type="button" @click="copyConclusion">复制结论</button>
+        <button v-if="needsConfig" class="btn-secondary" type="button" @click="copyDirectTarget">复制直连目标</button>
+        <button v-if="needsRetry" class="btn-secondary" type="button" :disabled="busy" @click="emit('retry')">重新探测</button>
+        <button v-if="!recorded" class="btn-primary" type="button" :disabled="!canRecord || busy" @click="emit('record')">
+          {{ existing ? '更新清单' : '加入直连清单' }}
+        </button>
+        <button v-else-if="canConfigure" class="btn-primary" type="button" :disabled="busy" @click="emit('configure')">
+          {{ report.verdict === 'directOk' ? '更换直连出口' : `配置直连${configureCount > 1 ? ` ${configureCount}` : ''}` }}
+        </button>
+        <button class="dialog-close" type="button" :disabled="busy" title="关闭" aria-label="关闭" @click="emit('close')">
+          <AppIcon name="x" :size="14" />
+        </button>
       </div>
     </div>
-
+    <dl class="concl-overview">
+      <div><dt>目标</dt><dd class="concl-target mono">{{ addrOf(report) }}</dd></div>
+      <div><dt>{{ report.target.kind === 'cidr' ? '网段' : '解析 IP' }}</dt><dd class="mono">{{ realOf(report) }}</dd></div>
+      <div>
+        <dt>当前路径</dt>
+        <dd>
+          {{ report.egress ? (report.egress.isTaker ? '代理' : '直连') : '未确定' }}
+          <span v-if="report.egress" class="mono"> · {{ report.egress.interface }}</span>
+          <span v-if="report.probeMs != null" class="mono"> · {{ report.probeMs }}ms</span>
+        </dd>
+      </div>
+    </dl>
+    <p class="concl-summary">{{ summary }}</p>
+    <p v-if="canConfigure && configureCount > 1" class="concl-scope">方案包含清单中 {{ configureCount }} 个待配置目标，请核对。</p>
+    <ul v-if="extraPending.length" class="concl-pending">
+      <li v-for="(p, i) in extraPending" :key="i">
+        <AppIcon name="alert" :size="13" /><span>{{ p }}</span>
+      </li>
+    </ul>
+    <details class="concl-technical">
+      <summary>技术详情</summary>
+      <div v-if="nextSteps.length" class="concl-next">
+        <h4>下一步</h4>
+        <ol><li v-for="step in nextSteps" :key="step">{{ step }}</li></ol>
+        <p v-if="recorded" class="concl-saved">结果已保存</p>
+      </div>
+      <p class="concl-detail">{{ report.detail }}</p>
+      <dl class="concl-facts">
+        <div v-if="report.target.kind === 'domain'"><dt>系统解析</dt><dd class="mono">{{ answersOf(report) }}</dd></div>
+        <div><dt>实际地址</dt><dd class="mono">{{ realOf(report) }}</dd></div>
+        <div v-if="report.target.kind === 'domain'"><dt>hosts 记录</dt><dd class="mono">{{ pinnedOf(report) }}</dd></div>
+        <div><dt>出口路由</dt><dd>{{ egressOf(report) }}</dd></div>
+        <div><dt>连通性</dt><dd class="mono">{{ probeOf(report) }}</dd></div>
+      </dl>
+    </details>
+  </section>
 </template>
 
 <style scoped>
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: normal; }
-/* 结论走全站统一弹窗壳：弹窗本身就是那张卡，里面不再套一层 */
-.concl-dialog { width: 520px; }
-.concl-head { display: flex; align-items: center; gap: var(--space-3); }
-.concl-head .ok { color: var(--success); }
-.concl-head .warn { color: var(--warning); }
-.concl-head .bad { color: var(--danger); }
-.concl-title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text);
-}
-.concl-target {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
+.concl-dialog { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--surface-2); }
+.inline-head, .concl-head, .inline-actions { display: flex; align-items: center; }
+.inline-head { justify-content: space-between; gap: 10px; }
+.concl-head { gap: 5px; min-width: 0; font-size: 13px; font-weight: 600; }
+.concl-head :deep(svg) { flex-shrink: 0; }
+.concl-head.ok { color: var(--ok); }
+.concl-head.warn { color: var(--warn); }
+.concl-head.bad { color: var(--danger); }
+.inline-actions { flex-shrink: 0; gap: 5px; }
+.inline-actions > button { height: 24px; padding-inline: 7px; font-size: 12px; white-space: nowrap; }
+.inline-actions > .dialog-close { width: 24px; padding: 0; }
+.concl-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.concl-overview dt, .concl-overview dd { margin: 0; font-size: 12px; }
+.concl-overview dt { color: var(--text-3); }
+.concl-overview dd { color: var(--text-1); overflow-wrap: anywhere; }
 .concl-summary, .concl-detail {
-  margin: var(--space-3) 0 0;
-  font-size: var(--text-sm);
+  margin: 0;
+  font-size: 12px;
   line-height: 1.65;
   color: var(--text-secondary);
 }
-.concl-next { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.concl-next { margin: 8px 0; font-size: 12px; }
 .concl-next h4 { margin: 0; font-size: var(--text-sm); color: var(--text); }
-.concl-next ol { margin: var(--space-2) 0 0; padding-left: 20px; font-size: var(--text-sm); line-height: 1.65; color: var(--text-secondary); }
+.concl-next ol { margin: 3px 0 0; padding-left: 18px; font-size: inherit; line-height: 1.65; color: var(--text-secondary); }
 .concl-next li + li { margin-top: 6px; }
-.concl-saved, .concl-scope { margin: var(--space-2) 0 0; font-size: var(--text-xs); line-height: 1.6; color: var(--text-muted); }
-.concl-technical { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.concl-saved, .concl-scope { margin: 0; font-size: var(--text-xs); line-height: 1.6; color: var(--text-muted); }
+.concl-technical[open] { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--stage-bg); }
 .concl-technical summary { cursor: pointer; font-size: var(--text-xs); color: var(--text-muted); }
-.concl-copy { margin-top: var(--space-3); }
+
 
 .concl-facts {
   display: flex;

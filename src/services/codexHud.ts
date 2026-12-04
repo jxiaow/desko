@@ -170,7 +170,9 @@ async function pushState(reveal = false): Promise<void> {
   try {
     await emitTo(HUD_LABEL, 'codex-hud:state', {
       state: dataActive ? buildCodexHudState() : {
-        ...(lockedSnapshot ?? { ...buildCodexHudState(), placeholder: '应用已锁定' }),
+        ...(lockedSnapshot ?? buildCodexHudState()),
+        placeholder: lockedSnapshot?.placeholder ?? '应用已锁定',
+        locked: true,
         skin: hudSkin.value,
         theme: hudTheme(),
       },

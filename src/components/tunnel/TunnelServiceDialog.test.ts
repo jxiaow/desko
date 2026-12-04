@@ -116,12 +116,19 @@ describe('通过已授权主域名添加公网服务', () => {
     wrapper.unmount()
   })
 
-  it('保存失败保留原因和已填内容，Escape 可关闭', async () => {
-    vi.mocked(tunnelApi.addService).mockRejectedValue('域名已经存在')
+  it('保存期间拦截 Escape，失败后保留内容并允许关闭', async () => {
+    let rejectSave!: (error: string) => void
+    vi.mocked(tunnelApi.addService).mockReturnValue(new Promise((_resolve, reject) => {
+      rejectSave = reject
+    }))
     const wrapper = mount(TunnelServiceDialog, { props })
     await wrapper.get('#tn-svc-host').setValue('files')
     await wrapper.get('#tn-svc-port').setValue('8421')
     await wrapper.get('form').trigger('submit')
+    expect(wrapper.get('[role="dialog"]').attributes('aria-busy')).toBe('true')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(wrapper.emitted('close')).toBeUndefined()
+    rejectSave('域名已经存在')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('域名已经存在')
     expect((wrapper.get('#tn-svc-host').element as HTMLInputElement).value).toBe('files')

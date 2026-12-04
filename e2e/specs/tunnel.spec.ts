@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, E2E_PASSWORD, expectToast, openSettings, visiblePane } from '../helpers'
 import { AuthPage } from '../pages/auth-page'
+import { webApp } from '../web-helpers'
 
 const ROOT = { settings: { tunnel_enabled: 'true' } }
 
@@ -20,11 +21,17 @@ function state(bound: boolean, alive: boolean, registered: boolean, extra = {}) 
 }
 
 /** 准备流走完后页面主角是服务列表，行按子域取 */
-const svcRow = (page: Page, host: string) => page.locator('.tn-card.services .svc-row', { hasText: host })
-const addServiceButton = (page: Page) => page.locator('.tn-card.services').getByRole('button', { name: '添加服务', exact: true })
+const svcRow = (page: Page, host: string) => page.locator('.tn-card.services .tunnel-flow', { hasText: host })
+const addServiceButton = (page: Page) => page.getByRole('button', { name: '添加映射', exact: true })
+
+const configuration = (page: Page) => page.getByRole('dialog', { name: 'Cloudflare 隧道接入配置' })
+async function openConfiguration(page: Page) {
+  await page.getByRole('button', { name: '接入配置', exact: true }).click()
+  await expect(configuration(page)).toBeVisible()
+}
 
 async function openDetail(page: Page) {
-  await page.locator('.tn-foot .foot-btn').click()
+  await page.getByRole('button', { name: '连接诊断', exact: true }).click()
 }
 
 async function addService(page: Page, host: string, port: string, label = '') {
@@ -57,40 +64,52 @@ test.describe('内网穿透', () => {
     await dialog.locator('.dialog-close').click()
     await expect(page.locator('a.nav-item[href="/tunnel"]')).toHaveCount(1)
     await page.locator('a.nav-item[href="/tunnel"]').click()
-    await expect(page.locator('.connection-heading .chip').first()).toContainText('已停止')
-    await expect(page.locator('.tn-foot')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: '接入准备' })).toBeVisible()
+    const guide = page.getByRole('button', { name: '打开接入配置' })
+    await guide.click()
+    await expect(configuration(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(guide).toBeFocused()
+    await expect(page.getByRole('button', { name: '启动隧道', exact: true })).toHaveCount(0)
+    expect(await e2e.count(page, 'tunnel_start')).toBe(0)
   })
 
   test('未登记服务时隐藏启动钮，保留添加入口', async ({ page }) => {
     await gotoTunnel(page, state(true, false, false, { ...READY }))
-    await expect(page.locator('.connection-heading .toggle-btn')).toHaveCount(0)
+    await expect(page.locator('.stage-bar .toggle-btn')).toHaveCount(0)
     await expect(addServiceButton(page)).toBeVisible()
     expect(await e2e.count(page, 'tunnel_start')).toBe(0)
   })
 
   test('已绑定但未获取程序：启动被拒，原因落在程序上', async ({ page }) => {
     await gotoTunnel(page, state(true, false, false, { ...READY, installed: false, services: [LIVE] }))
-    await page.locator('.connection-heading .toggle-btn').click()
+    await page.locator('.stage-bar .toggle-btn').click()
     await expectToast(page, '穿透程序未获取')
-    await expect(page.locator('.connection-heading .chip').first()).toContainText('已停止')
+    await expect(page.locator('.stage-bar .tunnel-status').first()).toContainText('未启动')
   })
 
-  test('启动与停止：状态、页脚 PID、按钮文案三处同步', async ({ page }) => {
+  test('启动与停止：状态、控制栏 PID 与按钮文案同步', async ({ page }) => {
     await gotoTunnel(page, state(true, false, false, { ...READY, installed: true, services: [LIVE] }))
-    await page.locator('.connection-heading .toggle-btn').click()
+    await page.locator('.stage-bar .toggle-btn').click()
     await expectToast(page, '隧道已连接')
-    await expect(page.locator('.connection-heading .chip').first()).toContainText('已连接')
-    await expect(page.locator('.tn-foot')).toContainText('PID 424242')
-    await expect(page.locator('.connection-heading .toggle-btn')).toHaveText('停止隧道')
-    await page.locator('.connection-heading .toggle-btn').click()
+    await expect(page.locator('.stage-bar .tunnel-status').first()).toContainText('运行中')
+    await expect(page.locator('.strip-meta .mono', { hasText: 'PID' })).toHaveText('PID 424242')
+    await expect(page.locator('.stage-bar .toggle-btn')).toHaveText('停止隧道')
+    await page.locator('.stage-bar .toggle-btn').click()
     await expectToast(page, '隧道已停止')
-    await expect(page.locator('.connection-heading .chip').first()).toContainText('已停止')
-    await expect(page.locator('.tn-foot')).toContainText('无进程')
+    await expect(page.locator('.stage-bar .tunnel-status').first()).toContainText('未启动')
+    const idleProcess = page.locator('.strip-meta').getByText('无进程', { exact: true })
+    await expect(idleProcess).toBeVisible()
+    await expect(idleProcess).not.toHaveClass(/\bmono\b/)
+    await openDetail(page)
+    const diagnosticProcess = page.locator('.diag-item', { hasText: '运行进程' }).getByText('无进程', { exact: true })
+    await expect(diagnosticProcess).toBeVisible()
+    await expect(diagnosticProcess).not.toHaveClass(/\bmono\b/)
   })
 
   test('进程活着但没连上边缘：单独一档「启动中」，不冒充运行中', async ({ page }) => {
     await gotoTunnel(page, state(true, true, false, { ...READY, installed: true, services: [LIVE] }))
-    await expect(page.locator('.connection-heading .chip').first()).toContainText('启动中')
+    await expect(page.locator('.stage-bar .tunnel-status').first()).toContainText('启动中')
     await openDetail(page)
     await expect(page.locator('.tn-note.chip-warn')).toContainText('进程在跑，尚未连上 Cloudflare 边缘')
   })
@@ -101,7 +120,7 @@ test.describe('内网穿透', () => {
     await expect(stop).toBeEnabled()
     await stop.click()
     expect(await e2e.count(page, 'tunnel_stop')).toBe(1)
-    await expect(page.locator('.connection-heading .chip').first()).toContainText('已停止')
+    await expect(page.locator('.stage-bar .tunnel-status').first()).toContainText('未启动')
   })
 
   for (const width of [390, 768]) {
@@ -112,26 +131,30 @@ test.describe('内网穿透', () => {
       await expect(row).toContainText('127.0.0.1:8421')
       await expect(row.getByRole('button', { name: '复制 局域网传输 的公网地址' })).toBeInViewport()
       expect(await page.locator('.tunnel-page').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-      await page.locator('.services .head-btn').click()
-      const dialog = page.getByRole('dialog', { name: '添加本地服务' })
+      const addService = page.getByRole('button', { name: '添加映射', exact: true })
+      await addService.click()
+      const dialog = page.getByRole('dialog', { name: '添加本地服务映射' })
       await expect(dialog).toBeVisible()
+      await expect(dialog.locator('#tn-svc-name')).toBeFocused()
       await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
       await page.keyboard.press('Shift+Tab')
       expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
-      await expect(page.locator('.services .head-btn')).toBeFocused()
+      await expect(addService).toBeFocused()
     })
   }
 
   test('获取程序：内容不符与网络失败各说各话', async ({ page }) => {
     await gotoTunnel(page, { ...ROOT, tunnel: { installed: false, fetchFail: 'content' } })
+    await openConfiguration(page)
     await page.locator('.tn-card.setup .row-bin .row-btn').click()
     await expectToast(page, '产物校验不符')
     await expect(page.locator('.tn-card.setup .row-bin')).toContainText('下载并校验 cloudflared')
 
     await bootUnlocked(page, { ...ROOT, tunnel: { installed: false, fetchFail: 'network' } })
     await page.locator('a.nav-item[href="/tunnel"]').click()
+    await openConfiguration(page)
     await page.locator('.tn-card.setup .row-bin .row-btn').click()
     await expectToast(page, '下载失败（网络）')
   })
@@ -139,23 +162,37 @@ test.describe('内网穿透', () => {
   test('详情：已校验的程序给得出实际哈希', async ({ page }) => {
     await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: true, sha: '86aee4017b26' } })
     await openDetail(page)
-    await expect(page.locator('.tn-detail .tn-row', { hasText: 'SHA-256' })).toContainText('86aee4017b26')
+    await expect(page.locator('.diag-item', { hasText: 'SHA-256' }).locator('.mono')).toHaveText('86aee4017b26')
   })
 
-  test('程序未校验：页脚与详情都如实说未校验', async ({ page }) => {
+  test('程序未校验：诊断如实显示校验状态', async ({ page }) => {
     await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: true, sha: 'deadbeef0000' } })
-    await expect(page.locator('.tn-foot')).toContainText('未校验')
     await openDetail(page)
-    await expect(page.locator('.tn-detail .tn-row', { hasText: 'SHA-256' })).toContainText('未校验')
+    await expect(page.locator('.diag-item', { hasText: '程序版本' })).toContainText('未校验')
+    const hash = page.locator('.diag-item', { hasText: 'SHA-256' }).getByText('未校验', { exact: true })
+    await expect(hash).toBeVisible()
+    await expect(hash).not.toHaveClass(/\bmono\b/)
   })
 
   test('一个命令读失败：其余照读，页上留一句原因', async ({ page }) => {
     await gotoTunnel(page, { ...ROOT, tunnel: { ...READY, services: [LIVE], pollFail: '数据库被占用' } })
-    await expect(page.locator('.poll-err span')).toHaveText('无法读取状态：数据库被占用')
-    await expect(page.locator('.poll-err .foot-btn')).toHaveText('重试')
+    await expect(page.locator('.tn-banner-text', { hasText: '无法读取状态' })).toHaveText('无法读取状态：数据库被占用')
+    await expect(page.locator('.tn-banner', { hasText: '无法读取状态' }).getByRole('button', { name: '重试', exact: true })).toHaveText('重试')
     // 剩下四格照常更新：整页不许冻在上一帧，用户得能看出是哪一格读不到
     await expect(page.locator('.tn-card.services')).toContainText('files.example.com')
-    await expect(page.locator('.tn-card.setup')).toContainText('desko-a')
+    await expect(page.locator('.tunnel-strip')).toContainText('desko-a')
+  })
+
+  test('尚未获取程序时状态读取失败也能查看诊断', async ({ page }) => {
+    await gotoTunnel(page, { ...ROOT, tunnel: { installed: false, pollFail: '数据库被占用' } })
+    await expect(page.locator('.tn-banner-text', { hasText: '无法读取状态' })).toContainText('数据库被占用')
+    await openDetail(page)
+    const diagnostics = page.getByRole('dialog', { name: '隧道连接诊断' })
+    await expect(diagnostics).toBeVisible()
+    await expect(diagnostics.locator('.diag-item', { hasText: '程序版本' })).toContainText('未获取')
+    await page.keyboard.press('Escape')
+    await expect(diagnostics).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '连接诊断', exact: true })).toBeFocused()
   })
 
   test.describe('服务列表', () => {
@@ -165,6 +202,8 @@ test.describe('内网穿透', () => {
         await gotoTunnel(page, { ...ROOT, tunnel: READY })
         await addServiceButton(page).click()
         const dlg = page.locator('.tunnel-service-dialog')
+        const segments = dlg.getByRole('group', { name: '服务类型' })
+        expect(await segments.locator('button').first().evaluate(button => button.clientWidth / button.parentElement!.clientWidth)).toBeGreaterThan(0.45)
         const empty = await dlg.boundingBox()
         await dlg.locator('.seg button', { hasText: '局域网传输' }).click()
         expect(await dlg.boundingBox()).toEqual(empty)
@@ -190,44 +229,45 @@ test.describe('内网穿透', () => {
 
     test('空态只有一行添加：登记一条就上一行', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: READY })
-      await expect(page.locator('.tn-card.services .tn-add')).toBeVisible()
+      await expect(page.locator('.tn-card.services .services-empty')).toBeVisible()
       await expect(addServiceButton(page)).toHaveCount(1)
-      await expect(page.locator('.service-summary')).toHaveCount(0)
+      await expect(page.locator('.services h2')).toHaveText('本地服务映射（0）')
 
       await addService(page, 'Desk.Example.com', '9090', '文档站')
       await expectToast(page, '服务已保存')
       const row = svcRow(page, 'desk.example.com')
       await expect(row).toContainText('127.0.0.1:9090')
       await expect(row).toContainText('文档站')
-      await expect(page.locator('.connection-heading .toggle-btn')).toBeEnabled()
-      await expect(page.locator('.service-summary')).toContainText('1 项服务')
+      await expect(page.locator('.stage-bar .toggle-btn')).toBeEnabled()
+      await expect(page.locator('.services h2')).toHaveText('本地服务映射（1）')
       // 输入框里的大小写不是最终值：子域按小写落库，DNS 与配置都按它走
       const snap = await e2e.snapshot(page)
       expect(snap.tunnel.services[0].hostname).toBe('desk.example.com')
       expect(snap.tunnel.services[0].routed).toBe(false)
     })
 
-    test('没应用的条数写在服务标题与卡尾，「应用」逐条指过来', async ({ page }) => {
+    test('服务标题显示未应用条数，「应用」逐条指过来', async ({ page }) => {
       await gotoTunnel(page, {
         ...ROOT,
         tunnel: { ...READY, services: [{ hostname: 'a.example.com', port: 3001 }, { hostname: 'b.example.com', port: 3002 }] },
       })
-      await expect(page.locator('.service-summary')).toContainText('2 项服务 · 2 条未应用')
-      await page.locator('.tn-card.services .foot-row .btn-primary').click()
+      await expect(page.locator('.services .unrouted-count')).toHaveText('2 条未应用')
+      await expect(svcRow(page, 'a.example.com').getByRole('button', { name: '应用全部', exact: true })).toBeVisible()
+      await page.locator('.services .tn-head').getByRole('button', { name: '立即应用全部', exact: true }).click()
       await expectToast(page, '已就绪')
-      await expect(page.locator('.service-summary')).toContainText('2 项服务')
+      await expect(page.locator('.services .link-wire.warn')).toHaveCount(0)
+      await expect(page.locator('.services .tn-head').getByRole('button', { name: '重新同步配置' })).toBeVisible()
       const snap = await e2e.snapshot(page)
       expect(snap.tunnel.services.every((s: { routed: boolean }) => s.routed)).toBe(true)
     })
 
     test('换端口或换子域后回到未应用：旧记录不能替新指向作证', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { ...READY, services: [LIVE] } })
-      await svcRow(page, 'files.example.com').locator('.acts .ib').nth(1).click()
-      await page.locator('.popover .pop-item', { hasText: '公网设置' }).click()
+      await svcRow(page, 'files.example.com').getByRole('button', { name: '编辑 局域网传输' }).click()
       const dlg = page.locator('.tunnel-service-dialog')
       await dlg.locator('#tn-svc-port').fill('8500')
       await dlg.locator('.dialog-footer .btn-primary').click()
-      await expect(svcRow(page, 'files.example.com')).toContainText('域名待应用')
+      await expect(svcRow(page, 'files.example.com')).toContainText('待应用')
       expect(await e2e.count(page, 'tunnel_update_service')).toBe(1)
       // 只改基础字段不该碰到公网策略：口令与只读位各是各的命令
       expect(await e2e.count(page, 'tunnel_set_service_policy')).toBe(0)
@@ -239,8 +279,7 @@ test.describe('内网穿透', () => {
       await expect(svcRow(page, 'files.example.com')).toContainText('公网未设口令')
 
       const openDialog = async () => {
-        await svcRow(page, 'files.example.com').locator('.acts .ib').nth(1).click()
-        await page.locator('.popover .pop-item', { hasText: '公网设置' }).click()
+        await svcRow(page, 'files.example.com').getByRole('button', { name: '编辑 局域网传输' }).click()
       }
       const dlg = page.locator('.tunnel-service-dialog')
       await openDialog()
@@ -274,7 +313,7 @@ test.describe('内网穿透', () => {
         ...ROOT,
         tunnel: { ...READY, services: [{ ...LIVE, listening: false }] },
       })
-      await expect(svcRow(page, 'files.example.com')).toContainText('目标端口未监听')
+      await expect(svcRow(page, 'files.example.com')).toContainText('端口未监听')
       await expect(page.locator('.tn-card.services .foot-row')).toContainText('1 个服务端口未监听，暂无法访问')
     })
 
@@ -316,7 +355,7 @@ test.describe('内网穿透', () => {
         ...ROOT,
         tunnel: { ...READY, services: [LIVE, { hostname: 'dbg.example.com', port: 9229 }], applyFail: 'zone not found' },
       })
-      await page.locator('.tn-card.services .foot-row .btn-primary').click()
+      await page.locator('.tn-card.services').getByRole('button', { name: '立即应用', exact: true }).first().click()
       await expectToast(page, 'dbg.example.com 没能指到这条隧道')
       const snap = await e2e.snapshot(page)
       expect(snap.tunnel.services.find((s: { hostname: string }) => s.hostname === 'files.example.com').routed).toBe(true)
@@ -325,12 +364,11 @@ test.describe('内网穿透', () => {
 
     test('删除说的是本机这一条，DNS 记录留在云上', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { ...READY, services: [LIVE] } })
-      await svcRow(page, 'files.example.com').locator('.acts .ib').nth(1).click()
-      await page.locator('.popover .pop-item', { hasText: '移除服务' }).click()
+      await svcRow(page, 'files.example.com').getByRole('button', { name: '删除 局域网传输' }).click()
       await expect(page.locator('.confirm-dialog .dialog-body')).toContainText('Cloudflare 的 DNS 记录会保留')
       await page.locator('.confirm-dialog .btn-danger').click()
       await expectToast(page, '已移除')
-      await expect(page.locator('.tn-card.services .svc-row')).toHaveCount(0)
+      await expect(page.locator('.tn-card.services .tunnel-flow')).toHaveCount(0)
     })
 
     test('行上没有起停开关：单条 hostname 拔不掉', async ({ page }) => {
@@ -340,8 +378,14 @@ test.describe('内网穿透', () => {
 
     test('复制的是 https 地址', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { ...READY, services: [LIVE] } })
-      await svcRow(page, 'files.example.com').locator('.acts .ib').first().click()
-      await expectToast(page, '已复制 https://files.example.com')
+      const node = svcRow(page, LIVE.hostname).locator('.public-node')
+      const before = await node.boundingBox()
+      await node.click()
+      await expect(node.getByRole('status')).toHaveText('✓ 已复制')
+      expect(await node.boundingBox()).toEqual(before)
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://files.example.com')
+      await expect(node.getByRole('status')).toHaveCount(0)
+      await expect(node.locator('.host-address')).toBeVisible()
     })
   })
 
@@ -351,6 +395,7 @@ test.describe('内网穿透', () => {
 
     test('未授权：新建隧道按不住，原因写在按钮上而不是丢一句失败', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: false } })
+      await openConfiguration(page)
       await expect(row(page, 'auth')).toContainText('通过浏览器授权')
       const create = row(page, 'tunnel').locator('.row-btn')
       await expect(create).toHaveCount(0)
@@ -359,19 +404,24 @@ test.describe('内网穿透', () => {
 
     test('未授权：授权行没有撤销入口', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: false } })
+      await openConfiguration(page)
       await expect(row(page, 'auth').locator('.row-btn', { hasText: '撤销本机授权' })).toHaveCount(0)
       expect(await e2e.count(page, 'tunnel_authorized_domain')).toBe(0)
     })
 
     test('授权后自动展示主域名，新增服务只填前缀即可得到公网地址', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: true, domain: 'demo.example.net' } })
+      await openConfiguration(page)
       await expect(row(page, 'auth')).toContainText('demo.example.net')
+      await expect(row(page, 'auth').locator('.mono')).toHaveText('demo.example.net')
+      await page.keyboard.press('Escape')
       await addServiceButton(page).click()
       const dlg = page.locator('.tunnel-service-dialog')
-      await expect(dlg.locator('.domain-name')).toHaveText('demo.example.net')
+      await expect(dlg.locator('label[for="tn-svc-host"]')).toContainText('对外子域名（主域名 demo.example.net）')
+      await expect(dlg.locator('.domain-context')).toHaveCount(0)
       await dlg.locator('#tn-svc-host').fill('files')
       await dlg.locator('#tn-svc-port').fill('8421')
-      await expect(dlg.locator('.host-preview')).toContainText('https://files.demo.example.net')
+      await expect(dlg.locator('.host-preview .mono')).toHaveText('https://files.demo.example.net')
       await dlg.locator('.dialog-footer .btn-primary').click()
       await expectToast(page, '服务已保存')
       await expect(svcRow(page, 'files.demo.example.net')).toBeVisible()
@@ -383,10 +433,12 @@ test.describe('内网穿透', () => {
 
     test('域名读取失败不撤回授权，提供重试并阻止生成不完整地址', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: true, domainFail: '无法连接 Cloudflare' } })
+      await openConfiguration(page)
       await expect(row(page, 'auth')).toContainText('本机已有授权凭据')
       await expect(page.locator('.tn-card.setup .tn-note.chip-warn .note-text')).toHaveText('无法读取主域名：无法连接 Cloudflare')
       await page.locator('.tn-card.setup .row-btn', { hasText: '重试读取主域名' }).click()
       await expect.poll(() => e2e.count(page, 'tunnel_authorized_domain')).toBe(2)
+      await page.keyboard.press('Escape')
       await addServiceButton(page).click()
       const dlg = page.locator('.tunnel-service-dialog')
       await dlg.locator('#tn-svc-host').fill('files')
@@ -397,9 +449,14 @@ test.describe('内网穿透', () => {
 
     test('已授权：撤销入口把状态回到未授权，但保留隧道记录', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { ...READY, services: [LIVE] } })
-      // 三步齐了 setup 卡收成一行，先展开才能看到撤销入口
-      await page.getByRole('button', { name: '隧道配置', exact: true }).click()
-      await row(page, 'auth').locator('.row-btn', { hasText: '撤销本机授权' }).click()
+      await openConfiguration(page)
+      const revoke = row(page, 'auth').getByRole('button', { name: '撤销本机授权' })
+      await revoke.click()
+      await expect(page.locator('.confirm-dialog .btn-secondary')).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(configuration(page)).toBeVisible()
+      await expect(revoke).toBeFocused()
+      await revoke.click()
       await expect(page.locator('.confirm-dialog .dialog-body')).toContainText('彻底吊销授权需前往 Cloudflare 控制台')
       await page.locator('.confirm-dialog .btn-danger').click()
       await expectToast(page, '本机授权已撤销')
@@ -410,6 +467,7 @@ test.describe('内网穿透', () => {
 
     test('授权进行中：给倒计时、给取消，不给第二个入口', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: false } })
+      await openConfiguration(page)
       await row(page, 'auth').locator('.row-btn').click()
       await expect(row(page, 'auth')).toContainText('等待浏览器里登录')
       await expect(row(page, 'auth')).toContainText('5:00')
@@ -423,6 +481,7 @@ test.describe('内网穿透', () => {
 
     test('浏览器授权后刷新页面，主密码解锁后识别授权且其他页面仍可操作', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: false } })
+      await openConfiguration(page)
       await row(page, 'auth').locator('.row-btn').click()
       await expect(row(page, 'auth')).toContainText('等待浏览器里登录')
       // 模拟浏览器完成授权后，后端已有凭据；WebView 刷新不会重新发起登录。
@@ -436,13 +495,16 @@ test.describe('内网穿透', () => {
       await auth.unlockInput.fill(E2E_PASSWORD)
       await auth.unlockInput.press('Enter')
       await auth.expectUnlocked()
+      await openConfiguration(page)
       await expect(row(page, 'auth')).toContainText('本机已有授权凭据')
       await expect(row(page, 'auth')).toContainText('example.com')
       expect(await e2e.count(page, 'unlock')).toBe(1)
       expect(await e2e.count(page, 'tunnel_login_start')).toBe(0)
+      await page.keyboard.press('Escape')
       await page.locator('a.nav-item[href="/notes"]').click()
       await expect(page).toHaveURL(/\/notes$/)
       await page.locator('a.nav-item[href="/tunnel"]').click()
+      await openConfiguration(page)
       await expect(row(page, 'auth')).toContainText('本机已有授权凭据')
     })
 
@@ -451,6 +513,7 @@ test.describe('内网穿透', () => {
         ...ROOT,
         tunnel: { installed: true, authorized: false, loginFail: '这个 zone 不在你的账号里' },
       })
+      await openConfiguration(page)
       await row(page, 'auth').locator('.row-btn').click()
       await expect(page.locator('.tn-card.setup .tn-note.chip-warn')).toContainText('这个 zone 不在你的账号里')
       // 失败不吞掉重试的入口：按钮退回「去授权」，用户当场能再来一轮
@@ -459,29 +522,29 @@ test.describe('内网穿透', () => {
 
     test('建好一条就不再给第二次入口', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: true } })
+      await openConfiguration(page)
       await row(page, 'tunnel').locator('.tn-input').fill('desko-a')
       await row(page, 'tunnel').locator('.row-btn').click()
       await expectToast(page, '隧道已就位')
       expect(await e2e.count(page, 'tunnel_ensure_tunnel')).toBe(1)
-      // 三步齐了整卡收起：还在的入口只剩「调整」，重复点建不出第二条
-      await expect(page.locator('.tn-card.setup')).toContainText('desko-a')
-      await expect(row(page, 'tunnel')).toHaveCount(0)
-      await page.getByRole('button', { name: '隧道配置', exact: true }).click()
+      await expect(page.locator('.tunnel-strip')).toContainText('desko-a')
+      await expect(configuration(page)).toBeVisible()
       await expect(row(page, 'tunnel').locator('.tn-input')).toHaveCount(0)
       await expect(row(page, 'tunnel').locator('.row-btn')).toHaveCount(0)
     })
 
-    test('三步齐了接入准备收成一行，「隧道配置」再摊开', async ({ page }) => {
+    test('三步齐了显示连接栏，接入配置可展开三步', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { ...READY, services: [LIVE] } })
       await expect(page.locator('.tn-card.setup .tn-head')).toHaveCount(0)
-      await expect(page.locator('.tn-card.setup .tn-row')).toHaveCount(1)
-      await expect(page.locator('.tn-card.setup')).toContainText('desko-a')
-      await page.getByRole('button', { name: '隧道配置', exact: true }).click()
+      await expect(page.locator('.tn-card.setup .tn-row')).toHaveCount(0)
+      await expect(page.locator('.tunnel-strip')).toContainText('desko-a')
+      await page.getByRole('button', { name: '接入配置', exact: true }).click()
       await expect(page.locator('.tn-card.setup .tn-row')).toHaveCount(3)
     })
 
     test('凭据缺失：说的是找回，不是重建', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { bound: true, installed: true, authorized: true, tunnelId: 'e2e-tunnel-0001', credsMissing: true } })
+      await openConfiguration(page)
       await expect(row(page, 'tunnel')).toContainText('找回凭据')
       await row(page, 'tunnel').locator('.row-btn').click()
       await expectToast(page, '隧道已就位')
@@ -492,6 +555,7 @@ test.describe('内网穿透', () => {
 
     test('同名隧道不属于本机：默认不认，接管才落到本机记录', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: true, nameTaken: true } })
+      await openConfiguration(page)
       await row(page, 'tunnel').locator('.row-btn').click()
       const warn = page.locator('.tn-card.setup .tn-note.chip-warn')
       await expect(warn).toContainText('本机没有它的记录')
@@ -507,40 +571,83 @@ test.describe('内网穿透', () => {
         tunnel: { ...READY, installed: true, registered: true, alive: true, services: [LIVE], external: 1 },
       })
       await openDetail(page)
-      await page.locator('.tn-detail .tn-row', { hasText: '出口检查' }).locator('.d-btn').click()
-      await expect(page.locator('.tn-detail .tn-row', { hasText: '出口检查' }).locator('.tn-value')).toContainText('另有 1 处也在跑这条隧道')
+      await page.getByRole('button', { name: '检查出口节点', exact: true }).click()
+      const outletResult = page.locator('.diag-item', { hasText: '出口检查' }).locator('.diag-value')
+      await expect(outletResult).toContainText('另有 1 处也在跑这条隧道')
+      const uiFont = await page.locator('.modal-head h3').evaluate(el => getComputedStyle(el).fontFamily)
+      await expect(outletResult).toHaveCSS('font-family', uiFont)
     })
   })
 })
 
-for (const theme of ['paper', 'ink']) for (const width of [800, 1440]) {
-  test(`连接卡片布局 ${theme} ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 800 })
+for (const theme of ['paper', 'ink']) for (const viewport of [
+  { width: 1040, height: 670 }, { width: 800, height: 600 }, { width: 390, height: 844 },
+]) {
+  const { width, height } = viewport
+  test(`穿透布局 ${theme} ${width}×${height}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport)
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await bootUnlocked(page, {
+    const host = `${'long-domain-'.repeat(4)}preview.example.com`
+    const config = {
       settings: { tunnel_enabled: 'true', theme },
-      tunnel: { ...READY, alive: true, registered: true, services: [LIVE, { hostname: 'dev.example.com', port: 3000, label: '本地开发', routed: false }] },
-    }, '/tunnel')
-    const card = page.locator('.tunnel-connection')
-    await expect(card.getByRole('heading', { name: '隧道连接' })).toBeVisible()
-    await expect(card.locator('.toggle-btn')).toHaveText('停止隧道')
-    await expect(card.locator('.setup-summary')).toBeVisible()
-    await expect(page.locator('#workspace-page-toolbar .toggle-btn')).toHaveCount(0)
-    await expect(page.locator('.service-summary')).toHaveText('2 项服务 · 1 条未应用')
-    const cardColor = await card.evaluate(el => getComputedStyle(el).backgroundColor)
-    const diagnostics = page.locator('.tn-foot')
-    await expect(diagnostics).toHaveCSS('background-color', cardColor)
-    await diagnostics.getByRole('button', { name: '详情', exact: true }).click()
-    await expect(diagnostics.locator('.tn-detail')).toBeVisible()
-    await expect(diagnostics).toHaveCSS('background-color', cardColor)
-    await diagnostics.getByRole('button', { name: '收起', exact: true }).click()
+      tunnel: { ...READY, alive: true, registered: true, services: [LIVE, { hostname: host, port: 3000, label: '本地开发', routed: false }] },
+    }
+    if (width <= 760) {
+      const app = await webApp(page, config, '/tunnel')
+      await app.login('.tunnel-page')
+      await page.evaluate(async theme => {
+        const { chooseTheme } = await import('/src/services/theme.ts' as string)
+        await chooseTheme(theme)
+      }, theme)
+      await expect(page.getByRole('navigation', { name: '底部导航' })).toBeVisible()
+    } else {
+      await bootUnlocked(page, config, '/tunnel')
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-base', theme === 'paper' ? 'light' : 'dark')
+    const stage = page.locator('.stage-bar', { has: page.locator('.tunnel-toolbar') })
+    await expect(stage.getByRole('heading', { name: '内网穿透' })).toBeVisible()
+    await expect(stage.locator('.tunnel-status.ok')).toHaveText('运行中')
+    await expect(stage.locator('.tunnel-pending.warn')).toHaveText('待应用')
+    await expect(stage.locator('.toggle-btn')).toHaveText('停止隧道')
+    await expect(page.locator('.strip-meta')).toContainText('PID 424242')
+    const registered = svcRow(page, LIVE.hostname)
+    const pending = svcRow(page, host)
+    await expect(registered.locator('.node-pill').first()).toHaveText('127.0.0.1:8421')
+    await expect(registered.locator('.link-wire:not(.warn)')).toHaveCount(1)
+    expect(await registered.locator('.host-address').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const wire = pending.locator('.link-wire.warn')
+    if (width <= 760) {
+      await expect(wire).toBeHidden()
+      await expect(pending).toHaveCSS('flex-direction', 'column')
+    } else {
+      await expect(wire).toBeVisible()
+      await expect(wire).toHaveCSS('height', '2px')
+    }
+    await expect(pending.getByRole('button', { name: '立即应用' })).toBeInViewport()
+    expect(await pending.locator('.local-node').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     expect(await page.locator('.tunnel-page').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await pending.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.mouse.move(0, 0)
     await page.screenshot({ path: testInfo.outputPath('tunnel.png'), animations: 'disabled' })
-    await card.getByRole('button', { name: '隧道配置', exact: true }).click()
-    await expect(card.locator('.row-tunnel')).toBeVisible()
-    await card.getByRole('button', { name: '收起', exact: true }).click()
-    await card.locator('.toggle-btn').click()
-    await expect(card.locator('.toggle-btn')).toHaveText('启动隧道')
-    await expect(card.locator('.chip')).toContainText('已停止')
+
+    await openDetail(page)
+    const diagnostics = page.getByRole('dialog', { name: '隧道连接诊断' })
+    await expect(diagnostics.locator('.diag-item')).toHaveCount(4)
+    await expect(diagnostics).toHaveCSS('width', `${width <= 760 ? width : 440}px`)
+    await expect(diagnostics.locator('.modal-head')).toHaveCSS('height', '48px')
+    await expect(diagnostics.getByRole('button', { name: '完成' })).toHaveCSS('height', '30px')
+    await expect(diagnostics.locator('.diag-item', { hasText: '运行进程' }).locator('.mono')).toHaveText('PID 424242')
+    await diagnostics.screenshot({ path: testInfo.outputPath('tunnel-diagnostics.png'), animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await expect(stage.getByRole('button', { name: '连接诊断' })).toBeFocused()
+    await openConfiguration(page)
+    await expect(configuration(page).locator('.row-tunnel')).toBeVisible()
+    await configuration(page).screenshot({ path: testInfo.outputPath('tunnel-configuration.png'), animations: 'disabled' })
+    await configuration(page).getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(stage.getByRole('button', { name: '接入配置' })).toBeFocused()
+    await stage.locator('.toggle-btn').click()
+    await expect(stage.locator('.toggle-btn')).toHaveText('启动隧道')
+    await expect(stage.locator('.tunnel-status.off')).toHaveText('未启动')
+    await expect(stage.locator('.tunnel-pending.warn')).toHaveText('待应用')
   })
 }

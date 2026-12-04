@@ -24,7 +24,8 @@ async function expectPalette(button: Locator, background: string, foreground: st
 
 for (const theme of ['paper', 'ink']) {
   test(`${theme} 主题：禁用主按钮悬停和按下不变色，弹窗主按钮使用淡染档`, async ({ page }) => {
-    await bootUnlocked(page, { settings: { theme, accent: 'celadon', tunnel_enabled: 'true', codex_enabled: 'true' } }, '/tunnel')
+    await bootUnlocked(page, { settings: { theme, accent: 'celadon', tunnel_enabled: 'true', codex_enabled: 'true' },
+      tunnel: { installed: true, authorized: true, bound: false, tunnelId: 'e2e-tunnel-0001', services: [{ hostname: 'service.example.invalid', port: 8080, routed: false }] } }, '/tunnel')
     const disabled = page.locator('.toggle-btn.btn-primary')
     await expect(disabled).toBeDisabled()
     for (const state of ['default', 'hover', 'pressed']) {
@@ -36,14 +37,14 @@ for (const theme of ['paper', 'ink']) {
     await page.mouse.up()
     await page.screenshot({ path: `.tmp/audit-20261020/fixed/${theme}-disabled-tunnel.png`, animations: 'disabled' })
     await page.locator('a.nav-item[href="/codex"]').click()
-    const add = page.getByRole('button', { name: '添加账号', exact: true })
+    const add = page.getByRole('button', { name: '添加第一个账号', exact: true })
     await page.mouse.move(0, 0)
     await expectPalette(add, '--bg-workspace-primary', '--text-workspace-primary')
     await add.click()
     const dialog = page.getByRole('dialog', { name: '添加 Codex 账号', exact: true })
     await page.mouse.move(0, 0)
     const primary = dialog.locator('.btn-primary')
-    await expectPalette(primary, '--accent-soft', '--text-brand')
+    await expectPalette(primary, '--bg-workspace-primary', '--text-workspace-primary')
     await dialog.getByRole('tab', { name: 'API Key', exact: true }).click()
     await expect(primary).toBeDisabled()
     await expectPalette(primary, '--fill', '--text-secondary')
@@ -53,7 +54,7 @@ for (const theme of ['paper', 'ink']) {
 
 test('登录方式切换会取消旧会话，超时和设备失败可在原窗重试', async ({ page }) => {
   await bootUnlocked(page, { settings: { codex_enabled: 'true' } }, '/codex')
-  const add = page.getByRole('button', { name: '添加账号', exact: true })
+  const add = page.getByRole('button', { name: '添加第一个账号', exact: true })
   await add.click()
   const dialog = page.getByRole('dialog', { name: '添加 Codex 账号', exact: true })
   await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused()
@@ -99,7 +100,7 @@ test('重新登录显示目标账号，只有两种官方授权方式', async ({
   const dialog = page.getByRole('dialog', { name: '重新登录 Codex 账号', exact: true })
   await expect(dialog.locator('.reauth-identity')).toContainText('待重登账号 · reauth@e2e.dev')
   await expect(dialog.getByRole('tab')).toHaveCount(2)
-  await expect(dialog.getByRole('button', { name: '导入已有凭据', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('tab', { name: '导入凭据', exact: true })).toHaveCount(0)
   await page.screenshot({ path: '.tmp/audit-20261020/fixed/reauth-identity.png', animations: 'disabled' })
 })
 
@@ -129,6 +130,11 @@ test('分类下拉按完整行显示，键盘可滚动到最后一项并先关�
   await input.press('Escape')
   await expect(list).toHaveCount(0)
   await expect(dialog).toBeVisible()
+  await input.press('Escape')
+  await expect(input).toHaveValue(value)
+  await input.fill('')
+  await expect(list).toBeVisible()
+  await input.press('Escape')
   await input.press('Escape')
   await expect(dialog).toHaveCount(0)
 })

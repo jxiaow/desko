@@ -135,14 +135,14 @@ describe('Notes Store', () => {
       store.toggleSelectNote('a')
       store.batchDelete()
       expect(confirmMock.showConfirm).toHaveBeenLastCalledWith(
-        '删除所选', '1 条小记将被删除，此操作不可撤销。', expect.any(Function))
+        '删除所选', '1 条笔记将被删除，此操作不可撤销。', expect.any(Function))
 
       confirmMock.showConfirm.mockClear()
       store.noteView = 'archived'
       store.selectAllNotes()
       store.batchDelete()
       expect(confirmMock.showConfirm).toHaveBeenLastCalledWith(
-        '删除所选', '2 条小记将被删除，其中 1 条不在当前筛选结果里，此操作不可撤销。', expect.any(Function))
+        '删除所选', '2 条笔记将被删除，其中 1 条不在当前筛选结果里，此操作不可撤销。', expect.any(Function))
     })
 
     it('小记从库里消失即剪枝 S，视图变化不剪枝', async () => {
@@ -168,7 +168,7 @@ describe('Notes Store', () => {
       await store.batchSetStarred(true)
 
       expect(notesApi.toggleStarNote).toHaveBeenCalledWith('a')
-      expect(toastMock.showToast).toHaveBeenLastCalledWith('已收藏 2 条小记 · 含 1 条非本屏')
+      expect(toastMock.showToast).toHaveBeenLastCalledWith('已收藏 2 条笔记 · 含 1 条非本屏')
     })
   })
 

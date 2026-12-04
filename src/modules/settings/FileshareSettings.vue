@@ -187,7 +187,7 @@ const clearFsPassword = async () => {
         <span class="setting-desc">开启后其他设备无法访问</span>
       </div>
       <label class="switch">
-        <input type="checkbox" v-model="fsLocalOnly" @change="applyFsLocalOnly" />
+        <input type="checkbox" role="switch" aria-label="仅本机访问" v-model="fsLocalOnly" @change="applyFsLocalOnly" />
         <span class="switch-slider"></span>
       </label>
     </div>

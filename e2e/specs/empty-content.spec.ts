@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { bootUnlocked, tipButton } from '../helpers'
+import { bootUnlocked, openNoteDraft, tipButton } from '../helpers'
 
 const settings = { codex_enabled: 'true', workspace_directory_open: '{"notes":true,"entries":true}', workspace_directory_pinned: '{"notes":true,"entries":true}' }
 const content = {
@@ -9,13 +9,18 @@ const content = {
 }
 
 for (const route of ['notes', 'entries', 'files']) {
-  test(`${route} 空库隐藏搜索与筛选，恢复完整画布`, async ({ page }) => {
+  test(`${route} 空库：保留工作台工具`, async ({ page }) => {
     await bootUnlocked(page, { settings })
     await page.locator(`a.nav-item[href="/${route}"]`).click()
-    await expect(page.locator('.empty-state')).toBeVisible()
-    await expect(page.locator('.workspace-head')).toBeHidden()
-    await expect(page.locator('#workspace-page-toolbar > *')).toHaveCount(0)
-    await expect(page.locator('.titlebar-count')).toHaveCount(0)
+    await expect(page.locator(route === 'files' ? '.files-module .state-box' : '.empty-state')).toBeVisible()
+    await expect(page.locator(route === 'files' ? '.files-stage-bar .stage-title' : '.workspace-page-title')).toBeVisible()
+    if (route === 'notes') await expect(page.locator('.notes-stage-tools')).toBeVisible()
+    else if (route === 'entries') {
+      await expect(page.locator('.entries-workbar')).toBeVisible()
+      await expect(page.getByRole('button', { name: '新增条目', exact: true })).toBeEnabled()
+      await expect(page.getByRole('button', { name: '选择条目', exact: true })).toBeDisabled()
+    } else await expect(page.locator('#workspace-page-toolbar .files-stage-bar')).toBeVisible()
+    await expect(page.locator('.workspace-page-count')).toHaveCount(0)
     await expect(page.locator('#workspace-directory-toggle')).toHaveCount(0)
     await expect(page.locator('.workspace-directory')).toBeHidden()
   })
@@ -25,46 +30,50 @@ for (const route of ['notes', 'entries', 'files']) {
     await page.locator(`a.nav-item[href="/${route}"]`).click()
     const rows = page.locator(route === 'notes' ? '.memo' : route === 'entries' ? '.entry-card' : '.shortcut-row')
     await expect(rows).toHaveCount(1)
-    const input = page.locator('#workspace-page-toolbar .search-box input')
+    const input = page.locator(route === 'files' ? '.files-stage-bar .search-wrap input' : '#workspace-page-toolbar .search-box input')
     await input.fill('没有匹配的关键字')
-    await expect(page.locator('.empty-state')).toBeVisible()
+    await expect(page.locator(route === 'files' ? '.files-module .state-box' : '.empty-state')).toBeVisible()
     await expect(input).toBeVisible()
-    if (route !== 'files') {
-      await expect(page.getByRole('button', { name: route === 'notes' ? '选择小记' : '选择条目', exact: true })).toHaveCount(0)
+    if (route === 'notes') {
+      await expect(page.getByRole('button', { name: '选择', exact: true })).toBeVisible()
+      await page.getByRole('button', { name: '清空搜索', exact: true }).click()
+    } else {
+      if (route === 'entries') await expect(page.getByRole('button', { name: '选择条目', exact: true })).toBeDisabled()
+      await tipButton(page.locator('#workspace-page-toolbar'), '清除搜索').click()
     }
-    await tipButton(page.locator('#workspace-page-toolbar'), route === 'notes' ? '清空搜索' : '清除搜索').click()
     await expect(rows).toHaveCount(1)
     await expect(input).toHaveValue('')
   })
 }
 
-test('创建第一条、删除最后一条小记时，搜索与目录随内容更新', async ({ page }) => {
+test('创建第一条、删除最后一条笔记时，工作台工具栏仍可用', async ({ page }) => {
   await bootUnlocked(page, { settings })
-  await page.locator('.composer .ProseMirror').fill('第一条小记')
-  await page.locator('.composer .ProseMirror').press('Control+Enter')
+  const draft = (await openNoteDraft(page)).locator('.ProseMirror')
+  await draft.fill('第一条小记')
+  await draft.press('Control+Enter')
   const memo = page.locator('.memo')
   await expect(memo).toHaveCount(1)
   await expect(page.locator('#workspace-page-toolbar .search-box')).toBeVisible()
-  await expect(page.locator('.workspace-workbar')).toBeVisible()
+  await expect(page.locator('.notes-segments')).toBeVisible()
   await expect(page.locator('.workspace-directory')).toBeHidden()
   await page.locator('#workspace-page-toolbar .search-box input').fill('第一条')
-  await page.getByRole('button', { name: '选择小记', exact: true }).click()
+  await page.getByRole('button', { name: '选择', exact: true }).click()
   await memo.click()
   await page.locator('.batch-dock').getByRole('button', { name: '删除', exact: true }).click()
   await page.locator('.confirm-dialog .btn-danger').click()
   await expect(memo).toHaveCount(0)
   await expect(page.locator('.batch-dock')).toHaveCount(0)
-  await expect(page.locator('.composer')).toBeVisible()
-  await expect(page.locator('.workspace-head')).toBeHidden()
-  await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
-  await expect(page.locator('.workspace-workbar')).toHaveCount(0)
+  await expect(page.locator('.notes-stage-tools').getByRole('button', { name: '新建笔记', exact: true })).toBeVisible()
+  await expect(page.locator('.workspace-page-title')).toBeVisible()
+  await expect(page.locator('#workspace-page-toolbar .search-box')).toBeVisible()
+  await expect(page.locator('.notes-segments')).toBeVisible()
   await expect(page.locator('.workspace-directory')).toBeHidden()
 })
 
 for (const route of ['entries', 'files']) {
   test(`${route} 从搜索结果删除最后一条后，回到首条内容入口`, async ({ page }) => {
     await bootUnlocked(page, { settings, ...content }, `/${route}`)
-    await page.locator('#workspace-page-toolbar .search-box input').fill('可检索')
+    await page.locator(route === 'files' ? '.files-stage-bar .search-wrap input' : '#workspace-page-toolbar .search-box input').fill('可检索')
     if (route === 'entries') {
       await page.getByRole('button', { name: '选择条目', exact: true }).click()
       await page.locator('.entry-card').click()
@@ -73,12 +82,12 @@ for (const route of ['entries', 'files']) {
       const row = page.locator('.shortcut-row')
       await row.hover()
       await tipButton(row, '更多操作').click()
-      await page.locator('.popover').getByRole('button', { name: '删除', exact: true }).click()
+      await page.getByRole('menuitem', { name: '删除快捷方式' }).click()
     }
     await page.locator('.confirm-dialog .btn-danger').click()
-    await expect(page.locator('.workspace-head')).toBeHidden()
+    await expect(page.locator(route === 'files' ? '.files-stage-bar .stage-title' : '.workspace-page-title')).toBeVisible()
     await expect(page.locator('.batch-dock')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: route === 'entries' ? '收藏第一个网址' : '添加第一个快捷方式', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: route === 'entries' ? '收藏第一个网址' : '添加第一条', exact: true })).toBeVisible()
   })
 }
 
@@ -88,12 +97,12 @@ test('Codex 空账号、会话与用量隐藏对应搜索筛选，保留刷新�
   await expect(page.locator('.empty-state')).toBeVisible()
   await expect(page.locator('.account-filters')).toHaveCount(0)
   await expect(page.locator('.cx-band-controls')).toHaveCount(0)
-  await expect(page.locator('.titlebar-count')).toHaveCount(0)
+  await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await page.getByRole('button', { name: '会话', exact: true }).click()
   await expect(page.locator('.empty-state')).toBeVisible()
   await expect(page.locator('.session-search-mode')).toHaveCount(0)
   await expect(page.locator('.cx-band-controls .search-box')).toHaveCount(0)
-  await expect(page.locator('.titlebar-count')).toHaveCount(0)
+  await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '用量', exact: true }).click()
   await expect(page.locator('.usg-view .empty-title')).toHaveText('还没有用量记录')
@@ -123,10 +132,10 @@ test('空回收站仅首次扫描显示骨架，再次刷新始终保留空态',
   }, apiUrl)
   await page.getByRole('button', { name: '回收站', exact: true }).click()
   await expect(page.locator('.thr-view')).toHaveAttribute('aria-busy', 'true')
-  await expect(page.locator('.thr-sk')).toHaveCount(2)
+  await expect(page.locator('.thr-sk')).toHaveCount(3)
   await page.evaluate(() => (window as any).__finishTrashScan())
   await expect(page.locator('.empty-title')).toHaveText('回收站是空的')
-  await expect(page.locator('.titlebar-count')).toHaveCount(0)
+  await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await expect(page.locator('.thr-view')).toHaveAttribute('aria-busy', 'false')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(page.locator('.thr-view')).toHaveAttribute('aria-busy', 'true')
@@ -149,10 +158,11 @@ for (const theme of ['paper', 'ink']) {
     }))
     const empty = await paint()
     expect(empty[2].color).not.toBe('rgba(0, 0, 0, 0)')
-    expect(empty[0].image).toContain('radial-gradient')
+    expect(empty[0].image).toContain('linear-gradient')
     expect(empty[2].image).toBe('none')
-    await page.locator('.composer .ProseMirror').fill('背景连续性检查')
-    await page.locator('.composer .ProseMirror').press('Control+Enter')
+    const draft = (await openNoteDraft(page)).locator('.ProseMirror')
+    await draft.fill('背景连续性检查')
+    await draft.press('Control+Enter')
     await expect(page.locator('.memo')).toHaveCount(1)
     expect(await paint()).toEqual(empty)
     await page.locator('.memo').hover()

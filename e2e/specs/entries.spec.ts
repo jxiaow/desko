@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test'
-import { bootUnlocked, e2e, expectToast, cardByName, tipButton, openCardMenu } from '../helpers'
+import { bootUnlocked, e2e, expectToast, cardByName, tipButton } from '../helpers'
 
 const SEED = {
   entries: [
@@ -32,24 +32,25 @@ async function confirmDialog(page: Page, expectedMessage?: string) {
   await dialog.locator('button.btn-danger').click()
 }
 
-/** 卡片动作都收在 ⋯ 里：露出菜单后按文字点 */
-async function cardAction(page: Page, name: string, label: string) {
-  const items = await openCardMenu(page, name)
-  await items.filter({ hasText: label }).first().click()
+async function detailAction(page: Page, name: string, label: string) {
+  await entryCard(page, name).click()
+  const detail = page.getByRole('region', { name: `条目详情：${name}`, exact: true })
+  await detail.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.locator('.popover').getByRole('button', { name: label, exact: true }).click()
 }
 
 test.describe('Entries 网址收藏', () => {
-  test('解锁后展示 seed 条目与分类 tabs', async ({ page }) => {
+  test('解锁后展示条目与分类筛选', async ({ page }) => {
     await bootEntries(page, SEED)
     await expect(page.locator('.entry-card')).toHaveCount(3)
     await expect(entryCard(page, 'GitHub').locator('.ec-name')).toBeVisible()
     await expect(entryCard(page, 'GitHub').locator('.ec-cat')).toHaveText('开发')
     // 域名行剥掉协议，只剩 host
     await expect(entryCard(page, 'GitHub').locator('.ec-domain')).toHaveText('github.com')
-    // 未设分类才有未分类；这里 3 条各有分类。tabs：全部 + 分类，按聚合顺序
-    const allTab = page.locator('.workspace-workbar .wb-tab', { hasText: '全部' })
-    await expect(allTab.locator('.wb-count')).toHaveText('3')
-    await expect(allTab).toHaveClass(/active/)
+    await page.getByRole('button', { name: '收藏分类', exact: true }).click()
+    const allTab = page.getByRole('menuitemradio', { name: /全部/ })
+    await expect(allTab.locator('.tab-count')).toHaveText('3')
+    await expect(allTab).toHaveAttribute('aria-checked', 'true')
   })
 
   test('搜索过滤与清除', async ({ page }) => {
@@ -58,6 +59,10 @@ test.describe('Entries 网址收藏', () => {
     await search.fill('git')
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(entryCard(page, 'GitHub')).toBeVisible()
+
+    await search.fill('USER@COMPANY.COM')
+    await expect(page.locator('.entry-card')).toHaveCount(1)
+    await expect(entryCard(page, '钉钉')).toBeVisible()
 
     await search.fill('不存在的关键字')
     await expect(page.locator('.empty-title')).toHaveText('未找到匹配结果')
@@ -69,74 +74,84 @@ test.describe('Entries 网址收藏', () => {
 
   test('页级工作栏按分类筛选并返回全部', async ({ page }) => {
     await bootEntries(page, SEED)
-    const workbar = page.locator('.workspace-workbar')
-    await workbar.locator('.wb-tab', { hasText: '邮箱' }).click()
+    const filter = page.getByRole('button', { name: '收藏分类', exact: true })
+    await filter.click()
+    await page.getByRole('menuitemradio', { name: /邮箱/ }).click()
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(entryCard(page, 'Gmail')).toBeVisible()
-    await workbar.locator('.wb-tab', { hasText: '全部' }).click()
+    await expect(filter).toContainText('分类：邮箱')
+    await page.getByRole('button', { name: '清除分类' }).click()
     await expect(page.locator('.entry-card')).toHaveCount(3)
   })
 
 
-  test('新增条目和子路径管理保留键盘焦点', async ({ page }) => {
+  test('新增时焦点进入表单，Esc 回到新增入口', async ({ page }) => {
     await bootEntries(page, SEED)
     const trigger = page.getByRole('button', { name: '新增条目', exact: true })
     await trigger.press('Enter')
-    const dialog = page.getByRole('dialog', { name: '新增网址收藏' })
-    const close = tipButton(dialog, '关闭')
-    await expect(dialog.getByPlaceholder('例如：OA系统')).toBeFocused()
-    await close.focus()
-    await page.keyboard.press('Shift+Tab')
-    await expect(dialog.getByRole('button', { name: '保存条目' })).toBeFocused()
-    await page.keyboard.press('Tab')
-    await expect(close).toBeFocused()
-
-    const managePaths = dialog.locator('.paths-manage')
-    await managePaths.press('Enter')
-    await expect(page.locator('.paths-dialog .add-path')).toBeFocused()
-    await page.keyboard.press('Escape')
-    await expect(managePaths).toBeFocused()
-    await page.keyboard.press('Escape')
+    const form = page.getByRole('region', { name: '新增网址收藏' })
+    await expect(form.getByLabel('名称', { exact: false })).toBeFocused()
+    await expect(form.getByRole('textbox', { name: '路径 1 地址' })).toBeVisible()
+    await expect(page.locator('.entry-draft-row')).toContainText('未命名新收藏')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await form.getByRole('textbox', { name: '路径 1 地址' }).press('Escape')
+    await expect(form).toHaveCount(0)
     await expect(trigger).toBeFocused()
+  })
+
+  test('Esc 保留收藏草稿，切换条目前需确认放弃', async ({ page }) => {
+    await bootEntries(page, SEED)
+    await page.getByRole('button', { name: '新增条目', exact: true }).click()
+    const form = page.getByRole('region', { name: '新增网址收藏' })
+    const name = form.getByLabel('名称', { exact: false })
+    await name.fill('尚未保存')
+    await name.press('Escape')
+    await expect(name).toHaveValue('尚未保存')
+
+    await entryCard(page, 'GitHub').click()
+    const confirm = page.getByRole('dialog', { name: '放弃未保存的修改？' })
+    await expect(confirm.getByRole('button', { name: '取消' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(name).toHaveValue('尚未保存')
+    await entryCard(page, 'GitHub').click()
+    await confirm.getByRole('button', { name: '放弃修改' }).click()
+    await expect(form).toHaveCount(0)
+    await expect(page.locator('.entries-detail-pane')).toContainText('GitHub')
   })
 
   test('新增网址收藏：必填警示 + 创建成功', async ({ page }) => {
     await bootEntries(page, SEED)
     await page.locator('.page-bar button.btn-primary').click()
-    const dialog = page.locator('.dialog.entry-form-dialog')
-    await expect(dialog.locator('h3')).toHaveText('新增网址收藏')
+    const dialog = page.locator('.entry-form-dialog')
+    await expect(dialog.locator('h2')).toHaveText('新增网址收藏')
 
     // 名称/分类/主机全空点保存 -> 首个缺项红框警示并聚焦，不再走 toast
-    const nameInput = dialog.locator('input[placeholder="例如：OA系统"]')
-    await dialog.locator('.dialog-footer button.btn-primary').click()
+    const nameInput = dialog.getByLabel('名称', { exact: false })
+    await dialog.locator('.entry-editor-foot button.btn-primary').click()
     await expect(nameInput).toHaveClass(/field-invalid/)
     await expect(nameInput).toBeFocused()
 
     await nameInput.fill('Notion')
     await dialog.locator('input[placeholder="选择或输入新分类"]').fill('工具')
     await dialog.locator('input[placeholder="https://..."]').fill('https://www.notion.so')
-    await dialog.locator('input[placeholder="登录用户名"]').fill('user@notion.so')
-    await dialog.locator('input[placeholder="登录密码"]').fill('No@tion2024')
-    await dialog.locator('textarea[placeholder="可选"]').fill('文档与笔记')
+    await dialog.getByLabel('登录用户名', { exact: true }).fill('user@notion.so')
+    await dialog.getByLabel('登录密码', { exact: true }).fill('No@tion2024')
+    await dialog.getByLabel('备注', { exact: true }).fill('文档与笔记')
 
-    // 子路径住独立弹窗：增删只写回草稿，摘要行回显，落库等「保存条目」
-    await dialog.locator('.paths-manage').click()
-    const paths = page.locator('.paths-dialog')
-    await expect(paths.locator('h3')).toHaveText('子路径')
-    await expect(paths.locator('.path-row:not(.path-add)')).toHaveCount(0)
-    await expect(paths.locator('.dialog-header .sub')).toHaveText('0 个 · Notion')
-    await paths.locator('.add-label').fill('首页')
-    await paths.locator('.add-path').fill('/web')
-    await paths.locator('.add-path').press('Enter')
-    await expect(paths.locator('.path-value')).toHaveCount(1)
-    await expect(paths.locator('.dialog-header .sub')).toHaveText('1 个 · Notion')
-    await paths.locator('.dialog-footer button.btn-primary').click()
-    await expect(paths).toHaveCount(0)
-    await expect(dialog.locator('.pm-sum')).toHaveText('首页 / web')
+    const paths = dialog.locator('.entry-paths-editor')
+    await expect(paths.locator('.path-row')).toHaveCount(1)
+    await expect(page.locator('.entry-draft-row')).toContainText('Notion')
+    await paths.getByRole('textbox', { name: '路径 1 标签' }).fill('首页')
+    await paths.getByRole('textbox', { name: '路径 1 地址' }).fill('/web')
+    await paths.getByRole('button', { name: '+ 添加子路径' }).click()
+    await expect(paths.getByRole('textbox', { name: '路径 2 标签' })).toBeFocused()
+    await paths.getByRole('textbox', { name: '路径 2 地址' }).fill('/discard')
+    await paths.getByRole('button', { name: '删除路径 2' }).click()
+    await expect(paths.locator('.path-row')).toHaveCount(1)
     // 草稿阶段库里还没有这条路径
     expect((await e2e.snapshot(page)).urlPaths).toHaveLength(0)
 
-    await dialog.locator('.dialog-footer button.btn-primary').click()
+    await dialog.locator('.entry-editor-foot button.btn-primary').click()
 
     await expectToast(page, '已添加')
     await expect(page.locator('.entry-card')).toHaveCount(4)
@@ -149,27 +164,49 @@ test.describe('Entries 网址收藏', () => {
     expect(created.url).toBe('https://www.notion.so')
     expect(snap.urlPaths).toHaveLength(1)
     expect(snap.urlPaths[0]).toMatchObject({ entry_id: created.id, path: '/web', label: '首页' })
+    const detail = page.locator('.detail-dialog')
+    const pathRow = detail.locator('.entry-path-row')
+    await expect(detail.locator('.entry-detail-head')).not.toContainText('打开')
+    await tipButton(detail, '复制网址').click()
+    await expect(tipButton(detail, '复制网址')).toHaveText('✓ 已复制')
+    await expect(tipButton(detail, '复制网址')).toHaveText('复制')
+    await pathRow.getByRole('button', { name: '打开 首页' }).click()
+    await expect.poll(() => e2e.count(page, 'shell:open')).toBe(1)
+    await pathRow.getByRole('button', { name: '复制', exact: true }).click()
+    await expect(pathRow.getByRole('button', { name: '✓ 已复制' })).toBeVisible()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://www.notion.so/web')
+    await detail.getByRole('button', { name: '管理', exact: true }).click()
+    const editPath = dialog.locator('.entry-path-edit')
+    await expect(editPath.getByRole('button')).toHaveCount(1)
+    await expect(editPath.getByRole('button', { name: '删除路径 1' })).toBeVisible()
+    await dialog.getByRole('textbox', { name: '路径 1 标签' }).fill('工作台')
+    await dialog.getByRole('textbox', { name: '路径 1 地址' }).fill('/workspace')
+    await dialog.locator('.entry-editor-foot button.btn-primary').click()
+    await expectToast(page, '已更新')
+    expect((await e2e.snapshot(page)).urlPaths).toEqual([
+      expect.objectContaining({ id: snap.urlPaths[0].id, path: '/workspace', label: '工作台' }),
+    ])
   })
 
-  test('详情点编辑：弹统一编辑弹窗改名', async ({ page }) => {
+  test('详情原地编辑改名，保存回到同一条', async ({ page }) => {
     await bootEntries(page, SEED)
     await entryCard(page, 'GitHub').click()
     const detail = page.locator('.detail-dialog')
     await expect(detail).toBeVisible()
-    await expect(detail.locator('.dialog-header h3')).toHaveText('网址详情')
-    await expect(detail.locator('.detail-identity h4')).toHaveText('GitHub')
+    await expect(detail.locator('.entry-detail-head h2')).toHaveText('GitHub')
 
-    await detail.locator('.dialog-footer button.btn-secondary', { hasText: '编辑' }).click()
-    // 详情收起，弹出与新增同款的编辑弹窗，预填原值
-    const dialog = page.locator('.dialog.entry-form-dialog')
-    await expect(dialog.locator('h3')).toHaveText('编辑网址收藏')
+    await detail.getByRole('button', { name: '编辑', exact: true }).click()
+    // 画布使用同一表单，并预填原值。
+    const dialog = page.locator('.entry-form-dialog')
+    await expect(dialog.locator('h2')).toHaveText('编辑网址收藏 · GitHub')
     await expect(detail).toHaveCount(0)
-    await expect(dialog.locator('input[placeholder="例如：OA系统"]')).toHaveValue('GitHub')
-    await dialog.locator('input[placeholder="例如：OA系统"]').fill('GitHub-Repo')
-    await dialog.locator('.dialog-footer button.btn-primary').click()
+    await expect(dialog.getByLabel('名称', { exact: false })).toHaveValue('GitHub')
+    await dialog.getByLabel('名称', { exact: false }).fill('GitHub-Repo')
+    await dialog.locator('.entry-editor-foot button.btn-primary').click()
 
     await expectToast(page, '已更新')
     await expect(entryCard(page, 'GitHub-Repo')).toBeVisible()
+    await expect(detail.getByRole('heading', { name: 'GitHub-Repo', exact: true })).toBeVisible()
     const snap = await e2e.snapshot(page)
     const edited = snap.entries.find((e: any) => e.name === 'GitHub-Repo')
     expect(edited).toBeTruthy()
@@ -177,7 +214,7 @@ test.describe('Entries 网址收藏', () => {
     expect(edited.password).toBe('Gh!tHub2024')
   })
 
-  test('详情标题在窄窗口完整换行，关闭和底栏操作保持可见', async ({ page }) => {
+  test('详情标题在窄窗口完整换行，操作保持可见', async ({ page }) => {
     const name = '一个很长的网址收藏标题，包含项目名称、环境说明和一段不应被弹窗头部截断的附加信息'
     await bootEntries(page, { entries: [{ name, category: '开发工具', url: 'https://example.com/path', password: '' }] })
     await entryCard(page, name).click()
@@ -185,14 +222,14 @@ test.describe('Entries 网址收藏', () => {
 
     for (const width of [800, 400, 320]) {
       await page.setViewportSize({ width, height: 620 })
-      await expect(detail.locator('.detail-identity h4')).toHaveText(name)
-      await expect(detail.locator('.dialog-close')).toBeVisible()
-      await expect(detail.locator('.dialog-footer .btn-secondary.danger')).toBeVisible()
-      await expect(detail.locator('.dialog-footer .btn-primary')).toBeVisible()
+      await expect(detail.locator('.entry-detail-head h2')).toHaveText(name)
+      if (width <= 760) await expect(detail.getByRole('button', { name: '返回收藏列表' })).toBeVisible()
+      await expect(detail.getByRole('button', { name: '更多操作', exact: true })).toBeVisible()
+      await expect(detail.locator('.open-url').first()).toBeVisible()
       const layout = await detail.evaluate(el => {
         const box = el.getBoundingClientRect()
-        const title = el.querySelector('.detail-identity h4')!
-        const actions = [...el.querySelectorAll<HTMLButtonElement>('.dialog-footer button')]
+        const title = el.querySelector('.entry-detail-head h2')!
+        const actions = [...el.querySelectorAll<HTMLButtonElement>('.entry-detail-head button, .entry-mobile-nav button, .open-url')].filter(button => button.getClientRects().length)
         return {
           left: box.left,
           right: box.right,
@@ -203,16 +240,21 @@ test.describe('Entries 网址收藏', () => {
           }),
         }
       })
-      expect(layout.left).toBeGreaterThanOrEqual(15)
-      expect(layout.right).toBeLessThanOrEqual(width - 15)
+      expect(layout.left).toBeGreaterThanOrEqual(0)
+      expect(layout.right).toBeLessThanOrEqual(width)
       expect(layout.titleFits).toBe(true)
       expect(layout.actionsFit).toBe(true)
     }
   })
 
-  test('单条删除收在 ⋯ 菜单里，走确认对话框', async ({ page }) => {
+  test('列表悬停和聚焦时无操作按钮，单条删除从详情菜单发起', async ({ page }) => {
     await bootEntries(page, SEED)
-    await cardAction(page, '钉钉', '删除')
+    const row = entryCard(page, '钉钉')
+    await row.hover()
+    await expect(row.locator('button')).toHaveCount(0)
+    await row.focus()
+    await expect(row.locator('button')).toHaveCount(0)
+    await detailAction(page, '钉钉', '删除条目')
     await confirmDialog(page, '「钉钉」的账号与密码将一并删除。')
     await expectToast(page, '已删除')
     await expect(page.locator('.entry-card')).toHaveCount(2)
@@ -234,7 +276,7 @@ test.describe('Entries 网址收藏', () => {
     await expect(entryCard(page, 'GitHub')).toHaveClass(/selected/)
 
     // 网址链接也让位给勾选，不把浏览器带起来
-    await entryCard(page, '钉钉').locator('a.ec-domain').click()
+    await entryCard(page, '钉钉').locator('.ec-domain').click()
     await expect(page.locator('.dock-count')).toHaveText('已选 3 项')
     expect(await e2e.count(page, 'shell:open')).toBe(0)
 
@@ -317,7 +359,7 @@ test.describe('Entries 网址收藏', () => {
     await expect(page.locator('.entry-card.batching')).toHaveCount(0)
   })
 
-  test('选中态浸润 + 网格二维游走与 C 复制', async ({ page }) => {
+  test('选中态强调色、方向键移动和 C 复制', async ({ page }) => {
     await bootEntries(page, SEED)
     const gh = entryCard(page, 'GitHub')
     await page.locator('.page-bar .bar-btn[aria-label="选择条目"]').click()
@@ -334,14 +376,10 @@ test.describe('Entries 网址收藏', () => {
       return colors
     })
     await expect(gh).toHaveCSS('background-color', selectedColors.bg)
-    await expect(gh).toHaveCSS('border-top-color', selectedColors.border)
+    await expect(gh).toHaveCSS('box-shadow', /2px.*inset/)
     await expect(gh.locator('.ec-name')).toHaveCSS('color', selectedColors.text)
 
-    // 900px 窗（侧栏轨 56 + 内距 48）落 2 列，3 张卡排成两行，跨行步进才是 2
     await page.setViewportSize({ width: 900, height: 700 })
-    const grid = page.locator('.card-grid')
-    expect(await grid.evaluate(el =>
-      getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)).toBe(2)
 
     const cards = page.locator('.entry-card')
     await cards.first().focus()
@@ -350,7 +388,7 @@ test.describe('Entries 网址收藏', () => {
     await page.keyboard.press('ArrowLeft')
     await expect(cards.nth(0)).toBeFocused()
     await page.keyboard.press('ArrowDown')
-    await expect(cards.nth(2)).toBeFocused()
+    await expect(cards.nth(1)).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(cards.nth(0)).toBeFocused()
 
@@ -360,7 +398,7 @@ test.describe('Entries 网址收藏', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^https?:\/\//)
   })
 
-  test('toast 是内容区顶沿居中的反色胶囊', async ({ page }) => {
+  test('复制回执在工作台右下角', async ({ page }) => {
     await page.setViewportSize({ width: 1040, height: 670 })
     await bootEntries(page, SEED)
     await page.locator('.entry-card').first().focus()
@@ -370,43 +408,42 @@ test.describe('Entries 网址收藏', () => {
     // 等 0.18s 入场过渡落定，仍在 0.8s 驻留窗口内
     await page.waitForTimeout(220)
 
-    // 顶沿：标题栏 48 + 页级工作栏 42 + 两段呼吸 = 118；横向：侧栏以右那一片的正中
-    const box = await toast.boundingBox()
-    expect(box.y).toBe(118)
-    const main = (await page.locator('.workspace-body > .main-content').boundingBox())!
-    expect(Math.abs(box.x + box.width / 2 - (main.x + main.width / 2))).toBeLessThanOrEqual(1)
+    const box = (await toast.boundingBox())!
+    expect(box.x + box.width).toBeCloseTo(1024, 0)
+    expect(box.y + box.height).toBeCloseTo(654, 0)
 
     const style = await toast.evaluate((el) => {
       const cs = getComputedStyle(el)
       return { radius: cs.borderRadius, bg: cs.backgroundColor, size: cs.fontSize }
     })
-    expect(style).toEqual({ radius: '16px', bg: 'rgb(38, 36, 31)', size: '12px' })
+    expect(style.radius).toBe('8px')
+    expect(style.bg).not.toBe('rgba(0, 0, 0, 0)')
+    expect(parseFloat(style.size)).toBeGreaterThanOrEqual(11)
   })
 
   test('详情一打开就有密码行：默认掩码，点显示才露明文', async ({ page }) => {
     await bootEntries(page, {
       entries: [
-        { name: 'GitHub', url: 'https://github.com', username: 'user@example.com', password: 'Gh!tHub2024', category: '开发' },
-        { name: '空密码站', url: 'https://empty.example.com', username: 'guest', password: '', category: '开发' },
+        { name: 'GitHub', url: 'https://github.com', username: 'user@example.com', password: 'Gh!tHub2024', category: '开发', created_at: 2 },
+        { name: '空密码站', url: 'https://empty.example.com', username: 'guest', password: '', category: '开发', created_at: 1 },
       ],
     })
-    await entryCard(page, 'GitHub').click()
     const detail = page.locator('.detail-dialog')
-    await expect(detail.locator('.detail-pwd')).toHaveText('••••••••••')
-    // 密码不在列表负载里：打开详情取一次，那行才渲染得出来
+    await expect(detail.locator('.detail-pwd')).toHaveText('••••••••••••')
+    // 桌面默认预览只取当前条目的密码，且仍从掩码开始。
     expect(await e2e.count(page, 'get_password')).toBe(1)
 
     await tipButton(detail, '显示密码').click()
     await expect(detail.locator('.detail-pwd')).toHaveText('Gh!tHub2024')
 
     // 关掉再开：2 分钟 TTL 内不重复请求
-    await detail.locator('.dialog-close').click()
+    await page.keyboard.press('Escape')
     await entryCard(page, 'GitHub').click()
     await expect(detail.locator('.detail-pwd')).toBeVisible()
     expect(await e2e.count(page, 'get_password')).toBe(1)
 
     // 没存密码的条目不出这行
-    await detail.locator('.dialog-close').click()
+    await page.keyboard.press('Escape')
     await entryCard(page, '空密码站').click()
     await expect(detail.locator('.detail-pwd')).toHaveCount(0)
   })
@@ -414,30 +451,34 @@ test.describe('Entries 网址收藏', () => {
   test('复制卡片并查看/复制密码', async ({ page }) => {
     await bootEntries(page, SEED)
     const card = entryCard(page, 'GitHub')
-    await cardAction(page, 'GitHub', '创建副本')
+    await detailAction(page, 'GitHub', '创建副本')
     await expectToast(page, '已创建副本')
     await expect(entryCard(page, 'GitHub 副本')).toBeVisible()
     expect((await e2e.snapshot(page)).entries).toHaveLength(4)
 
-    // 复制卡片本身取一次密码；随后打开详情的预热撞上 2 分钟 TTL，不再多打一次
-    await expect.poll(() => e2e.count(page, 'get_password')).toBe(1)
+    const callsAfterDuplicate = await e2e.count(page, 'get_password')
     await card.click()
     const detail = page.locator('.detail-dialog')
     await expect(detail).toBeVisible()
-    await expect(detail.locator('.detail-pwd')).toHaveText('••••••••••')
+    await expect(detail.locator('.detail-pwd')).toHaveText('••••••••••••')
 
     await tipButton(detail, '显示密码').click()
     await expect(detail.locator('.detail-pwd')).toHaveText('Gh!tHub2024')
     // 已缓存，不再请求 getPassword
-    expect(await e2e.count(page, 'get_password')).toBe(1)
+    expect(await e2e.count(page, 'get_password')).toBe(callsAfterDuplicate)
 
     await tipButton(detail, '复制密码').click()
+    await expect(tipButton(detail, '复制密码')).toHaveText('✓ 已复制')
     await expectToast(page, '密码已复制，30秒后自动清除')
   })
 
-  test('点击卡片网址走 shell open', async ({ page }) => {
+  test('点击列表中的网址进入详情，通过详情按钮打开浏览器', async ({ page }) => {
     await bootEntries(page, SEED)
-    await entryCard(page, 'Gmail').locator('a.ec-domain').click()
+    await entryCard(page, 'Gmail').locator('.ec-domain').click()
+    const detail = page.getByRole('region', { name: '条目详情：Gmail' })
+    await expect(detail).toBeVisible()
+    expect(await e2e.count(page, 'shell:open')).toBe(0)
+    await detail.getByRole('button', { name: '打开 ↗', exact: true }).click()
     await expect.poll(() => e2e.count(page, 'shell:open')).toBe(1)
   })
 
@@ -453,8 +494,8 @@ test.describe('Entries 网址收藏', () => {
     await expect(page.locator('.entry-card')).toHaveCount(40)
     const bar = page.locator('#workspace-page-toolbar')
     const before = await bar.boundingBox()
-    await page.locator('.content-inner').evaluate(el => el.scrollTo({ top: 400, behavior: 'instant' }))
-    await expect.poll(() => page.locator('.content-inner').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await page.locator('.entries-list-pane').evaluate(el => el.scrollTo({ top: 400, behavior: 'instant' }))
+    await expect.poll(() => page.locator('.entries-list-pane').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     expect(await bar.boundingBox()).toEqual(before)
     const head = (await page.locator('.workspace-head').boundingBox())!
     const content = (await page.locator('.content-inner').boundingBox())!

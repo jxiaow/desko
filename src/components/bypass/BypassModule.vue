@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import {
   bypassApi,
   needsApply,
@@ -12,7 +12,6 @@ import {
 } from '../../services/api/bypass'
 import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
-import { useConfirmStore } from '../../stores/confirm'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import BypassProbeDialog from './BypassProbeDialog.vue'
@@ -37,9 +36,39 @@ import {
 
 const toastStore = useToastStore()
 const pageActive = usePageActive()
-const confirmStore = useConfirmStore()
+const pendingAction = ref<{
+  title: string
+  detail: string
+  entries: string[]
+  run: () => void
+} | null>(null)
+let actionTrigger: HTMLElement | null = null
+
+function confirmAction(title: string, detail: string, entries: string[], run: () => void, trigger?: HTMLElement | null) {
+  actionTrigger = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  pendingAction.value = { title, detail, entries, run }
+}
+
+function cancelAction() {
+  pendingAction.value = null
+  const trigger = actionTrigger
+  actionTrigger = null
+  void nextTick(() => trigger?.focus({ preventScroll: true }))
+}
+
+function acceptAction() {
+  if (operationBusy.value || !pendingAction.value) return
+  const { run } = pendingAction.value
+  cancelAction()
+  run()
+}
 
 const input = ref('')
+const scrollBody = ref<HTMLElement | null>(null)
+
+function revealProbe() {
+  if (scrollBody.value) scrollBody.value.scrollTop = 0
+}
 /** 两档忙分别闸门：页栏探测、行内动作。混用一个 busy 会让页栏在行重探时报「正在探测」 */
 const probeTask = useBypassProbe()
 const activeProbe = probeTask.active
@@ -47,7 +76,7 @@ const probeSeconds = probeTask.elapsed
 const saving = ref(false)
 const busyProbe = computed(() => saving.value || activeProbe.value?.kind === 'probe')
 const busyRowId = computed(() => activeProbe.value?.rowId ?? null)
-/** 弹窗里那份结论对应哪份输入：加入按钮只认探过的那个值 */
+/** 当前结论对应哪份输入：加入按钮只认探过的那个值 */
 const probedInput = ref('')
 /** 这份结论是否已在清单里（加入、重探都会置上） */
 const recorded = ref(false)
@@ -64,12 +93,12 @@ onUnmounted(() => {
 })
 const openRowId = ref<string | null>(null)
 
-/* 筛选只作用于「直连可用」那排 chip：异常卡常驻可见，不参与收拢 */
+/* 筛选只作用于直连可用的目标，待处理列表常驻。 */
 const filter = ref('')
 const matches = (t: BypassTarget, q: string) =>
   !q || t.host.toLowerCase().includes(q) || t.input.toLowerCase().includes(q)
 
-/* ---------- 分区：正常的不配占行，异常才升格成卡 ---------- */
+/* ---------- 按处理状态分区 ---------- */
 const ZONE_RANK: Record<Zone, number> = { check: 0, write: 1, ok: 2 }
 const byName = (a: BypassTarget, b: BypassTarget) => hostOf(a).localeCompare(hostOf(b))
 
@@ -110,14 +139,15 @@ const hostsText = computed(() => {
   if (!s) return ''
   return s.hostsError ? `无法读取本功能管理的 hosts 记录：${s.hostsError}` : `hosts 管理记录 ${s.managedHosts} 条`
 })
-const showHero = computed(
-  () =>
-    targets.value.length > 0 ||
-    !!rollbackBatch.value ||
-    (!!status.value && (status.value.managedHosts > 0 || !!status.value.hostsError)),
-)
+const configuredCount = computed(() => targets.value.filter(t => t.applyState === 'applied').length)
+const invalidTargets = computed(() => targets.value.filter(t => t.stale || t.verdict === 'unreachable'))
+const routeStatus = computed(() => {
+  if (loading.value) return '正在读取'
+  if (!status.value || loadError.value || status.value.hostsError) return '状态待确认'
+  return pendingCount.value ? `待配置 ${pendingCount.value} 项` : '无待写入项'
+})
+const routeStatusDetail = computed(() => [egressText.value, hostsText.value].filter(Boolean).join(' · '))
 
-/* 探测结论走弹窗：这页的主体是要处理的事，结论不许长期占页面 */
 const report = ref<ProbeReport | null>(null)
 const existingTarget = computed(() => targets.value.find((t) => t.host === report.value?.target.host))
 const operationBusy = computed(() => loading.value || !!loadError.value || saving.value || !!activeProbe.value || busyApply.value || busyPlan.value || busyDelete.value || !!revalidating.value)
@@ -172,7 +202,7 @@ onMounted(async () => {
   loadRollback()
 })
 
-/* 探测只出结论，不写库：加入清单是弹窗里的下一步，先看清判定 */
+/* 探测只出结论，不写库：用户查看结论后可加入清单 */
 async function probeOnly() {
   const value = input.value.trim()
   if (!value || operationBusy.value) return
@@ -218,9 +248,10 @@ async function recordCurrent() {
   }
 }
 
-/* 重探走的也是那一只弹窗：页面上不留结论位，那张卡保持原样 */
+/* 重探更新对应目标并显示本次结论。 */
 async function recheckRow(t: BypassTarget) {
   if (operationBusy.value) return
+  revealProbe()
   try {
     const next = await probeTask.run('row', t.input || t.host, (requestId) => bypassApi.recheck(t.id, requestId), t.id)
     if (!next || !mounted) return
@@ -237,6 +268,7 @@ async function recheckRow(t: BypassTarget) {
 async function applyEdit(t: BypassTarget, value: string) {
   const next = value.trim()
   if (operationBusy.value || !next || next === (t.input || t.host)) return
+  revealProbe()
   try {
     const result = await probeTask.run('edit', next, (requestId) => bypassApi.edit(t.id, next, requestId), t.id)
     if (!result || !mounted) return
@@ -253,29 +285,42 @@ function toggleRow(t: BypassTarget) {
   openRowId.value = openRowId.value === t.id ? null : t.id
 }
 
-/* ---------- chip 详情弹窗：直连可用的目标不占行，动作全在这只弹窗里 ---------- */
+/* 直连目标的详情跟随选中的目标展开。 */
 const detailId = ref<string | null>(null)
-const detailTarget = computed(() => targets.value.find((t) => t.id === detailId.value) ?? null)
-const openDetail = (t: BypassTarget) => {
+let detailTrigger: HTMLElement | null = null
+const toggleDetail = (target: BypassTarget, trigger: HTMLElement) => {
   if (operationBusy.value) return
   closeMenu()
-  detailId.value = t.id
+  if (detailId.value === target.id) {
+    closeDetail()
+    return
+  }
+  detailId.value = target.id
+  detailTrigger = trigger
 }
-const closeDetail = () => {
+function closeDetail(restoreFocus = false) {
+  const trigger = detailTrigger
   detailId.value = null
+  detailTrigger = null
+  if (restoreFocus) trigger?.focus({ preventScroll: true })
 }
+watch(okShown, shown => {
+  if (detailId.value && !shown.some(target => target.id === detailId.value)) closeDetail()
+})
 const recheckFromDetail = (t: BypassTarget) => {
-  closeDetail()
+  closeDetail(true)
   void recheckRow(t)
 }
 const removeFromDetail = (t: BypassTarget) => {
+  const trigger = detailTrigger
   closeDetail()
-  askDelete(t)
+  askDelete(t, trigger)
 }
 
 /* ---------- 落盘：判定已在清单里，写系统攒成一批、共用一次 UAC ---------- */
 const plan = ref<ApplyPlan | null>(null)
 const planOpen = ref(false)
+let planTrigger: HTMLElement | null = null
 const busyApply = ref(false)
 const busyPlan = ref(false)
 let planRequest = 0
@@ -289,10 +334,14 @@ const allowCdn = ref<string[]>([])
 const routeOverrides = ref<RouteOverride[]>([])
 /** 单目标更换出口不受「待配置」数量限制，也不带入其他目标。 */
 const configureTargetId = ref<string | undefined>()
+let planSource: 'report' | 'detail' | undefined
 
 const pendingCount = computed(() => targets.value.filter(needsApply).length)
 
 function closePlan() {
+  const trigger = planTrigger
+  planTrigger = null
+  void nextTick(() => trigger?.focus({ preventScroll: true }))
   planRequest += 1
   busyPlan.value = false
   planOpen.value = false
@@ -310,9 +359,11 @@ async function loadRollback() {
   }
 }
 
-async function openApplyPlan(targetId?: string) {
+async function openApplyPlan(targetId?: string, source?: 'report' | 'detail') {
   if (operationBusy.value || (!targetId && !pendingCount.value)) return
+  planTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
   configureTargetId.value = targetId
+  planSource = source
   allowCdn.value = []
   routeOverrides.value = []
   const request = ++planRequest
@@ -331,13 +382,11 @@ async function openApplyPlan(targetId?: string) {
 
 async function configureFromReport() {
   if (!canConfigureReport.value || operationBusy.value) return
-  await openApplyPlan(report.value?.verdict === 'directOk' ? existingTarget.value?.id : undefined)
-  if (planOpen.value) closeReport()
+  await openApplyPlan(report.value?.verdict === 'directOk' ? existingTarget.value?.id : undefined, 'report')
 }
 
 async function configureFromDetail(t: BypassTarget) {
-  await openApplyPlan(t.id)
-  if (planOpen.value) closeDetail()
+  await openApplyPlan(t.id, 'detail')
 }
 
 function requestPlan(allow: string[], routes: RouteOverride[]) {
@@ -397,6 +446,9 @@ function changeRoute(id: string, value: string) {
 async function runApply() {
   if (operationBusy.value || !plan.value || plan.value.ready === 0) return
   busyApply.value = true
+  planTrigger = null
+  if (planSource === 'report') closeReport()
+  if (planSource === 'detail') closeDetail()
   planOpen.value = false
   awaitingAuth.value = true
   let written: string[] = []
@@ -475,12 +527,15 @@ async function runRevert(batch: string) {
 
 const askRevert = () => {
   const batch = rollbackBatch.value
+  const trigger = heroMenuAnchor.value
   closeMenu()
   if (!batch || operationBusy.value) return
-  confirmStore.showConfirm(
+  confirmAction(
     '撤销上次配置',
-    '将恢复本功能管理的 hosts 记录，移除本次新增的持久路由，并恢复本次替换的原有路由。需管理员授权。',
+    '将按回滚记录恢复本功能管理的 hosts 和本次替换的原有路由，并移除本次新增的持久路由。下方列出仍关联此批次的目标。需管理员授权。',
+    targets.value.filter(t => t.applyBatch === batch).map(t => t.host),
     () => runRevert(batch),
+    trigger,
   )
 }
 
@@ -533,68 +588,69 @@ async function revalidateIds(ids: string[], quiet = false) {
   return failed
 }
 
-const revalidateAll = () => {
+const refreshRoutes = () => {
   if (revalidating.value) { stopRequested.value = true; void cancelProbe(); return }
-  if (!operationBusy.value) void revalidateIds(targets.value.map((t) => t.id))
+  if (loading.value || loadError.value) { if (!loading.value) void retryLoad(); return }
+  if (operationBusy.value) return
+  if (targets.value.length) void revalidateIds(targets.value.map((t) => t.id))
+  else void retryLoad()
 }
 
-const askDelete = (t: BypassTarget) => {
+function routeEntry(t: BypassTarget) {
+  const destination = t.address && t.address !== t.host ? `${hostOf(t)} → ${t.address}` : hostOf(t)
+  return t.nextHop ? `${destination} · 网关 ${t.nextHop}` : destination
+}
+
+function nodeOf(t: BypassTarget) {
+  return [t.kind === 'cidr' ? t.host : t.address, t.interfaceName, t.nextHop]
+    .filter(Boolean).join(' · ')
+}
+
+const cleanupDetail = '将同时清理本功能为所列目标创建、且未被其他清单项共用的 hosts 和路由。列表中的地址和网关来自上次探测，实际清理范围以配置记录为准。原有系统配置会保留，需要时将请求管理员授权。'
+
+async function removeTargets(rows: BypassTarget[], bulk: boolean) {
   if (operationBusy.value) return
-  const detail = '将同时清理本功能为该目标创建、且未被其他清单项共用的 hosts 和路由。原有系统配置会保留；需要时将请求管理员授权。'
-  confirmStore.showConfirm('移出清单', `「${hostOf(t)}」将从网络选路清单移除。${detail}`, async () => {
-    if (operationBusy.value) return
-    busyDelete.value = true
-    try {
-      const removed = await bypassApi.remove(t.id)
-      if (!removed) {
-        toastStore.showToast('已取消授权，目标仍在清单中')
+  busyDelete.value = true
+  let removed = 0
+  try {
+    for (const t of rows) {
+      if (!await bypassApi.remove(t.id)) {
+        toastStore.showToast(bulk ? `已清理 ${removed} 项，已停止清理其余规则` : '已取消授权，目标仍在清单中')
         return
       }
+      removed += 1
       if (openRowId.value === t.id) openRowId.value = null
-      await Promise.all([loadTargets(), loadStatus(), loadRollback()])
-      toastStore.showToast('已移出清单')
-    } catch (e) {
-      toastStore.showToast(errText(e), 'error')
-    } finally {
-      busyDelete.value = false
     }
-  })
+    toastStore.showToast(bulk ? `已清理 ${removed} 项失效规则` : '已移出清单')
+  } catch (e) {
+    toastStore.showToast(bulk ? `已清理 ${removed} 项，清理失败：${errText(e)}` : errText(e), 'error')
+  } finally {
+    if (removed) await Promise.all([loadTargets(), loadStatus(), loadRollback()])
+    busyDelete.value = false
+  }
 }
 
-/* ---------- 浮层菜单：卡上的 ⋯ 只装移出，概览的 ⋯ 装整页低频动作 ---------- */
-const menuId = ref<string | null>(null)
-const menuAnchor = ref<HTMLElement | null>(null)
-const menuTarget = ref<BypassTarget | null>(null)
+function askDelete(t: BypassTarget, trigger?: HTMLElement | null) {
+  if (operationBusy.value) return
+  confirmAction('移出清单', `「${hostOf(t)}」将从网络选路清单移除。${cleanupDetail}`,
+    [routeEntry(t)], () => removeTargets([t], false), trigger)
+}
+
+function askCleanup() {
+  if (operationBusy.value || !invalidTargets.value.length) return
+  const rows = invalidTargets.value
+  confirmAction('清理失效规则', `以下 ${rows.length} 项在上次探测中不可达或固定地址已失效。${cleanupDetail}`,
+    rows.map(routeEntry), () => removeTargets(rows, true))
+}
+
 const heroMenuAnchor = ref<HTMLElement | null>(null)
 
-function openMenu(t: BypassTarget, e: MouseEvent) {
-  if (menuId.value === t.id) {
-    closeMenu()
-    return
-  }
-  menuId.value = t.id
-  menuTarget.value = t
-  heroMenuAnchor.value = null
-  menuAnchor.value = e.currentTarget as HTMLElement
-}
 function openHeroMenu(e: MouseEvent) {
-  if (heroMenuAnchor.value) {
-    closeMenu()
-    return
-  }
-  menuId.value = null
-  menuAnchor.value = null
-  heroMenuAnchor.value = e.currentTarget as HTMLElement
+  heroMenuAnchor.value = heroMenuAnchor.value ? null : e.currentTarget as HTMLElement
 }
+
 function closeMenu() {
-  menuId.value = null
-  menuAnchor.value = null
   heroMenuAnchor.value = null
-}
-function deleteFromMenu() {
-  const t = menuTarget.value
-  closeMenu()
-  if (t) askDelete(t)
 }
 
 const pageHead = usePageHeadStore()
@@ -604,107 +660,119 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="content-inner network-direct">
-    <BypassToolbar
-      v-model:input="input"
-      :busy="operationBusy"
-      :saving="saving"
-      :active-probe="activeProbe"
-      :seconds="probeSeconds"
-      @probe="probeOnly"
-      @cancel="cancelProbe"
-    />
+  <div class="network-direct">
+    <header class="stage-bar">
+      <div class="bar-l">
+        <h1 class="stage-title">网络选路</h1>
+        <span class="stage-count">已配置直连 {{ configuredCount }} 条</span>
+        <span class="stage-status" :class="{ bad: !!status?.hostsError }" :title="routeStatusDetail">
+          系统路由：{{ routeStatus }}
+        </span>
+      </div>
+      <div class="bar-r">
+        <button
+          class="btn btn-secondary btn-ghost"
+          type="button"
+          title="刷新路由并检查全部目标"
+          :disabled="revalidating ? busyApply || stopRequested : operationBusy && !loadError"
+          :aria-label="revalidating ? '停止检查' : '刷新路由'"
+          @click="refreshRoutes"
+        >
+          {{ revalidating ? (stopRequested ? '正在停止' : `停止检查 ${revalidating.done}/${revalidating.total}`) : '刷新路由' }}
+        </button>
+        <button class="btn btn-secondary btn-ghost" type="button" :disabled="operationBusy || !invalidTargets.length" @click="askCleanup">
+          清理失效规则
+        </button>
+        <button
+          v-if="targets.length || rollbackBatch"
+          class="btn btn-secondary btn-ghost hero-more"
+          type="button"
+          title="更多操作"
+          :disabled="operationBusy"
+          @click="openHeroMenu"
+        >
+          <AppIcon name="dots" :size="14" />
+        </button>
+        <button v-if="pendingCount" class="btn btn-primary" type="button" :disabled="operationBusy" @click="openApplyPlan()">
+          {{ awaitingAuth ? '正在配置' : busyPlan ? '正在准备' : `配置直连 ${pendingCount}` }}
+        </button>
+      </div>
+    </header>
 
-    <div v-if="loading" class="hero" aria-hidden="true">
-      <span class="skeleton-block"></span>
-      <span class="skeleton-line w40"></span>
-    </div>
+    <div ref="scrollBody" class="scroll-body">
+      <BypassToolbar
+        v-model:input="input"
+        :busy="operationBusy"
+        :saving="saving"
+        :active-probe="activeProbe"
+        :seconds="probeSeconds"
+        @probe="probeOnly"
+        @cancel="cancelProbe"
+      >
+        <BypassProbeDialog
+          v-if="report"
+          :report="report"
+          :recorded="recorded"
+          :can-record="canRecord"
+          :busy="operationBusy"
+          :existing="!!existingTarget"
+          :can-configure="canConfigureReport"
+          :configure-count="report.verdict === 'directOk' ? 1 : pendingCount"
+          @close="closeReport"
+          @record="recordCurrent"
+          @configure="configureFromReport"
+          @retry="retryReport"
+        />
+      </BypassToolbar>
 
-    <div v-else-if="loadError" class="rcard empty-state" role="alert">
-      <div class="empty-title">清单加载失败</div>
-      <div class="empty-desc">{{ loadError }}</div>
-      <button class="btn-secondary" type="button" @click="retryLoad">重新加载</button>
-    </div>
-
-    <template v-else>
-      <!-- 概览：可用数打底，出口分布与托管区账目收成细字，批动作住右端 -->
-      <div v-if="showHero" class="hero">
-        <div class="hero-num">
-          <div v-if="targets.length" class="big">
-            <span class="n">{{ okTargets.length }}</span>
-            <span class="of">/ <b>{{ targets.length }}</b> 直连可用</span>
-          </div>
-          <div v-if="egressText || hostsText" class="sub" :class="{ bad: !!status?.hostsError }">
-            <span>{{ egressText }}</span>
-            <span v-if="egressText && hostsText" class="sep">·</span>
-            <span>{{ hostsText }}</span>
-          </div>
-        </div>
-        <div class="hero-acts">
-          <button v-if="pendingCount" class="btn-primary" type="button" :disabled="operationBusy" @click="openApplyPlan()">
-            <AppIcon name="download" :size="14" />
-            {{ awaitingAuth ? '正在配置' : busyPlan ? '正在准备' : `配置直连 ${pendingCount}` }}
-          </button>
-          <button
-            v-if="targets.length"
-            class="btn-secondary"
-            type="button"
-            :disabled="revalidating ? busyApply || stopRequested : operationBusy"
-            :aria-label="revalidating ? '停止检查' : '检查全部'"
-            @click="revalidateAll"
-          >
-            <AppIcon name="refresh" :size="14" />
-            {{ revalidating ? (stopRequested ? '正在停止' : `停止检查 ${revalidating.done}/${revalidating.total}`) : '检查全部' }}
-          </button>
-          <button
-            v-if="targets.length || rollbackBatch"
-            class="btn-secondary hero-more"
-            type="button"
-            title="更多操作"
-            :disabled="operationBusy"
-            @click="openHeroMenu"
-          >
-            <AppIcon name="dots" :size="14" />
-          </button>
-        </div>
+      <div v-if="loading" class="panel loading-panel" aria-hidden="true">
+        <span class="skeleton-block"></span>
+        <span class="skeleton-line w40"></span>
       </div>
 
-      <!-- 需要处理：只有异常才配展开成卡 -->
-      <template v-if="todoTargets.length">
-        <div class="sec-head"><h3>需要处理</h3><span>{{ todoTargets.length }} 项</span></div>
-        <div class="rcard-list">
+      <div v-else-if="loadError" class="panel empty-state" role="alert">
+        <div class="empty-title">清单加载失败</div>
+        <div class="empty-desc">{{ loadError }}</div>
+        <button class="btn-secondary" type="button" @click="retryLoad">重新加载</button>
+      </div>
+
+      <template v-else>
+        <section v-if="todoTargets.length" class="panel" aria-label="待处理">
+          <div class="sec-head"><h3>待处理（{{ todoTargets.length }} 项）</h3><span>探测完成后可写入系统直连路由</span></div>
           <div
             v-for="t in todoTargets"
             :key="t.id"
-            class="rcard bp-card"
+            class="bp-card"
             :class="{ on: openRowId === t.id, probing: busyRowId === t.id }"
           >
-            <div class="rcard-row">
+            <div class="tunnel-flow">
               <button class="card-main" type="button" :aria-expanded="openRowId === t.id" @click="toggleRow(t)">
                 <span class="l1">
-                  <span class="row-host" :title="t.host">{{ hostOf(t) }}</span>
+                  <span class="row-host mono" :title="t.host">{{ hostOf(t) }}</span>
                   <span class="badge" :class="verdictClass(t.verdict)">{{ verdictLabel(t.verdict) }}</span>
                   <span v-for="f in flagsOf(t)" :key="f.label" class="badge" :class="f.cls" :title="f.tip">{{ f.label }}</span>
                 </span>
                 <span class="l2">
                   <span v-if="t.kind === 'cidr'" class="l2-note">按网段路由，无需 DNS 解析</span>
-                  <span v-else-if="t.address !== hostOf(t)" class="mono">{{ t.address || '尚未确认实际地址' }}</span>
+                  <span v-else-if="t.address && t.address !== hostOf(t)" class="mono">{{ t.address }}</span>
+                  <span v-else-if="!t.address" class="l2-note">尚未确认实际地址</span>
                   <span v-if="t.interfaceName">出口 {{ t.interfaceName }}</span>
                   <span v-if="faceNote(t)" class="l2-note">{{ faceNote(t) }}</span>
                 </span>
               </button>
+              <span class="link-wire warn" aria-hidden="true"></span>
+              <span class="node-pill" :class="{ mono: nodeOf(t) }" :title="nodeOf(t)">{{ nodeOf(t) || '出口未确定' }}</span>
               <div class="card-acts">
                 <button class="action-btn" type="button" title="重新探测" :disabled="operationBusy" @click="recheckRow(t)">
                   <AppIcon name="refresh" :size="13" />
                   重新探测
                 </button>
-                <button class="action-btn" type="button" title="更多操作" :disabled="operationBusy" @click="openMenu(t, $event)">
-                  <AppIcon name="dots" :size="13" />
+                <button class="action-btn danger" type="button" title="移出清单" :disabled="operationBusy" @click="askDelete(t, $event.currentTarget as HTMLElement)">
+                  移出
                 </button>
               </div>
             </div>
 
-            <!-- 就地展开：同一颗岛下面接凹底，念库里那句结论，不跑网络 -->
             <div v-if="openRowId === t.id" class="row-card">
               <BypassTargetDetail
                 :target="t"
@@ -714,101 +782,95 @@ watchEffect(() => {
               />
             </div>
           </div>
+        </section>
+
+        <section v-if="okTargets.length" class="panel" aria-label="已配置直连">
+          <div class="sec-head">
+            <h3>已配置直连与可用目标</h3>
+            <span>{{ filter.trim() ? `${okShown.length} / ${okTargets.length}` : `${okTargets.length}` }} 项</span>
+            <span class="sec-when" :title="`上次检查 ${clockOf(lastOkCheck)}`">上次检查 {{ clockOf(lastOkCheck) }}</span>
+            <label class="search-wrap bp-filter">
+              <AppIcon name="search" :size="14" aria-hidden="true" />
+              <input v-model="filter" type="text" spellcheck="false" placeholder="按名称筛选..." aria-label="按名称筛选清单" />
+            </label>
+          </div>
+          <div v-if="okShown.length" class="bp-ok-list">
+            <div v-for="t in okShown" :key="t.id" class="bp-ok-row">
+              <div class="tunnel-flow">
+                <button
+                  class="chip bp-rule-toggle"
+                  type="button"
+                  :disabled="operationBusy"
+                  :title="t.address || t.host"
+                  :aria-expanded="detailId === t.id"
+                  :aria-controls="detailId === t.id ? `bypass-detail-${t.id}` : undefined"
+                  @click="toggleDetail(t, $event.currentTarget as HTMLElement)"
+                >
+                  <span class="bp-ok-identity">
+                    <span class="bp-ok-host mono">{{ hostOf(t) }}</span>
+                    <span class="bp-ok-status"><i class="dot" aria-hidden="true"></i>{{ t.applyState === 'applied' ? '已配置直连' : '直连可用' }}</span>
+                  </span>
+                  <span class="link-wire" aria-hidden="true"></span>
+                  <span class="node-pill" :class="{ mono: nodeOf(t) }" :title="nodeOf(t)">{{ nodeOf(t) || '出口未确定' }}</span>
+                  <span class="bp-ok-toggle">{{ detailId === t.id ? '收起' : '详情' }}</span>
+                </button>
+                <div v-if="detailId !== t.id" class="card-acts">
+                  <button class="action-btn" type="button" aria-label="重测" :disabled="operationBusy" @click="recheckRow(t)">重测</button>
+                  <button class="action-btn danger" type="button" :disabled="operationBusy" @click="askDelete(t, $event.currentTarget as HTMLElement)">移除</button>
+                </div>
+              </div>
+              <BypassChipDialog
+                v-if="detailId === t.id"
+                :id="`bypass-detail-${t.id}`"
+                :target="t"
+                :note="rowNote(t)"
+                :busy="operationBusy"
+                @close="closeDetail(true)"
+                @edit="applyEdit(t, $event)"
+                @recheck="recheckFromDetail(t)"
+                @remove="removeFromDetail(t)"
+                @configure="configureFromDetail(t)"
+              />
+            </div>
+          </div>
+          <p v-else class="bp-nohit">没有与「{{ filter }}」匹配的目标</p>
+        </section>
+
+        <div v-if="!targets.length" class="panel empty-state">
+          <div class="empty-icon"><AppIcon name="navBypass" :size="24" /></div>
+          <div class="empty-title">清单为空</div>
+          <div class="empty-desc bypass-empty-desc">仅桌面版可用。先探测并加入清单，再选择网卡并应用配置。</div>
         </div>
       </template>
 
-      <!-- 直连可用：收成 chip 一行，动作全在详情弹窗里。一条都没有就不占这段头 -->
-      <template v-if="okTargets.length">
-        <div class="sec-head">
-          <h3>直连可用</h3>
-          <span>{{ filter.trim() ? `${okShown.length} / ${okTargets.length}` : `${okTargets.length}` }} 项</span>
-          <span class="sec-when" :title="`上次检查 ${clockOf(lastOkCheck)}`">上次检查 {{ clockOf(lastOkCheck) }}</span>
-          <label class="search-box flat bp-filter">
-            <span class="search-icon"><AppIcon name="search" :size="14" /></span>
-            <input v-model="filter" type="text" spellcheck="false" placeholder="筛选目标" aria-label="按名称筛选清单" />
-          </label>
-        </div>
-        <div v-if="okShown.length" class="chips">
-          <button
-            v-for="t in okShown"
-            :key="t.id"
-            class="chip"
-            type="button"
-            :disabled="operationBusy"
-            :title="`${t.address || t.host} · 点击查看结论`"
-            @click="openDetail(t)"
-          >
-            <i class="dot"></i>
-            <span>{{ hostOf(t) }}</span>
-          </button>
-        </div>
-        <p v-else class="bp-nohit">没有与「{{ filter }}」匹配的目标</p>
-      </template>
+      <p v-if="busyDelete" class="page-note" role="status">正在移除目标并清理配置，请完成可能出现的管理员授权…</p>
+      <p v-if="awaitingAuth" class="page-note" role="status">请完成 Windows 管理员授权…</p>
+      <p v-if="!loading && targets.length" class="page-note">
+        <AppIcon name="info" :size="13" />
+        仅桌面版可用。清单显示上次探测结果。网络变化后请重新检查；使用代理时，还需将目标同步到其直连规则。
+      </p>
 
-      <div v-if="!targets.length" class="rcard empty-state">
-        <div class="empty-icon"><AppIcon name="navBypass" :size="24" /></div>
-        <div class="empty-title">清单为空</div>
-        <div class="empty-desc bypass-empty-desc">先探测并加入清单，再选择网卡并应用配置。探测和加入清单不修改系统。</div>
-      </div>
-    </template>
-
-    <p v-if="busyDelete" class="page-note" role="status">正在移除目标并清理配置，请完成可能出现的管理员授权…</p>
-    <p v-if="!loading && targets.length" class="page-note">
-      <AppIcon name="info" :size="13" />
-      清单显示上次探测结果。网络变化后请重新检查；使用代理时，还需将目标同步到其直连规则。
-    </p>
-
-    <BypassProbeDialog
-      v-if="report"
-      :report="report"
-      :recorded="recorded"
-      :can-record="canRecord"
-      :busy="busyProbe || busyPlan"
-      :existing="!!existingTarget"
-      :can-configure="canConfigureReport"
-      :configure-count="report.verdict === 'directOk' ? 1 : pendingCount"
-      @close="closeReport"
-      @record="recordCurrent"
-      @configure="configureFromReport"
-      @retry="retryReport"
-    />
-
-    <BypassChipDialog
-      v-if="detailTarget"
-      :target="detailTarget"
-      :note="rowNote(detailTarget)"
-      :busy="operationBusy"
-      @close="closeDetail"
-      @edit="applyEdit(detailTarget, $event)"
-      @recheck="recheckFromDetail(detailTarget)"
-      @remove="removeFromDetail(detailTarget)"
-      @configure="configureFromDetail(detailTarget)"
-    />
-
-    <BypassApplyDialogs
-      :plan="plan"
-      :plan-open="planOpen"
-      :busy-plan="busyPlan"
-      :busy="operationBusy"
-      :apply-result="applyResult"
-      :rollback-batch="rollbackBatch"
-      :targets="targets"
-      :allow-cdn="allowCdn"
-      :route-overrides="routeOverrides"
-      @close-plan="closePlan"
-      @close-result="applyResult = null"
-      @apply="runApply"
-      @cdn="toggleCdn"
-      @route="changeRoute"
-      @revert="askRevert"
-    />
-
-    <PopoverMenu v-if="menuId" :anchor="menuAnchor" :width="152" @close="closeMenu">
-      <button class="pop-item danger" type="button" :disabled="operationBusy" @click="deleteFromMenu">
-        <AppIcon name="trash" :size="14" />
-        移出清单
-      </button>
-    </PopoverMenu>
+      <BypassApplyDialogs
+        :plan="plan"
+        :pending-action="pendingAction"
+        :plan-open="planOpen"
+        :busy-plan="busyPlan"
+        :busy="operationBusy"
+        :apply-result="applyResult"
+        :rollback-batch="rollbackBatch"
+        :targets="targets"
+        :allow-cdn="allowCdn"
+        :route-overrides="routeOverrides"
+        @close-plan="closePlan"
+        @cancel-action="cancelAction"
+        @confirm-action="acceptAction"
+        @close-result="applyResult = null"
+        @apply="runApply"
+        @cdn="toggleCdn"
+        @route="changeRoute"
+        @revert="askRevert"
+      />
+    </div>
 
     <PopoverMenu v-if="heroMenuAnchor" :anchor="heroMenuAnchor" :width="160" @close="closeMenu">
       <button v-if="targets.length" class="pop-item" type="button" :disabled="operationBusy" @click="copyTargetList">
@@ -824,158 +886,101 @@ watchEffect(() => {
 </template>
 
 <style scoped>
-.bypass-empty-desc { max-width: 560px; margin-inline: auto; line-height: 1.7; text-wrap: pretty; }
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: normal; }
-.page-note { margin-top: var(--space-4); font-size: var(--text-xs); line-height: 1.6; align-items: flex-start; }
-.page-note :deep(svg) { margin-top: 3px; }
-
-/* ---------- 概览 ---------- */
-.hero {
+.network-direct {
   display: flex;
-  align-items: center;
-  gap: var(--space-5);
-  margin-top: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-card-rest);
-}
-.hero-num { min-width: 0; }
-.big { display: flex; align-items: baseline; gap: 6px; }
-.big .n {
-  font-size: var(--text-3xl);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  color: var(--success);
-}
-.big .of { font-size: var(--text-md); color: var(--text-muted); }
-.big .of b { font-weight: 600; color: var(--text-secondary); }
-.sub {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-.sub .sep { opacity: 0.6; }
-.sub.bad { color: var(--warning); }
-.hero-acts { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); flex-shrink: 0; }
-.hero-acts button { flex-shrink: 0; }
-.hero-more { width: 36px; padding: 0; }
-
-/* ---------- 分区头 ---------- */
-.sec-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-4) 2px var(--space-2);
-}
-.sec-head h3 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--text); }
-.sec-head span { font-size: var(--text-xs); color: var(--text-muted); }
-.sec-head .bp-filter { margin-left: auto; }
-
-/* ---------- 需要处理：一行一颗浮岛，64px 档 ---------- */
-.bp-card.on,
-.bp-card.probing { border-color: var(--border-hover); }
-.bp-card.probing { box-shadow: inset 2px 0 0 var(--accent); }
-.card-main {
   flex: 1;
-  min-width: 0;
-  display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.l1 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.row-host {
-  flex: 0 1 auto;
+  min-height: 0;
   min-width: 0;
-  max-width: 320px;
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
 }
-.l2 {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-.l2 > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l2 .mono { color: var(--text-secondary); flex-shrink: 0; }
-.card-acts { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
+:global(.workspace-main:has(.network-direct) > .workspace-head) { display: none; }
+.stage-bar, .bar-l, .bar-r { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; white-space: nowrap; }
+.stage-bar { min-height: 44px; flex-shrink: 0; justify-content: space-between; padding: 6px 18px; border-bottom: 1px solid var(--border); }
+.stage-title { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+.stage-count, .stage-status { color: var(--text-2); font-size: 12px; }
+.stage-status.bad { color: var(--warn); }
+.bar-r { flex-shrink: 0; }
+.bar-r .btn { height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
+.bar-r .hero-more { width: 26px; padding: 0; }
 
-/* 展开的那一段：同一颗岛里的凹底，靠发丝顶线与卡面分开 */
-.row-card {
-  padding: var(--space-3) 14px var(--space-4);
-  background: var(--sunken);
-  border-top: 1px solid var(--border);
-}
-/* 面板里的卡不是浮岛行，主钮的淡染档要在这一层重给一次 */
-.row-card .action-btn.primary {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--text-brand);
-  font-weight: 600;
-}
-.row-card .action-btn.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  border-color: transparent;
-  color: var(--text-brand);
-}
-.row-card .action-btn.primary:active:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+.scroll-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 16px 18px 28px; gap: 14px; }
+.scroll-body > * { flex-shrink: 0; }
+.loading-panel { display: grid; gap: 8px; padding: 14px 16px; }
+.bypass-empty-desc { max-width: 500px; margin-inline: auto; }
+.page-note { margin: 0; font-size: 12px; line-height: 1.6; align-items: flex-start; }
+.page-note :deep(svg) { flex-shrink: 0; margin-top: 3px; }
+.network-direct :deep(.mono) {
+  font-family: var(--font-mono), "HarmonyOS Sans SC";
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
 }
 
-/* ---------- 直连可用：chip 一行 ---------- */
-.chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 0; }
-.chip {
+.sec-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 14px; border-bottom: 1px solid var(--border); background: var(--head-bg); color: var(--text-3); font-size: 12px; }
+.sec-head h3 { margin: 0; color: var(--ok); font-size: inherit; font-weight: 600; }
+[aria-label="待处理"] .sec-head h3 { color: var(--warn); }
+.sec-when { white-space: nowrap; }
+.bp-filter {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 11px;
-  background: var(--bg-surface);
+  height: 22px;
+  margin-inline-start: auto;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-family: inherit;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: border-color var(--transition), box-shadow var(--transition);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--text-3);
 }
-.chip:hover:not(:disabled) { border-color: var(--border-hover); }
-.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex-shrink: 0; }
-.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.bp-filter { width: 140px; flex-shrink: 0; }
-
-.bp-nohit { margin: var(--space-2) 2px 0; font-size: var(--text-xs); color: var(--text-muted); }
-
-@media (max-width: 920px) {
-  .hero { align-items: flex-start; flex-direction: column; gap: var(--space-3); }
-  .hero-acts { margin-left: 0; }
-  .card-acts .action-btn { padding: 0 8px; }
+.bp-filter:focus-within { border-color: var(--accent); color: var(--text-2); }
+.bp-filter input {
+  width: 120px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: 400 11px/1.5 var(--font-ui);
 }
-@media (max-width: 620px) {
-  .l2 { flex-wrap: wrap; }
-  .card-acts { flex-direction: column; }
+.bp-filter input::placeholder { color: var(--text-muted); opacity: 1; }
+.bp-filter input:focus-visible { outline: none; }
+.bp-nohit { margin: 0; padding: 12px 16px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+
+:is(.bp-card, .bp-ok-row) + :is(.bp-card, .bp-ok-row) { border-top: 1px solid var(--border); }
+.tunnel-flow { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 8px 16px; }
+.tunnel-flow:hover, .tunnel-flow:has([aria-expanded="true"]) { background: var(--hover-bg); }
+.card-main, .bp-ok-row .bp-rule-toggle { display: flex; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; color: var(--text-1); cursor: pointer; }
+.card-main { flex-direction: column; gap: 3px; }
+.l1, .l2 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row-host, .bp-ok-host { font-weight: 600; font-size: 13px; }
+.row-host, .bp-ok-host, .l2 > *, .node-pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.l2 { color: var(--text-2); font-size: 11px; }
+.l2 .mono { flex-shrink: 0; }
+.card-acts { display: flex; align-items: center; flex-shrink: 0; gap: 4px; }
+.card-acts .action-btn { height: 24px; padding-inline: 7px; white-space: nowrap; }
+.bp-card.probing { box-shadow: inset 2px 0 var(--accent); }
+
+.bp-ok-row .bp-rule-toggle { height: auto; align-items: center; gap: 10px; font-family: inherit; }
+.bp-rule-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bp-ok-identity { display: grid; flex: 0 1 160px; gap: 2px; min-width: 0; }
+.bp-ok-status { color: var(--ok); font-size: 11px; white-space: nowrap; }
+.bp-ok-status .dot { display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; border-radius: 50%; background: currentColor; }
+.bp-ok-toggle { flex-shrink: 0; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-2); font-size: 12px; }
+.link-wire { --wire-color: var(--accent); position: relative; flex: 1 1 40px; min-width: 18px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--border-hi), var(--wire-color), var(--border-hi)); }
+.link-wire::after { content: ""; position: absolute; right: 0; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--wire-color); box-shadow: 0 0 8px var(--wire-color); }
+.bp-card .link-wire { flex: 0 1 40px; }
+.link-wire.warn { --wire-color: var(--warn); }
+.node-pill { flex: 0 1 auto; max-width: 40%; padding: 5px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); font-size: 12px; }
+.bp-rule-toggle .node-pill { color: var(--accent); border-color: var(--accent-border); }
+.row-card { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--head-bg); }
+
+@media (max-width: 900px) {
+  .stage-bar, .bar-l, .bar-r { gap: 6px; }
+  .stage-bar { padding-inline: 12px; }
+  .scroll-body { padding-inline: 12px; }
+  .tunnel-flow { gap: 6px; padding-inline: 10px; }
+  .node-pill { padding-inline: 6px; }
 }
 </style>

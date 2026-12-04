@@ -10,6 +10,7 @@ import { formatTokenCount } from '../../../utils/codexUsage'
 import {
   formatHudCost,
   HUD_MOVE_MS,
+  HUD_SKINS,
   type CodexHudMove,
   type CodexHudState,
 } from '../../../utils/codexHud'
@@ -25,6 +26,9 @@ const props = defineProps<{
   /** 生活场景动作：导演按池轮转放，点角色推进一步；只有桌面窗口传 */
   move?: CodexHudMove | ''
 }>()
+
+const emit = defineEmits<{ toggle: []; pet: []; settings: []; hide: [] }>()
+const skinName = computed(() => HUD_SKINS.find(skin => skin.id === props.state.skin)?.name)
 
 const f = (n: number) => n.toFixed(2)
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
@@ -169,7 +173,8 @@ function snail(p: number): string {
 </g></g></g>`
 }
 
-const empty = computed(() => props.state.placeholder !== null)
+const locked = computed(() => props.state.locked === true)
+const empty = computed(() => !locked.value && props.state.placeholder !== null)
 const low = computed(() => !empty.value && props.state.severe)
 const primaryP = computed(() => clamp01((props.state.primary?.percentage ?? 0) / 100))
 const secondaryP = computed(() =>
@@ -177,14 +182,16 @@ const secondaryP = computed(() =>
 )
 
 const charMarkup = computed(() => {
-  const p = primaryP.value
+  const p = locked.value ? 0 : primaryP.value
   const shape = props.state.skin === 'penguin'
     ? penguin(p)
     : props.state.skin === 'snail'
       ? snail(p)
-      : bunny(p, secondaryP.value)
+      : bunny(p, locked.value ? null : secondaryP.value)
   // v-html 在 HTML 里必须自带 svg 根，否则 path 只是惰性节点，什么也不画。
-  return `<svg viewBox="0 0 112 66" xmlns="http://www.w3.org/2000/svg" focusable="false">${shape}</svg>`
+  const sweat = low.value && !locked.value ? '<path class="sweat" d="M96 10c-1 4-5 6-5 9a5 5 0 0 0 10 0c0-3-4-5-5-9z"/>' : ''
+  const sleep = locked.value ? '<path class="sleep" d="M92 12h9l-9 8h9m1-16h6l-6 6h6"/>' : ''
+  return `<svg viewBox="0 0 112 66" xmlns="http://www.w3.org/2000/svg" focusable="false">${shape}${sweat}${sleep}</svg>`
 })
 
 /** 动作名与时长同源：class 决定放哪组 keyframes，--mv-dur 决定它多长。 */
@@ -205,6 +212,7 @@ const secondaryValue = computed(() => {
   return secondary ? `${secondary.percentage}%` : ''
 })
 
+const compactLabel = computed(() => locked.value ? '已锁定' : props.state.primary ? primaryValue.value : '—')
 const promptTone = computed(() => {
   if (props.state.severe) return 'danger'
   if (props.state.stale || props.state.placeholderAlert) return 'warn'
@@ -236,41 +244,113 @@ const costValue = computed(() =>
     :style="motionVars"
     :data-theme="state.theme.base === 'dark' ? 'ink' : 'paper'"
     :data-kind="state.skin"
-    aria-hidden="true"
+    :data-locked="locked || undefined"
+    :aria-hidden="react ? undefined : true"
   >
     <span v-if="pinned" class="pin-mark" title="已固定展开，可在挂件设置中取消"><AppIcon name="pin" :size="12" /></span>
-    <span v-if="promptTone && !expanded" class="status-mark" :class="promptTone" :title="statusMessage">!</span>
-    <div class="tag" v-if="expanded">
-      <div class="hud-row1">
-        <span v-if="promptTone" class="prompt" :class="promptTone" :title="statusMessage">!</span>
-        <template v-if="state.primary">
-          <span class="k">{{ state.primary.label }}</span>
-          <b class="v">{{ primaryValue }}</b>
-          <template v-if="state.secondary">
-            <span class="k week">{{ state.secondary.label }}</span>
-            <b class="v2">{{ secondaryValue }}</b>
+    <span v-if="promptTone && !locked && !expanded" class="status-mark" :class="promptTone" :title="statusMessage">!</span>
+    <div class="hud-panel-content">
+      <div class="hud-compact-reading" :class="{ 'hud-expanded-reading': expanded }">
+        <span class="hud-quota-ring" :style="{ '--quota-angle': `${(locked ? 0 : state.primary?.percentage ?? 0) * 3.6}deg` }"></span>
+        <span>{{ compactLabel }}</span>
+      </div>
+      <div v-if="expanded" class="hud-card-heading">
+        <strong>Codex · {{ skinName }}</strong>
+        <span>{{ locked ? '已锁定 · 打盹中' : low ? '额度偏低 · 建议切号' : state.primary ? '额度充沛 · 运行中' : state.placeholder }}</span>
+      </div>
+      <div v-if="expanded" class="tag" :title="locked ? '点击前往解锁' : '打开 Codex'">
+        <div class="hud-row1">
+          <span v-if="promptTone && !locked" class="prompt" :class="promptTone" :title="statusMessage">!</span>
+          <template v-if="locked"><span class="placeholder hud-locked">Desko 已锁定{{ react ? ' · 点击前往解锁' : '' }}</span></template>
+          <template v-else-if="state.primary">
+            <span class="k">{{ state.primary.label }}</span>
+            <b class="v">{{ primaryValue }}</b>
+            <template v-if="state.secondary">
+              <span class="k week">{{ state.secondary.label }}</span>
+              <b class="v2">{{ secondaryValue }}</b>
+            </template>
+            <i class="caret" :class="promptTone"></i>
           </template>
-          <i class="caret" :class="promptTone"></i>
-        </template>
-        <span v-else class="placeholder">{{ state.placeholder }}</span>
+          <span v-else class="placeholder">{{ state.placeholder }}</span>
+        </div>
+        <div v-if="!locked && state.primary" class="hud-quota-track" aria-hidden="true"><i :style="{ width: `${state.primary.percentage}%` }"></i></div>
+        <div v-if="!locked" class="hud-usage-line">
+        <div class="hud-row2">
+          <b :class="state.today ? 'tok' : 'none'">{{ todayValue }}</b>
+          <span class="unit">tok</span>
+        </div>
+        <div class="hud-row3">
+          <span v-if="statusMessage" class="status-text" :class="promptTone" :title="`${statusMessage}；${costValue}`">{{ statusMessage }}</span>
+          <span v-else class="est">{{ costValue }}</span>
+        </div>
+        </div>
       </div>
-      <div class="hud-row2">
-        <b :class="state.today ? 'tok' : 'none'">{{ todayValue }}</b>
-        <span class="unit">tok</span>
-      </div>
-      <div class="hud-row3">
-        <span v-if="statusMessage" class="status-text" :class="promptTone" :title="`${statusMessage}；${costValue}`">{{ statusMessage }}</span>
-        <span v-else class="est">{{ costValue }}</span>
-        <span class="open" aria-hidden="true">↗</span>
+      <div v-if="expanded && react" class="hud-footer">
+        <button type="button" @pointerdown.stop @click.stop="emit('settings')">挂件设置…</button>
+        <button type="button" @pointerdown.stop @click.stop="emit('hide')">隐藏挂件</button>
       </div>
     </div>
-    <div class="char" v-html="charMarkup" />
+    <div v-if="react && expanded" class="hud-compact-reading hud-previous-reading" aria-hidden="true">
+      <span class="hud-quota-ring" :style="{ '--quota-angle': `${(locked ? 0 : state.primary?.percentage ?? 0) * 3.6}deg` }"></span>
+      <span>{{ compactLabel }}</span>
+    </div>
+    <button v-if="react && !pinned" class="hud-hit hud-toggle" type="button"
+      :aria-label="expanded ? '收起额度挂件' : '展开额度挂件'" :aria-expanded="expanded"
+      @pointerdown.stop @click.stop="emit('toggle')"></button>
+    <div class="hud-character" aria-hidden="true">
+      <div class="char" v-html="charMarkup" />
+    </div>
+    <button v-if="react" class="hud-hit hud-pet-action" type="button" :aria-label="`和${skinName}互动`"
+      @click.stop="$event.detail === 0 && emit('pet')"></button>
   </div>
 </template>
 
 <style scoped>
-.sprite { position: relative; width: 128px; height: 66px; color: var(--text); }
-.sprite.expanded { height: 136px; }
+.sprite {
+  position: relative;
+  width: 132px;
+  height: 58px;
+  color: var(--text);
+  background: var(--stage-bg, var(--panel-bg));
+  border: 1px solid var(--border-hi, var(--border));
+  border-radius: 999px;
+}
+.sprite.expanded { width: 264px; height: 140px; border-radius: 16px; }
+@container (min-width: 200px) {
+  .sprite.react:not(.expanded) {
+    translate: var(--hud-open-x, 0px) var(--hud-open-y, 0px);
+  }
+}
+.hud-panel-content { position: absolute; inset: 0; }
+.hud-compact-reading {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-inline: 0;
+  padding-right: 10px;
+  font: 600 12px var(--font-mono), var(--font-ui);
+  white-space: nowrap;
+}
+.hud-previous-reading { display: none; }
+.hud-expanded-reading { position: absolute; top: 11px; right: 12px; height: 25px; padding: 0; }
+.hud-hit { position: absolute; z-index: 5; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 8px; }
+.hud-hit:focus-visible { outline: 2px solid var(--accent); }
+.hud-toggle { inset: 7px 5px 7px 63px; }
+.expanded .hud-toggle { inset: 5px 6px auto auto; width: 72px; height: 33px; }
+.hud-pet-action { inset: 5px auto auto 5px; width: 54px; height: 40px; }
+.hud-quota-ring {
+  --ring-color: var(--accent);
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring-color) var(--quota-angle), var(--border) 0);
+}
+.sprite.low .hud-quota-ring { --ring-color: var(--danger); }
+.hud-quota-ring::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: var(--stage-bg, var(--panel-bg)); }
 .pin-mark, .status-mark {
   position: absolute; top: 4px; right: 2px; z-index: 4;
   display: grid; place-items: center; width: 18px; height: 18px;
@@ -280,13 +360,17 @@ const costValue = computed(() =>
 .status-mark { left: 2px; right: auto; font-size: 12px; font-weight: 700; }
 .status-mark.danger, .status-text.danger { color: var(--danger); }
 .status-mark.warn, .status-text.warn { color: var(--warning); }
+.hud-character { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .char {
-  position: absolute; left: 50%; top: 0; width: 112px; height: 66px; margin-left: -56px;
-  z-index: 3; pointer-events: none;
+  position: absolute; left: 5px; top: 11px; width: 57px; height: 34px;
   filter: drop-shadow(0 2px 2px rgb(0 0 0 / 14%));
 }
 .sprite[data-theme="ink"] .char { filter: drop-shadow(0 2px 4px rgb(0 0 0 / 45%)); }
-.char :deep(svg) { display: block; width: 112px; height: 66px; overflow: visible; }
+.char :deep(svg) { display: block; width: 57px; height: 34px; overflow: visible; }
+.sprite.expanded .char { top: 7px; }
+.sprite :deep(.sweat) { fill: #3b82f6; }
+.sprite :deep(.sleep) { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-linecap: round; }
+.sprite[data-locked] :deep(.eye-dot) { transform-box: fill-box; transform-origin: center; transform: scaleY(.18); }
 
 .sprite :deep(.ear),
 .sprite :deep(.head),
@@ -406,10 +490,113 @@ const costValue = computed(() =>
   transform-box: fill-box; transform-origin: 50% 100%;
   animation: hud-sway 3.8s ease-in-out infinite;
 }
-/* 触发式：展开那一下小跳。面板本身仍不滑入、不淡入；点角色的回应是演下一手。 */
+.sprite.idle:not(.mv-flap, .mv-waddle, .mv-peek, .mv-doze) :deep(.flip-l),
+.sprite.idle:not(.mv-flap, .mv-waddle, .mv-peek, .mv-doze) :deep(.flip-r),
+.sprite.idle:not(.mv-stretch, .mv-tangle, .mv-tuck, .mv-doze) :deep(.stalk-l),
+.sprite.idle:not(.mv-stretch, .mv-tangle, .mv-tuck, .mv-doze) :deep(.stalk-r) { animation: hud-sway 2.8s ease-in-out infinite; }
+.sprite.idle :deep(.flip-r), .sprite.idle :deep(.stalk-r) { animation-delay: -1.4s; }
+.sprite.idle[data-locked] :deep(.eyes) { animation: none; }
+.sprite:is(.mv-bounce, .mv-wiggle, .mv-spin) .char { transform-origin: center bottom; animation: var(--pet-animation) var(--mv-dur) ease-in-out; }
+.sprite.mv-bounce { --pet-animation: hud-click-hop; }
+.sprite.mv-wiggle { --pet-animation: hud-click-wiggle; }
+.sprite.mv-spin { --pet-animation: hud-click-spin; }
+@keyframes hud-click-hop { 40% { transform: translateY(-7px) scale(1.08); } 70% { transform: translateY(1px) scale(.96); } }
+@keyframes hud-click-wiggle { 25% { transform: rotate(-14deg); } 55% { transform: rotate(12deg); } 80% { transform: rotate(-6deg); } }
+@keyframes hud-click-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .sprite.idle :deep(.flip-l), .sprite.idle :deep(.flip-r),
+  .sprite.idle :deep(.stalk-l), .sprite.idle :deep(.stalk-r),
+  .sprite:is(.mv-bounce, .mv-wiggle, .mv-spin) .char { animation: none !important; }
+}
 .sprite.react.expanded :deep(.act) {
   transform-box: fill-box; transform-origin: 50% 100%;
-  animation: hud-hop .62s ease-out;
+  animation: hud-hop .62s ease-out var(--hud-open-duration, 0ms);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sprite.react.expanded {
+    --hud-open-duration: 240ms;
+    --hud-open-timing: var(--hud-open-duration) cubic-bezier(.25, .65, .35, 1);
+    isolation: isolate;
+    background: transparent;
+    border-color: transparent;
+  }
+  .sprite.react.expanded::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--stage-bg, var(--panel-bg));
+    border: 1px solid var(--border-hi, var(--border));
+    animation: hud-panel-open var(--hud-open-timing) both;
+  }
+  .sprite.react.expanded .hud-previous-reading {
+    display: flex;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 130px;
+    height: 56px;
+    pointer-events: none;
+    animation:
+      hud-open-offset var(--hud-open-timing) both,
+      hud-compact-out 85ms ease-in 15ms both;
+  }
+  .sprite.react.expanded .hud-character {
+    animation: hud-character-in 90ms ease-out var(--hud-open-duration) both;
+  }
+  .sprite.react.expanded .hud-panel-content {
+    animation: hud-panel-clip var(--hud-open-timing) both;
+  }
+  .sprite.react.expanded .hud-card-heading strong {
+    animation: hud-details-in 120ms ease-out var(--hud-heading-delay, 45ms) both;
+  }
+  .sprite.react.expanded .hud-card-heading > span {
+    animation: hud-details-in 130ms ease-out 110ms both;
+  }
+  .sprite.react.expanded .hud-expanded-reading {
+    animation: hud-details-in 110ms ease-out 130ms both;
+  }
+  .sprite.react.expanded :is(.tag, .hud-footer) {
+    animation: hud-details-in 120ms ease-out 120ms both;
+  }
+}
+@keyframes hud-panel-open {
+  from {
+    inset:
+      calc(var(--hud-open-y, 0px) - 1px)
+      calc(100% - 131px - var(--hud-open-x, 0px))
+      calc(100% - 57px - var(--hud-open-y, 0px))
+      calc(var(--hud-open-x, 0px) - 1px);
+    border-radius: 29px;
+  }
+  to { inset: -1px; border-radius: 16px; }
+}
+@keyframes hud-panel-clip {
+  from {
+    clip-path: inset(
+      var(--hud-open-y, 0px)
+      calc(100% - 130px - var(--hud-open-x, 0px))
+      calc(100% - 56px - var(--hud-open-y, 0px))
+      var(--hud-open-x, 0px)
+      round 28px
+    );
+  }
+  to { clip-path: inset(0 round 15px); }
+}
+@keyframes hud-open-offset {
+  from { translate: var(--hud-open-x, 0px) var(--hud-open-y, 0px); }
+}
+@keyframes hud-character-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes hud-compact-out {
+  to { opacity: 0; }
+}
+@keyframes hud-details-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ── 招牌动作的槽位 ───────────────────────────────────────────────
@@ -850,35 +1037,36 @@ const costValue = computed(() =>
   .sprite.idle :deep(.ear-r),
   .sprite.idle :deep(.ear-flick),
   .sprite.idle :deep(.antennae),
-  .sprite.react :deep(.act),
+  .sprite.react.expanded :deep(.act),
   .sprite.react :deep(.eyes) { animation: none; }
   /* 招牌动作与打盹不用管：JS 那道闸门在 reduce 下根本不会挂 mv-* 的 class。 */
 }
 
-.tag {
-  position: absolute; left: 50%; top: 62px; width: 128px; height: 74px; margin-left: -64px;
-  padding: 8px;
-  background: var(--panel-bg); border: 1px solid var(--border); border-radius: 4px;
-  box-shadow: 0 8px 16px -16px rgb(0 0 0 / 50%), 0 1px 1px -1px rgb(0 0 0 / 10%);
-  white-space: nowrap; z-index: 2;
-}
-.sprite[data-theme="ink"] .tag {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 10px 20px -16px rgb(0 0 0 / 95%);
-}
-.hud-row1 { display: flex; align-items: baseline; justify-content: center; gap: 4px; height: 18px; }
+.tag { position: absolute; inset: 46px 13px 28px; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-block: 7px; border-top: 1px solid var(--border); white-space: nowrap; }
+.hud-card-heading { position: absolute; inset: 8px 82px auto 62px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.hud-card-heading > span { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-mark { right: 6px; top: 1px; width: 13px; height: 13px; }
+.hud-row1 { display: flex; align-items: baseline; gap: 4px; }
+.hud-quota-track { height: 5px; flex-shrink: 0; overflow: hidden; border-radius: 99px; background: var(--track-bg); }
+.hud-quota-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.low .hud-quota-track i { background: var(--danger); }
+.hud-usage-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.hud-footer { position: absolute; bottom: 4px; left: 13px; right: 13px; display: flex; justify-content: space-between; gap: 6px; border-top: 1px solid var(--border); }
+.hud-footer button { border: 0; padding: 3px 1px; background: transparent; color: var(--text-2); font: 11px var(--font-ui); cursor: pointer; }
+.hud-footer button:hover { color: var(--accent); }
 .prompt {
-  font-family: var(--font-mono); font-size: 11px; font-weight: 700; line-height: 1; color: var(--accent);
+  font-family: var(--font-mono), var(--font-ui); font-size: 11px; font-weight: 700; line-height: 1; color: var(--accent);
 }
 .prompt.danger { color: var(--danger); }
 .prompt.warn { color: var(--warning); }
 .hud-row1 .k { font-size: 11px; line-height: 1; color: var(--text-secondary); }
 .hud-row1 .v {
-  font-family: var(--font-mono); font-size: 16px; font-weight: 600; line-height: 1;
+  font-family: var(--font-mono), var(--font-ui); font-size: 16px; font-weight: 600; line-height: 1;
   letter-spacing: -.02em; color: var(--text);
 }
 .hud-row1 .week { margin-left: 4px; }
 .hud-row1 .v2 {
-  font-family: var(--font-mono); font-size: 12px; font-weight: 600; line-height: 1;
+  font-family: var(--font-mono), var(--font-ui); font-size: 12px; font-weight: 600; line-height: 1;
   letter-spacing: -.01em; color: var(--text);
 }
 .hud-row1 .placeholder {
@@ -888,27 +1076,24 @@ const costValue = computed(() =>
 .caret { align-self: center; width: 2px; height: 11px; margin-left: 1px; background: var(--accent); opacity: .85; }
 .caret.danger { background: var(--danger); }
 .caret.warn { background: var(--warning); }
-/* 三行都是居中读数：单位与 ↗ 贴住自己的数字，不拿 margin-left:auto 撑到右缘——
-   真实值（`9.76亿`）比 mock 短得多，撑开就是三行中间一片空洞。 */
 .hud-row2 {
-  margin-top: 6px; display: flex; align-items: baseline; justify-content: center; gap: 3px; height: 15px;
+  display: flex; align-items: baseline; gap: 3px; height: 15px;
   font-size: 11px; line-height: 1; color: var(--text-secondary);
 }
 .hud-row2 .tok {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text);
+  font-family: var(--font-mono), var(--font-ui); font-size: 13px; font-weight: 600; color: var(--text);
 }
-.hud-row2 .unit { font-family: var(--font-mono); font-size: 10px; color: var(--text-secondary); }
-.hud-row2 .none { font-family: var(--font-mono); font-size: 13px; color: var(--text-secondary); }
+.hud-row2 .unit { font-family: var(--font-mono), var(--font-ui); font-size: 10px; color: var(--text-secondary); }
+.hud-row2 .none { font-family: var(--font-mono), var(--font-ui); font-size: 13px; color: var(--text-secondary); }
 .hud-row3 {
-  margin-top: 4px; display: flex; align-items: baseline; justify-content: center; gap: 4px; height: 13px;
+  min-width: 0; display: flex; align-items: baseline; gap: 4px; height: 13px;
   font-size: 11px; line-height: 1; color: var(--text-secondary);
 }
 .hud-row3 .est {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+  font-family: var(--font-mono), var(--font-ui); font-size: 12px; font-weight: 600;
   color: var(--text);
 }
 .status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
-.hud-row3 .open { font-size: 11px; line-height: 1; color: var(--accent); }
 </style>

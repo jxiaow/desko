@@ -20,9 +20,11 @@ export function safeLink(value: string): boolean {
 export function safeImage(value: string): boolean {
   const url = value.trim()
   if (!url || /[\u0000-\u001f\u007f]/.test(url)) return false
-  if (/^attachments\/[^/\\]+$/i.test(url)) {
+  const attachment = url.match(/^attachments\/([^/\\]+)$/i)
+    ?? url.match(/^\/api\/attachments\/([^/\\?#]+)$/i)
+  if (attachment) {
     try {
-      const name = decodeURIComponent(url.slice('attachments/'.length))
+      const name = decodeURIComponent(attachment[1])
       return name !== '.' && name !== '..' && !/[\\/\u0000-\u001f\u007f]/.test(name)
     } catch { return false }
   }
@@ -82,6 +84,12 @@ function clean(node: Node): void {
     } else if (tag === 'code') {
       const className = get('class')
       if (className && /^language-[a-z\d_-]+$/i.test(className)) element.setAttribute('class', className)
+    } else if (tag === 'span' && get('data-note-file') != null) {
+      const src = get('src')
+      if (src?.startsWith('attachments/') && safeImage(src)) {
+        element.setAttribute('data-note-file', '')
+        element.setAttribute('src', src)
+      }
     } else if (tag === 'span' && get('class') === 'tag-inline') {
       element.setAttribute('class', 'tag-inline')
       const dataTag = get('data-tag')

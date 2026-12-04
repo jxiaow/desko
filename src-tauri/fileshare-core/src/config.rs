@@ -29,7 +29,7 @@ pub struct ShareConfig {
     /// 只有 Host 命中其中某个 hostname 的请求才受它管，局域网侧行为一律不变。
     #[serde(default)]
     pub public: Vec<PublicPolicy>,
-    /// 主题戳：desko 主程序换外观时写，本进程只读，四值直接挂上网页的 `<html>`。
+    /// 主题戳：desko 主程序换外观时写，本进程只读，网页以 base 决定初始深浅色。
     /// 单独四个键而不是一个对象——落盘形态与其余字段平铺一致，读侧不用再多一层 Option。
     /// 值不在词表里就整戳作废，见 [`ThemeStamp::normalize`]。
     pub theme: String,
@@ -51,11 +51,8 @@ pub struct PublicPolicy {
     pub read_only: bool,
 }
 
-/// 网页 `<html>` 上那四个外观属性。词表来自生成的 theme_values（与 tokens.css 同源），
-/// 也就是"被接受"严格等价于"复制过来的令牌里真有这一块"。
-/// 四值是 desko 那张 `<html>` 的拓印：读侧只查词表，不替它重新推导极性。
-/// 默认档纸·浅·群青·无氛围同时也是公网面的固定外观——本机换了什么颜色，
-/// 不该顺着 Host 头泄给公网访客。
+/// 桌面端主题配置的兼容格式，词表来自生成的 theme_values。
+/// 独立网页使用原型的色板，局域网初始深浅色由 base 决定，公网初始使用浅色。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeStamp {
     pub theme: &'static str,

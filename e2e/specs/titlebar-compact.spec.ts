@@ -2,10 +2,10 @@ import { test, expect, type Page } from '@playwright/test'
 import { bootUnlocked, e2e, openNoteRead, tipButton } from '../helpers'
 
 async function expectToolbarFits(page: Page) {
-  // 页级动作住内容区页头，全屏首栏寄在标题栏那一行：两处的可用性分开验。
+  // 页级动作和全屏首栏均在工作台：两处的可用性分开验。
   await expect.poll(() => page.locator('#workspace-page-toolbar').evaluate(toolbar => {
     const bounds = toolbar.getBoundingClientRect()
-    const fields = toolbar.querySelectorAll<HTMLElement>('.cx-header-tabs > button, .search-box, .page-actions > button, .session-search-mode, .usage-ranges, .page-bar > .chip')
+    const fields = toolbar.querySelectorAll<HTMLElement>('.cx-header-tabs > button, .files-stage-bar .search-wrap, .files-stage-bar .btn, .search-box, .page-actions > button, .session-search-mode, .usage-ranges, .page-bar > .chip')
     const issues = [...fields].filter(element => element.getClientRects().length).flatMap(element => {
       const rect = element.getBoundingClientRect()
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -16,14 +16,15 @@ async function expectToolbarFits(page: Page) {
     if (search?.getClientRects().length && search.getBoundingClientRect().width < 80) issues.push('搜索输入区域不足 80px')
     return issues
   })).toEqual([])
-  await expect.poll(() => page.locator('#workspace-fs-slot').evaluate(slot => {
+  const fullscreen = page.locator('.workspace-surface > .fs > .fs-head')
+  if (!await fullscreen.count()) return
+  await expect.poll(() => fullscreen.evaluate(slot => {
     const bounds = slot.getBoundingClientRect()
-    const controls = document.querySelector('.titlebar-buttons')!.getBoundingClientRect()
     const fields = slot.querySelectorAll<HTMLElement>('button')
     return [...fields].filter(element => element.getClientRects().length).flatMap(element => {
       const rect = element.getBoundingClientRect()
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-      const fits = rect.x >= bounds.x && rect.right <= Math.min(bounds.right, controls.x - 11) + 0.5 && rect.y >= bounds.y - 0.5 && rect.bottom <= bounds.bottom + 0.5
+      const fits = rect.x >= bounds.x && rect.right <= bounds.right + 0.5 && rect.y >= bounds.y - 0.5 && rect.bottom <= bounds.bottom + 0.5
       return fits && hit && element.contains(hit) ? [] : [element.getAttribute('aria-label') || element.textContent?.trim() || element.className]
     })
   })).toEqual([])
@@ -52,6 +53,7 @@ for (const theme of ['paper', 'ink']) {
       notePassphrase: 'notes-passphrase',
       entries: [{ name: '布局检查', password: 'demo' }],
       fileShortcuts: [{ name: '布局检查', path: 'C:/demo', shortcut_type: 'folder' }],
+      mfaTokens: [{ issuer: 'Test', label: 'mock-account', secret: 'JBSWY3DPEHPK3PXP' }],
       codex: {
         accounts: [{ email: 'demo@example.invalid', current: true }],
         sessions: [{ sessionId: 'layout', title: '布局检查', cwd: 'C:/demo' }],
@@ -74,27 +76,34 @@ for (const theme of ['paper', 'ink']) {
     await expect(page.locator('.backup-badge')).toBeVisible()
     await expect(page.locator('.web-running')).toBeVisible()
 
-    for (const [route, label] of [['notes', '小记'], ['entries', '网址收藏'], ['files', '文件快捷'], ['mfa', '验证码'], ['codex', 'Codex'], ['fileshare', '局域网传输'], ['tunnel', '内网穿透']]) {
+    for (const [route, label] of [['notes', '笔记'], ['entries', '网址收藏'], ['files', '文件快捷'], ['mfa', '验证码'], ['codex', 'Codex'], ['fileshare', '局域网传输'], ['tunnel', '内网穿透']]) {
       await page.locator(`a.nav-item[href="/${route}"]`).click()
-      await expect(page.locator('.titlebar-crumb')).toHaveText(label)
-      await expect(page.locator('#workspace-page-toolbar > *').first()).toBeVisible()
+      await expect(page.locator(route === 'files' ? '.files-stage-bar .stage-title' : '.workspace-page-title')).toHaveText(label)
+      if (route === 'fileshare') {
+        await expect(page.getByRole('button', { name: '共享设置', exact: true })).toBeVisible()
+      } else if (route === 'tunnel') {
+        await expect(page.getByRole('button', { name: '接入配置', exact: true })).toBeVisible()
+      } else {
+        await expect(page.locator(route === 'files' ? '.files-stage-bar' : '#workspace-page-toolbar > *').first()).toBeVisible()
+      }
       await expectToolbarFits(page)
       if (route === 'notes' || route === 'entries') {
         // 最小窗口这一排要同时装视图页签、搜索和徽标带来的动作钮：搜索框先收到 200px，
         // 「Ctrl K」字样随之让位（加速键照用），视图页签仍要整排可见。
         await expect(page.locator('#workspace-page-toolbar .search-kbd')).toBeHidden()
-        await expect(page.locator('.workspace-workbar')).toBeVisible()
+        if (route === 'notes') await expect(page.locator('.workspace-workbar')).toBeVisible()
+        else await expect(page.getByRole('button', { name: '收藏分类', exact: true })).toBeVisible()
         await expectToolbarFits(page)
       }
       if (route === 'notes') {
         await openNoteRead(page.locator('.memo'))
-        const header = page.locator('#workspace-fs-slot > .fs-head')
+        const header = page.locator('.workspace-surface > .fs > .fs-head')
         await expect(header).toBeVisible()
         await expectToolbarFits(page)
         await header.getByRole('button', { name: '编辑', exact: true }).click()
         await expectToolbarFits(page)
         await header.getByRole('button', { name: /退出全屏/ }).click()
-        await expect(page.locator('.fs')).toHaveCount(0)
+        await expect(page.locator('.workspace-surface > .fs')).toHaveCount(0)
       }
       if (route === 'codex') {
         const views = page.getByRole('navigation', { name: 'Codex 视图' })
@@ -107,11 +116,10 @@ for (const theme of ['paper', 'ink']) {
           await views.getByRole('button', { name: view, exact: true }).click()
           await expect(views.getByRole('button', { name: view, exact: true })).toHaveAttribute('aria-pressed', 'true')
           await expectToolbarFits(page)
-          // 页头只有一排：当前视图的搜索与统计窗口都跟页签同排。
-          // 本用例只有一颗账号与一条会话，账号页／会话页的搜索整颗收起，页头不会因此变高。
-          await expect(page.locator('#codex-view-filters')).toHaveCount(0)
-          await expect(page.locator('#workspace-page-toolbar .search-box, #workspace-page-toolbar .session-search-mode')).toHaveCount(0)
-          const ranges = page.locator('#workspace-page-toolbar .usage-ranges')
+          await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(view === '账号' || view === '会话' ? 1 : 0)
+          await expect(page.locator('#workspace-page-toolbar .session-search-mode')).toHaveCount(view === '会话' ? 1 : 0)
+          await expect(page.locator('#workspace-page-toolbar .usage-ranges')).toHaveCount(0)
+          const ranges = page.locator('.usg-view .usage-ranges')
           if (view === '用量') await expect(ranges).toBeVisible()
           else await expect(ranges).toHaveCount(0)
         }
@@ -122,19 +130,15 @@ for (const theme of ['paper', 'ink']) {
     }
 
     await page.locator('a.nav-item[href="/files"]').click()
-    await expect(page.locator('.titlebar-crumb')).toHaveText('文件快捷')
+    await expect(page.locator('.files-stage-bar .stage-title')).toHaveText('文件快捷')
     for (const width of [1040, 1280, 800]) {
       await page.setViewportSize({ width, height: 600 })
       await expectToolbarFits(page)
       if (width >= 1040) {
         await expect(page.locator('#workspace-page-toolbar .search-kbd')).toBeVisible()
-        // 页头带 768 时搜索框钉在 240 档（放不下由左轴那组吸收，不回头压搜索）。
-        // 搜索框的宽由页头带的容器查询档位定，而 .search-box 吃全局 `transition: all`：
-        // 刚改完视口就量，读到的是档位切换过渡途中的值（800→1040 实测在 200~240 之间飘）。
-        // 所以量到连续两帧同值才算落定。
-        const searchWidth = await settledWidth(page, '#workspace-page-toolbar .search-box')
-        expect(searchWidth).toBeGreaterThanOrEqual(240)
-        expect(searchWidth).toBeLessThanOrEqual(360)
+        const searchWidth = await settledWidth(page, '.files-stage-bar .search-wrap')
+        expect(searchWidth).toBeGreaterThan(138)
+        expect(searchWidth).toBeLessThan(240)
       }
     }
     const dragCount = await e2e.count(page, 'window:startDragging')

@@ -3,85 +3,98 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>访问验证 · Desko</title>
+  <title>访问验证 · Desko 共享</title>
+  <script>%%APPEARANCE%%</script>
   <style>
-/* 主题令牌由 scripts/gen-fileshare-assets.mjs 从 App 生成。
-   页面沿用主题颜色，单独定义浏览器口令页的布局和字号层级。 */
 %%TOKENS%%
+%%CHROME%%
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
-@font-face { font-family: 'HarmonyOS Sans SC'; src: url('/fonts/app.woff2') format('woff2-variations'); font-weight: 40 900; font-style: normal; font-display: swap; }
-:root { --lan-font: 'HarmonyOS Sans SC', 'Segoe UI', sans-serif; --lan-line: color-mix(in srgb, var(--text) 10%, var(--panel-bg)); }
-html { height: 100%; }
-body { min-height: 100%; font: 14px/1.6 var(--lan-font); background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
-a { color: inherit; text-decoration: none; }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-svg { display: block; flex-shrink: 0; }
-[hidden] { display: none !important; }
-:where(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.pagebar { width: min(calc(100% - 64px), 1120px); margin-inline: auto; min-height: 76px; display: flex; align-items: center; }
-.wordmark { display: inline-flex; align-items: center; gap: 9px; font-size: 21px; font-weight: 650; letter-spacing: -.04em; }
-.stage { min-height: calc(100svh - 152px); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 32px 24px; }
-.card { width: 420px; max-width: 100%; min-width: 0; padding: 32px; background: var(--panel-bg); border: 1px solid var(--lan-line); border-radius: 8px; }
-.tile { color: var(--text-secondary); margin-bottom: 20px; }
-h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -.03em; }
-.description { margin-top: 12px; color: var(--text-secondary); font-size: 14px; }
-form { margin-top: 28px; }
-.field-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
-.field { position: relative; width: 100%; height: 48px; display: flex; align-items: center; }
-.field-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); pointer-events: none; }
-.field input { width: 100%; height: 100%; padding: 0 52px 0 40px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--panel-bg); color: var(--text); font: 16px var(--lan-font); outline: none; }
-.field input::placeholder { color: var(--text-secondary); }
-.field input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
-.field input::-ms-reveal, .field input::-ms-clear { display: none; }
-.reveal { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 6px; color: var(--text-secondary); }
-.reveal:hover { color: var(--text); background: var(--bg); }
-.reveal .off { display: none; }
-.field.shown .on { display: none; }
+.login-stage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 32px 14px;
+  background: radial-gradient(circle at 50% 18%, var(--accent-soft) 0%, transparent 55%);
+}
+.login-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 28px 24px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.login-card > .brand-mark { width: 42px; height: 42px; border-radius: 11px; font-size: 19px; }
+h1 { font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
+.description { margin-top: 4px; color: var(--text-2); font-size: 12px; }
+form { width: 100%; display: grid; gap: 10px; margin-top: 4px; }
+.field { position: relative; display: flex; align-items: center; }
+.field input {
+  width: 100%;
+  height: 36px;
+  padding: 0 36px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--input-bg);
+  font-size: 12.5px;
+}
+.field input:focus { outline: none; border-color: var(--accent); }
+.field input::-ms-reveal { display: none; }
+.reveal { position: absolute; right: 6px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
+.reveal:hover { color: var(--text-1); background: var(--hover-bg); }
+.reveal .off, .field.shown .on { display: none; }
 .field.shown .off { display: block; }
-.go { width: 100%; height: 44px; border-radius: 6px; background: var(--accent); color: var(--accent-on); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; transition: background-color var(--transition); }
-.go:hover { background: var(--accent-hover); }
-.go:active { background: var(--accent-active); }
-.err-slot { min-height: 32px; padding-top: 6px; font-size: 13px; color: var(--danger); }
-.note { margin-top: 20px; color: var(--text-secondary); font-size: 12px; }
-@media (max-width: 600px) { .pagebar { width: calc(100% - 32px); min-height: 64px; } .stage { padding: 24px 16px; min-height: calc(100svh - 128px); } .card { padding: 24px; } h1 { font-size: 22px; } }
-@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+.go { width: 100%; height: 34px; border-radius: 9px; font-size: 12.5px; }
+.err-slot:empty { display: none; }
+.err-slot { color: var(--danger); font-size: 12px; }
+.login-meta { color: var(--text-3); font-size: 10.5px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .field input { font-size: 16px; } }
   </style>
 </head>
 <body>
-  <header class="pagebar"><a class="wordmark" href="/" aria-label="Desko 共享文件首页">%%I:navLan:24%%desko</a></header>
-  <main class="stage">
-    <div class="card">
-      <div class="tile">%%I:lock:26%%</div>
-      <h1>局域网传输</h1>
-      <p class="description">输入访问口令，连接这台电脑的共享文件。</p>
+  <header class="stage-bar">
+    <div class="bar-l">
+      <a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true">D</span><span class="stage-title">Desko 共享</span></a>
+      <span class="connection chip"><span class="dot" aria-hidden="true"></span><span class="sr-only">在线</span><span class="connection-address mono" id="connection-address"></span></span>
+    </div>
+    <div class="bar-r"><button class="btn btn-ghost" id="theme-toggle" type="button">深/浅色</button></div>
+  </header>
+  <main class="login-stage">
+    <div class="panel login-card">
+      <div class="brand-mark" aria-hidden="true">D</div>
+      <div>
+        <h1>连接到 Desko 共享</h1>
+        <p class="description">独立访问口令与 Desko 主密码分离</p>
+      </div>
       <form method="post" action="/login">
         <input type="hidden" name="next" value="%%NEXT%%">
-        <label class="field-label" for="pw">访问口令</label>
+        <label class="sr-only" for="pw">访问口令</label>
         <div class="field" id="field">
-          <span class="field-icon">%%I:lock:16%%</span>
-          <input type="password" id="pw" name="password" placeholder="访问口令"
-                 autocomplete="current-password" autofocus required>
-          <button class="reveal" type="button" id="reveal" aria-label="显示口令" aria-pressed="false">
-            <span class="on">%%I:eye:15%%</span><span class="off">%%I:eyeOff:15%%</span>
+          <input type="password" id="pw" name="password" placeholder="输入共享访问口令…" autocomplete="current-password" required>
+          <button class="reveal" type="button" id="reveal" aria-label="显示口令" title="显示口令">
+            <span class="on">%%I:eye:14%%</span><span class="off">%%I:eyeOff:14%%</span>
           </button>
         </div>
-        <div role="alert"><div class="err-slot">%%ERROR%%</div></div>
-        <button class="go" type="submit">进入共享文件%%I:arrowRight:16%%</button>
+        <div class="err-slot" role="alert">%%ERROR%%</div>
+        <button class="btn btn-primary go" type="submit">验证并进入</button>
       </form>
-      <p class="note">口令只在 desko 的「局域网传输」设置里改</p>
+      <p class="login-meta mono">%%CONNECTION%%</p>
     </div>
   </main>
   <script>
     (function () {
       var field = document.getElementById('field');
       var pw = document.getElementById('pw');
-      var btn = document.getElementById('reveal');
-      btn.addEventListener('click', function () {
+      var button = document.getElementById('reveal');
+      button.addEventListener('click', function () {
         var shown = field.classList.toggle('shown');
         pw.type = shown ? 'text' : 'password';
-        btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
-        btn.setAttribute('aria-label', shown ? '隐藏口令' : '显示口令');
+        var label = shown ? '隐藏口令' : '显示口令';
+        button.setAttribute('aria-label', label);
+        button.title = label;
         pw.focus();
       });
     })();

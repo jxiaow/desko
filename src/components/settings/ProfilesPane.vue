@@ -7,6 +7,7 @@ import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
 import { useNotesStore } from '../../stores/notes'
 import { htmlHasContent } from '../../utils/format'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import AppIcon from '../shared/AppIcon.vue'
 
@@ -34,7 +35,9 @@ const dlg = ref<{ show: boolean; mode: 'create' | 'rename'; id: string; name: st
   show: false, mode: 'create', id: '', name: '', ns: '',
 })
 const dlgErr = ref('')
-const closeDlg = () => { dlg.value.show = false; dlgErr.value = '' }
+const dialog = ref<HTMLElement | null>(null)
+const { trapFocus } = useDialogFocus(dialog, { when: () => dlg.value.show, initialFocus: 'input' })
+const closeDlg = () => { if (!busy.value) dlg.value.show = false }
 useEscapeClose(closeDlg, () => dlg.value.show)
 
 const openCreate = () => {
@@ -47,6 +50,7 @@ const openRename = (p: Profile) => {
 }
 
 const submitDlg = async () => {
+  if (busy.value) return
   dlgErr.value = ''
   const name = dlg.value.name.trim()
   if (!name) { dlgErr.value = '请输入档案名'; return }
@@ -59,7 +63,7 @@ const submitDlg = async () => {
       await profilesApi.rename(dlg.value.id, name)
       toastStore.showToast('已重命名')
     }
-    closeDlg()
+    dlg.value.show = false
     await refresh()
   } catch (e) {
     dlgErr.value = errText(e)
@@ -114,14 +118,18 @@ const doSwitch = (p: Profile) => {
 
 <template>
   <div class="profiles-pane">
-    <p class="pane-hint">档案之间的数据与云同步相互独立，切换时会重启应用。</p>
-
-    <div class="plist">
+    <div class="profiles-head">
+      <p class="pane-hint">档案之间的数据与云同步相互独立，切换时会重启应用。</p>
+      <button class="btn btn-primary add-row" type="button" :disabled="busy || !!switching" @click="openCreate">
+        <AppIcon name="plus" :size="14" />新建档案
+      </button>
+    </div>
+    <div class="panel plist">
       <div v-for="p in profiles" :key="p.id" class="prow">
         <div class="pinfo">
           <div class="pname-line">
             <span class="pname">{{ p.name }}</span>
-            <span v-if="p.isActive" class="badge own">使用中</span>
+            <span v-if="p.isActive" class="chip active">使用中</span>
           </div>
           <div class="pns">云目录 <code>{{ p.cloudBase }}</code></div>
         </div>
@@ -152,23 +160,19 @@ const doSwitch = (p: Profile) => {
         </div>
       </div>
 
-      <button class="add-row" :disabled="busy || !!switching" @click="openCreate">
-        <AppIcon name="plus" :size="14" />
-        新建档案
-      </button>
     </div>
 
     <!-- 新建 / 重命名弹窗 -->
     <Transition name="dialog">
-      <div v-if="dlg.show" class="dialog-overlay pane-overlay">
-        <div class="dialog dialog-sm" role="dialog" aria-modal="true" :aria-label="dlg.mode === 'create' ? '新建档案' : '重命名档案'">
+      <div v-if="dlg.show" class="dialog-overlay settings-overlay pane-overlay">
+        <div ref="dialog" class="dialog modal" role="dialog" aria-modal="true" tabindex="-1" @keydown.tab.stop="trapFocus" :aria-label="dlg.mode === 'create' ? '新建档案' : '重命名档案'">
           <div class="dialog-header">
             <h3>{{ dlg.mode === 'create' ? '新建档案' : '重命名档案' }}</h3>
-            <button class="dialog-close" title="关闭" @click="closeDlg">
+            <button class="dialog-close" title="关闭" :disabled="busy" @click="closeDlg">
               <AppIcon name="x" :size="16" />
             </button>
           </div>
-          <div class="dialog-body">
+          <div class="dialog-body modal-body">
             <div class="form-group">
               <label>档案名</label>
               <input v-model="dlg.name" type="text" placeholder="如：工作" maxlength="32" @keyup.enter="submitDlg" />
@@ -180,9 +184,9 @@ const doSwitch = (p: Profile) => {
             </div>
             <p v-if="dlgErr" class="dialog-err">{{ dlgErr }}</p>
           </div>
-          <div class="dialog-footer">
-            <button class="btn-secondary" @click="closeDlg">取消</button>
-            <button class="btn-primary" :disabled="busy" @click="submitDlg">
+          <div class="dialog-footer modal-foot">
+            <button class="btn btn-secondary btn-ghost" :disabled="busy" @click="closeDlg">取消</button>
+            <button class="btn btn-primary" :disabled="busy" @click="submitDlg">
               {{ dlg.mode === 'create' ? '创建' : '保存' }}
             </button>
           </div>
@@ -207,16 +211,18 @@ const doSwitch = (p: Profile) => {
   gap: var(--space-3);
 }
 
-/* 档案行与设置行统一：44px 行高，靠间距区分条目。 */
+.profiles-head { display: flex; align-items: center; gap: 12px; }
+.profiles-head .pane-hint { flex: 1; min-width: 0; }
 .prow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  min-height: 44px;
-  padding: 8px var(--space-2);
-  margin: 0 calc(var(--space-2) * -1);
+  min-height: 46px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
 }
+.prow:last-child { border-bottom: 0; }
 .pinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .pname-line { display: flex; align-items: center; gap: var(--space-2); }
 .pname {
@@ -246,29 +252,6 @@ const doSwitch = (p: Profile) => {
   border-radius: var(--radius-xs);
 }
 .pacts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-
-/* 底部通栏新建行：与行同宽同负边距，hover 填充才对得上上面的发丝线 */
-.add-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: calc(100% + var(--space-4));
-  min-height: 44px;
-  padding: 10px;
-  margin: 0 calc(var(--space-2) * -1);
-  border: none;
-  border-radius: var(--radius-tag);
-  background: transparent;
-  font-family: inherit;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background var(--transition), color var(--transition);
-}
-.add-row:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
-.add-row svg { opacity: 0.8; }
-.add-row:disabled { color: var(--text-faint); cursor: default; }
 
 .field-opt { font-size: var(--text-2xs); color: var(--text-muted); font-weight: 400; margin-left: 6px; }
 

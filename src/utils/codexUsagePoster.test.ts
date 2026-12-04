@@ -17,17 +17,16 @@ const report = (): CodexSessionUsageReport => ({
 })
 
 describe('用量海报的分享快照', () => {
-  it('仅取汇总、时间桶和模型统计，不携带会话明细或嵌套窗口', () => {
+  it('今日汇总配合同次统计的七日数据，快照只保留公开字段', () => {
     const source = report()
     source.windows = { all: report() }
-    const data = usagePosterData(source, 'today', now.getTime())
+    const data = usagePosterData(source, 'today', now.getTime(), [row('2026-10-19', 1500), ...source.byDay])
     expect(data.title).toBe('今日用量')
     expect(data.period).toBe('2026-10-20 · 本地时间')
     expect(data.asOf).toBe('2026-10-20 12:30')
     expect(data.filename).toBe('Codex-今日用量-2026-10-20.png')
-    expect(data.nowRatio).toBeCloseTo(.5208, 4)
     expect(data.totals.totalTokens).toBe(13700)
-    expect(data.points.filter(point => !point.future).reduce((sum, point) => sum + point.totalTokens, 0)).toBe(13700)
+    expect(data.points.slice(-2)).toEqual([{ label: '10-19', totalTokens: 1500 }, { label: '10-20', totalTokens: 13700 }])
     expect(JSON.stringify(data)).not.toMatch(/private-session|private-project|modelSessions|windows|scanMillis|fileCount/)
   })
 
@@ -36,12 +35,10 @@ describe('用量海报的分享快照', () => {
     source.totals.estimatedCostUsd = null
     const data = usagePosterData(source, 'today', now.getTime())
     source.totals.totalTokens = 99999
-    source.byHour[0].totalTokens = 99999
-    source.byModel[0].label = 'changed'
+    source.byDay[0].totalTokens = 99999
     expect(data.totals.totalTokens).toBe(13700)
     expect(data.totals.estimatedCostUsd).toBeNull()
     expect(data.points.reduce((sum, point) => sum + point.totalTokens, 0)).toBe(13700)
-    expect(data.models[0].label).toBe('gpt-5.4')
   })
 
   it('历史范围保留空缺日期，窗口和文件名按当前统计日期生成', () => {
@@ -50,13 +47,12 @@ describe('用量海报的分享快照', () => {
     const data = usagePosterData(source, 'week', now.getTime())
     expect(data.period).toBe('2026-10-14 — 2026-10-20')
     expect(data.points).toHaveLength(7)
-    expect(data.points[0]).toMatchObject({ label: '10-14', totalTokens: 0, future: false })
-    expect(data.nowRatio).toBeNull()
+    expect(data.points[0]).toMatchObject({ label: '10-14', totalTokens: 0 })
     expect(data.trendPeriod).toBe('2026-10-14 — 2026-10-20')
     expect(data.filename).toBe('Codex-近7天用量-2026-10-20.png')
   })
 
-  it('全部汇总保留总量，趋势独立标明最后记录附近的30个自然日', () => {
+  it('全部汇总保留总量，趋势仍为截至统计时刻的七日', () => {
     const source = report()
     source.fromTimestamp = null
     source.byDay = [row('2026-08-01'), row('2026-09-10')]
@@ -64,22 +60,18 @@ describe('用量海报的分享快照', () => {
     const data = usagePosterData(source, 'all', now.getTime())
     expect(data.period).toBe('全部本地会话记录')
     expect(data.totals.totalTokens).toBe(27400)
-    expect(data.trendPeriod).toBe('2026-08-12 — 2026-09-10')
-    expect(data.points).toHaveLength(30)
-    expect(data.points.reduce((sum, point) => sum + point.totalTokens, 0)).toBe(13700)
+    expect(data.trendPeriod).toBe('2026-10-14 — 2026-10-20')
+    expect(data.points).toHaveLength(7)
+    expect(data.points.every(point => point.totalTokens === 0)).toBe(true)
   })
 
-  it('零用量可分享，未来小时留空，模型按真实用量选择前三个', () => {
+  it('零用量仍保留七日刻度', () => {
     const source = report()
     source.totals = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0, reasoningOutputTokens: 0, cacheWriteInputTokens: 0, requestCount: 0, sessionCount: 0, fileCount: 0, estimatedCostUsd: 0 }
-    source.byHour = []
-    source.byModel = []
+    source.byDay = []
     const empty = usagePosterData(source, 'today', now.getTime())
     expect(empty.totals.totalTokens).toBe(0)
-    expect(empty.points.filter(point => point.future)).toHaveLength(11)
-    expect(empty.models).toEqual([])
-    source.byModel = [row('a', 1), row('b', 7), row('c', 3), row('d', 9)]
-    expect(usagePosterData(source, 'today', now.getTime()).models.map(model => model.label)).toEqual(['d', 'b', 'c'])
-    expect(usagePosterData(source, 'today', now.getTime()).otherModels).toBe(1)
+    expect(empty.points).toHaveLength(7)
+    expect(empty.points[6]).toEqual({ label: '10-20', totalTokens: 0 })
   })
 })

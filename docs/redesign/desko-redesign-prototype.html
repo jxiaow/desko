@@ -1,0 +1,2397 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Desko — 高保真桌面端交互原型</title>
+<style>
+  @font-face {
+    font-family: 'HarmonyOS Sans SC';
+    src: url('../../public/fonts/harmonyos-sans-sc.woff2') format('woff2-variations');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  :root {
+    --font-ui: "Segoe UI Variable", "Segoe UI", "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "Cascadia Code", "JetBrains Mono", "SF Mono", Consolas, monospace;
+
+    /* ── 曜石深色（Dark Obsidian + Mica 微妙透色外壳） ── */
+    --shell-bg: linear-gradient(135deg, rgba(24, 30, 44, 0.92) 0%, rgba(12, 13, 18, 0.96) 100%);
+    --stage-bg: #12141a;
+    --surface: #171a22;
+    --surface-2: #1d212b;
+    --input-bg: #0f1117;
+    --border: rgba(255, 255, 255, 0.075);
+    --border-hi: rgba(255, 255, 255, 0.14);
+    --rim: inset 0 1px 0 rgba(255, 255, 255, 0.075);
+
+    --text-1: #f4f6fb;
+    --text-2: #949db2;
+    --text-3: #5d667a;
+
+    --accent: #2dd4bf;
+    --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+    --accent-border: color-mix(in srgb, var(--accent) 28%, transparent);
+    --btn-primary-bg: var(--accent);
+    --btn-primary-text: #051412;
+
+    --ok: #2dd4bf;
+    --warn: #fbbf24;
+    --danger: #fb7185;
+    --danger-bg: rgba(251, 113, 133, 0.14);
+
+    --hover-bg: rgba(255, 255, 255, 0.04);
+    --selected-bg: color-mix(in srgb, var(--accent) 10%, transparent);
+    --nav-active: rgba(255, 255, 255, 0.085);
+    --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --chip-bg: rgba(255, 255, 255, 0.06);
+    --track-bg: rgba(255, 255, 255, 0.085);
+    --head-bg: rgba(0, 0, 0, 0.22);
+    --seg-bg: rgba(0, 0, 0, 0.34);
+    --hero-bg: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent) 0%, #171a22 46%, #171a22 100%);
+    --win-shadow: 0 36px 96px rgba(0, 0, 0, 0.76), 0 0 0 1px rgba(255, 255, 255, 0.11);
+    --desktop-bg: radial-gradient(circle at 25% 15%, #1c2231 0%, #07080b 75%);
+  }
+
+  [data-theme="light"] {
+    /* ── 瓷白浅色（Light Porcelain + Mica 柔光外壳） ── */
+    --shell-bg: linear-gradient(135deg, rgba(238, 242, 248, 0.94) 0%, rgba(244, 245, 248, 0.98) 100%);
+    --stage-bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f8f9fb;
+    --input-bg: #ffffff;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-hi: rgba(15, 23, 42, 0.15);
+    --rim: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+    --text-1: #101318;
+    --text-2: #586174;
+    --text-3: #8c95a6;
+
+    --accent: #059669;
+    --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
+    --accent-border: color-mix(in srgb, var(--accent) 26%, transparent);
+    --btn-primary-bg: #14161b;
+    --btn-primary-text: #ffffff;
+
+    --ok: #059669;
+    --warn: #d97706;
+    --danger: #e11d48;
+    --danger-bg: rgba(225, 29, 72, 0.10);
+
+    --hover-bg: #f6f8fa;
+    --selected-bg: color-mix(in srgb, var(--accent) 9%, #ffffff);
+    --nav-active: #ffffff;
+    --nav-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
+    --chip-bg: #f0f2f6;
+    --track-bg: rgba(15, 23, 42, 0.085);
+    --head-bg: #f8f9fb;
+    --seg-bg: #eef0f4;
+    --hero-bg: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    --win-shadow: 0 28px 72px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.11);
+    --desktop-bg: linear-gradient(180deg, #e6ebf2 0%, #d6dde8 100%);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-1);
+    background: var(--desktop-bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+  button, input, textarea { font: inherit; color: inherit; background: none; border: none; outline: none; }
+  button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  button { cursor: pointer; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  /* ── 精致细圆角滚动条（深/浅色自适应） ── */
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-hi);
+    border-radius: 99px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-3); background-clip: content-box; }
+  svg.ico { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; fill: none; flex-shrink: 0; display: block; shape-rendering: geometricPrecision; }
+  svg.ico-sm { width: 14px; height: 14px; stroke-width: 1.85; }
+
+  /* ── 原型控制台 ── */
+  .studio-bar {
+    height: 38px;
+    background: #08090c;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+    color: #9ca3af;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    font-size: 11.5px;
+    overflow-x: auto;
+    user-select: none;
+  }
+  .sg { display: inline-flex; align-items: center; gap: 4px; padding-right: 10px; border-right: 1px solid rgba(255,255,255,0.09); flex-shrink: 0; }
+  .sg:last-child { border-right: none; }
+  .sg-lbl { color: #6b7280; margin-right: 3px; font-size: 11px; }
+  .st-btn { height: 22px; padding: 0 8px; border-radius: 5px; color: #d1d5db; background: rgba(255,255,255,0.05); white-space: nowrap; transition: all 0.12s; }
+  .st-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .st-btn.active { background: #2dd4bf; color: #041311; font-weight: 600; }
+
+  /* ── 舞台 ── */
+  .studio-stage {
+    height: calc(100vh - 38px);
+    width: 100vw;
+    display: grid;
+    place-items: center;
+    padding: 14px;
+    overflow: auto;
+  }
+
+  /* ── Windows 11 L 形桌面窗口 ── */
+  .app-win {
+    position: relative;
+    width: 1040px;
+    height: 670px;
+    max-width: 100%;
+    max-height: 100%;
+    background: var(--shell-bg);
+    backdrop-filter: blur(24px) saturate(140%);
+    border-radius: 10px;
+    box-shadow: var(--win-shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: width 0.2s ease, height 0.2s ease;
+  }
+  .app-win.mat-paper {
+    background: var(--shell-bg);
+    backdrop-filter: none;
+  }
+  .app-win.mat-paper::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 0; opacity: 0.04;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .app-win.mat-paper > .titlebar, .app-win.mat-paper > .win-body, .app-win.mat-paper > .mob-tabbar { position: relative; z-index: 1; }
+  .app-win.mat-solid { background: #141515; backdrop-filter: none; }
+  [data-theme="light"] .app-win.mat-solid { background: #ebebea; }
+  @media (forced-colors: active) {
+    .app-win, .app-win.mat-paper, .app-win.mat-solid { background: Canvas !important; backdrop-filter: none !important; }
+    .app-win.mat-paper::before { display: none; }
+  }
+  .app-win.vp-800 { width: 800px; height: 600px; }
+  .app-win.vp-1360 { width: min(1360px, 96vw); height: min(820px, 92vh); }
+  .app-win.vp-mobile { width: 390px; height: min(780px, 92vh); border-radius: 22px; }
+  .app-win.vp-hud { width: 300px; height: 240px; border-radius: 16px; background: transparent; box-shadow: none; overflow: visible; }
+  @keyframes hudHop { 0%,100%{transform:translateY(0) scale(1)} 40%{transform:translateY(-8px) scale(1.08)} 70%{transform:translateY(1px) scale(0.95)} }
+  @keyframes hudWiggle { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-14deg)} 55%{transform:rotate(12deg)} 80%{transform:rotate(-6deg)} }
+  @keyframes hudSpin { 0%{transform:rotate(0) scale(1)} 50%{transform:rotate(180deg) scale(1.1)} 100%{transform:rotate(360deg) scale(1)} }
+  @keyframes hudIdle { 0%,100%{transform:translateY(0) scaleY(1)} 50%{transform:translateY(-2px) scaleY(1.03)} }
+  @keyframes petBlink { 0%,92%,100%{transform:scaleY(1)} 96%{transform:scaleY(0.1)} }
+  @keyframes earL { 0%,100%{transform:rotate(-4deg)} 50%{transform:rotate(8deg)} }
+  @keyframes earR { 0%,100%{transform:rotate(4deg)} 50%{transform:rotate(-8deg)} }
+  @keyframes wingFlap { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(18deg)} }
+  .pet-idle { animation: hudIdle 2.2s ease-in-out infinite; transform-origin: center bottom; }
+  .pet-eyes { animation: petBlink 3.6s ease-in-out infinite; transform-origin: 16px 15.5px; }
+  .ear-l { animation: earL 2.4s ease-in-out infinite; transform-origin: 12px 13px; }
+  .ear-r { animation: earR 2.4s ease-in-out infinite 0.3s; transform-origin: 20px 13px; }
+  .wing-l { animation: wingFlap 1.4s ease-in-out infinite; transform-origin: 9px 18px; }
+  .wing-r { animation: wingFlap 1.4s ease-in-out infinite reverse; transform-origin: 23px 18px; }
+  .pet-hop { animation: hudHop 0.42s cubic-bezier(0.34,1.56,0.64,1); }
+  .pet-wiggle { animation: hudWiggle 0.45s ease-in-out; }
+  .pet-spin { animation: hudSpin 0.5s cubic-bezier(0.2,0.8,0.2,1); }
+
+  /* ── 标题栏 (38px) ── */
+  .titlebar {
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 10px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .tb-l, .tb-m, .tb-r { display: flex; align-items: center; gap: 6px; height: 100%; }
+  .tb-m { margin: 0 auto; }
+  .quick-memo {
+    padding: 8px 10px; border-bottom: 1px solid var(--border);
+    display: flex; gap: 6px; align-items: center;
+  }
+  .quick-memo input {
+    flex: 1; height: 28px; padding: 0 9px; border-radius: 7px;
+    background: var(--input-bg); border: 1px solid var(--border); font-size: 12px;
+  }
+  .quick-memo input:focus { border-color: var(--accent); }
+  .brand-btn {
+    height: 26px; padding: 0 8px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em;
+  }
+  .brand-btn:hover { background: var(--hover-bg); }
+  .brand-mark {
+    width: 18px; height: 18px; border-radius: 5px;
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #000));
+    color: var(--btn-primary-text); font-size: 11px; font-weight: 700;
+    display: grid; place-items: center;
+  }
+  .tb-pill {
+    height: 22px; padding: 0 8px; border-radius: 99px;
+    background: var(--chip-bg); border: 1px solid var(--border);
+    font-size: 11px; color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 5px;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .tb-pill:hover { border-color: var(--border-hi); color: var(--text-1); }
+  .win-ctrls { display: flex; height: 100%; margin-left: 4px; }
+  .win-ctrl { width: 46px; height: 100%; display: grid; place-items: center; color: var(--text-2); transition: background 0.1s; }
+  .win-ctrl:hover { background: var(--hover-bg); color: var(--text-1); }
+  .win-ctrl.close:hover { background: #c42b1c; color: #fff; }
+
+  /* ── 主体与侧栏 ── */
+  .win-body { flex: 1; min-height: 0; display: flex; }
+  .sidebar {
+    width: 204px; flex-shrink: 0;
+    padding: 4px 10px 10px 10px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    overflow-y: auto; user-select: none;
+  }
+  .app-win.compact-sb .sidebar { width: 56px; padding: 4px 6px 10px; }
+  .app-win.compact-sb .sb-lbl, .app-win.compact-sb .sb-cnt, .app-win.compact-sb .sb-grp { display: none; }
+  .app-win.compact-sb .sb-item { justify-content: center; padding: 0; }
+  .app-win.vp-mobile .sidebar { display: none; }
+
+  .sb-grp { font-size: 10.5px; font-weight: 600; color: var(--text-3); padding: 10px 8px 4px; letter-spacing: 0.04em; }
+  .sb-item {
+    position: relative;
+    height: 30px; padding: 0 9px; border-radius: 7px;
+    display: flex; align-items: center; gap: 9px;
+    color: var(--text-2); width: 100%; text-align: left;
+    transition: all 0.12s;
+  }
+  .sb-item:hover { background: var(--hover-bg); color: var(--text-1); }
+  .sb-item.active { background: var(--nav-active); color: var(--text-1); font-weight: 500; box-shadow: var(--nav-active-shadow); }
+  .sb-item.active::before {
+    content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+    width: 3px; height: 14px; border-radius: 99px; background: var(--accent);
+  }
+  .sb-item.active svg.ico { color: var(--accent); }
+  .sb-cnt { margin-left: auto; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3); }
+
+  /* ── 主工作台（仅左上角圆角，右/底齐边） ── */
+  .stage {
+    flex: 1; min-width: 0;
+    background: var(--stage-bg);
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-radius: 10px 0 0 0;
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  .app-win.vp-mobile .stage { border-left: none; border-radius: 0; }
+  .app-win.vp-mobile .titlebar { display: none; }
+  .app-win.vp-mobile.mob-detail .titlebar { display: flex; height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--stage-bg); }
+  .app-win.vp-mobile .stage-bar { padding: 12px 14px 10px; gap: 10px; flex-direction: column; align-items: stretch; }
+  .app-win.vp-mobile .btn, .app-win.vp-mobile .seg button, .app-win.vp-mobile .chip { white-space: nowrap; flex-shrink: 0; }
+  .app-win.vp-mobile .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .app-win.vp-mobile .bar-l { justify-content: space-between; width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+  .app-win.vp-mobile .bar-r { width: 100%; flex-wrap: wrap; gap: 6px; }
+  .app-win.vp-mobile .stage-title { font-size: 17px; font-weight: 700; white-space: nowrap; }
+  .app-win.vp-mobile .btn { height: 32px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+  .app-win.vp-mobile .search-wrap { flex: 1; min-width: 150px; height: 32px; border-radius: 8px; }
+  .app-win.vp-mobile .search-wrap input { width: 100%; font-size: 13px; }
+  .app-win.vp-mobile .scroll-body { padding: 12px 14px 24px; }
+  .app-win.vp-mobile .t-head { display: none; }
+  .app-win.vp-mobile .t-row { padding: 12px 14px; }
+  .app-win.vp-mobile .panel .t-row { display: flex !important; flex-direction: column; align-items: stretch; gap: 6px; }
+  .app-win.vp-mobile .split-l .t-row { padding: 14px 16px !important; }
+  .app-win.vp-mobile .tunnel-flow { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .bar-grid { display: grid; grid-template-columns: repeat(7, 1fr); align-items: end; gap: 14px; height: 110px; }
+  .bar-col-w { width: 28px; }
+  .form-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .app-win.vp-mobile .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .app-win.vp-mobile .bar-grid { gap: 4px; }
+  .app-win.vp-mobile .bar-col-w { width: 18px; }
+  .app-win.vp-mobile .form-2col { grid-template-columns: 1fr; }
+  .app-win.vp-mobile .node-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .app-win.vp-mobile .entry-detail-pad { padding: 14px !important; }
+  .app-win.vp-mobile .entry-path-edit { grid-template-columns: 1fr auto !important; }
+  .app-win.vp-mobile .entry-path-row { flex-direction: row !important; align-items: center !important; justify-content: space-between !important; }
+  .app-win.vp-mobile .hero-deck { padding: 14px; gap: 12px; }
+  .app-win.vp-mobile .t-row { height: auto !important; min-height: 44px; }
+  .app-win.vp-mobile .split-r { min-height: 0; overflow-y: auto; }
+  .app-win.vp-mobile .split-r > * { flex-shrink: 0; }
+  .app-win.vp-mobile .link-wire { display: none; }
+  .app-win.vp-mobile .split { display: flex !important; flex-direction: column; flex: 1; min-height: 0; }
+  .app-win.vp-mobile .split-l { border-right: none; border-bottom: none; flex: 1; max-height: none; }
+  .app-win.vp-mobile .split-r { padding: 14px !important; flex: 1; min-height: 0; overflow-y: auto; }
+  .app-win.vp-mobile .split-r.no-pad { padding: 0 !important; }
+  .app-win.vp-mobile .mob-hide, .app-win.vp-mobile .panel .t-row.mob-hide { display: none !important; }
+  .mob-only { display: none !important; }
+  .app-win.vp-mobile .mob-only { display: flex !important; }
+  .app-win.vp-mobile.mob-detail .split-l, .app-win.vp-mobile.mob-detail .stage-bar, .app-win.vp-mobile.mob-detail .mob-tabbar { display: none !important; }
+  .app-win.vp-mobile:not(.mob-detail) .split-r { display: none !important; }
+  .mob-tabbar {
+    height: 54px; background: var(--shell-bg); border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(4, 1fr); flex-shrink: 0;
+    padding-bottom: 4px;
+  }
+  .mob-tab {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; font-size: 10.5px; color: var(--text-3);
+  }
+  .mob-tab.active { color: var(--accent); font-weight: 600; }
+  .app-win.vp-mobile .modal, .app-win.vp-mobile .modal.wide { width: 100%; height: 100%; max-height: 100%; border-radius: 0; border: none; }
+  .app-win.vp-mobile .overlay { padding: 0; }
+
+  .stage-bar {
+    min-height: 44px; padding: 6px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; flex-shrink: 0;
+  }
+  .bar-l, .bar-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .stage-title { font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
+
+  /* ── 精致控件 ── */
+  .btn {
+    height: 26px; padding: 0 10px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 5px;
+    white-space: nowrap; transition: all 0.12s;
+  }
+  .btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600; }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-ghost { background: var(--surface); border: 1px solid var(--border); color: var(--text-2); }
+  .btn-ghost:hover { border-color: var(--border-hi); color: var(--text-1); }
+  .btn-danger { background: var(--danger); color: #fff; font-weight: 600; }
+  .btn-danger-soft { background: var(--danger-bg); color: var(--danger); }
+
+  .seg {
+    display: inline-flex; background: var(--seg-bg);
+    border: 1px solid var(--border); border-radius: 7px; padding: 2px;
+    flex-shrink: 0;
+  }
+  .seg button { height: 22px; padding: 0 10px; border-radius: 5px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; transition: all 0.12s; }
+  .seg button:hover { color: var(--text-1); }
+  .seg button.active { background: var(--surface-2); color: var(--text-1); font-weight: 500; box-shadow: var(--rim); }
+
+  .search-wrap {
+    height: 26px; padding: 0 8px; border-radius: 6px;
+    background: var(--input-bg); border: 1px solid var(--border);
+    display: inline-flex; align-items: center; gap: 6px; color: var(--text-3);
+  }
+  .search-wrap:focus-within { border-color: var(--accent); color: var(--text-2); }
+  .search-wrap input { width: 138px; font-size: 12px; color: var(--text-1); }
+
+  .input {
+    height: 30px; padding: 0 10px; border-radius: 7px;
+    background: var(--input-bg); border: 1px solid var(--border);
+    color: var(--text-1); font-size: 12.5px; width: 100%;
+  }
+  .input:focus { border-color: var(--accent); }
+
+  .chip {
+    height: 22px; padding: 0 8px; border-radius: 5px;
+    font-size: 11px; color: var(--text-2); background: var(--chip-bg);
+    display: inline-flex; align-items: center; gap: 4px;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .chip.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+  /* ── 内容与列表 ── */
+  .scroll-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .scroll-body > * { flex-shrink: 0; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; box-shadow: var(--rim); }
+  .t-head, .t-row { display: grid; align-items: center; gap: 12px; padding: 0 16px; }
+  .t-head { height: 32px; background: var(--head-bg); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-3); font-weight: 500; }
+  .t-row { min-height: 46px; padding-top: 7px; padding-bottom: 7px; border-bottom: 1px solid var(--border); transition: background 0.1s; cursor: pointer; }
+  .t-row:last-child { border-bottom: none; }
+  .t-row:hover { background: var(--hover-bg); }
+  .t-row.selected { background: var(--selected-bg); }
+
+  /* ── Codex Hero 实时仪表 ── */
+  .hero-deck {
+    background: var(--hero-bg); border: 1px solid var(--accent-border);
+    border-radius: 11px; padding: 16px 20px 13px; box-shadow: var(--rim);
+    display: flex; flex-direction: column; gap: 13px;
+  }
+  .hero-top { display: grid; grid-template-columns: 1.25fr 1fr 148px; align-items: center; gap: 20px; }
+  .hero-meta {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px;
+    padding-top: 10px; border-top: 1px solid var(--border);
+    font-size: 11px; color: var(--text-3);
+  }
+  .hero-meta b { color: var(--text-2); font-weight: 500; }
+  .app-win.vp-800 .hero-top, .app-win.vp-mobile .hero-top { grid-template-columns: 1fr; gap: 12px; }
+  .bar { height: 5px; border-radius: 99px; background: var(--track-bg); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.25s ease; }
+
+  /* ── 双栏 Master-Detail ── */
+  .split { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px 1fr; }
+  .app-win.vp-800 .split { grid-template-columns: 220px 1fr !important; }
+  .app-win.vp-mobile .split { grid-template-columns: 1fr; }
+  .split-l { border-right: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; }
+  .split-r { overflow-y: auto; padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; }
+
+  .avatar {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: var(--chip-bg); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+    line-height: 1; color: var(--text-2); flex-shrink: 0;
+  }
+
+  /* ── 批量浮底栏 ── */
+  .batch-dock {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    background: var(--surface-2); border: 1px solid var(--border-hi);
+    border-radius: 10px; padding: 7px 14px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.42);
+    display: flex; align-items: center; gap: 8px; z-index: 15;
+  }
+
+  /* ── 空态 / 骨架 / 弹窗 / 抽屉 ── */
+  .state-box { flex: 1; display: grid; place-items: center; padding: 32px; text-align: center; }
+  .state-inner { max-width: 340px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .skel { height: 14px; border-radius: 5px; background: var(--chip-bg); animation: sk 1.1s infinite alternate; }
+  @keyframes sk { from { opacity: 0.4; } to { opacity: 0.85; } }
+
+  .overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.56); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 40; padding: 16px; }
+  .modal {
+    width: min(440px, 100%); max-height: 90%;
+    background: var(--stage-bg); border: 1px solid var(--border-hi);
+    border-radius: 12px; box-shadow: 0 24px 64px rgba(0,0,0,0.55), var(--rim);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal.sm { width: min(380px, 100%); }
+  .modal.wide { width: min(760px, 94%); height: min(540px, 90%); }
+  .modal-head {
+    height: 48px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 600; flex-shrink: 0;
+  }
+  .modal-close {
+    width: 28px; height: 28px; border-radius: 7px;
+    display: grid; place-items: center; color: var(--text-2);
+    transition: background 0.12s, color 0.12s;
+  }
+  .modal-close:hover { background: var(--hover-bg); color: var(--text-1); }
+  .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .modal-body > * { flex-shrink: 0; }
+  .modal-foot {
+    padding: 12px 20px 16px;
+    display: flex; justify-content: flex-end; align-items: center; gap: 8px;
+    flex-shrink: 0;
+  }
+  .modal-foot .btn { height: 30px; padding: 0 14px; font-size: 12px; border-radius: 7px; }
+  .modal-tabs {
+    display: flex; gap: 18px; padding: 0 20px;
+    border-bottom: 1px solid var(--border); background: var(--stage-bg);
+  }
+  .modal-tab {
+    height: 36px; font-size: 12.5px; color: var(--text-2);
+    border-bottom: 2px solid transparent; transition: all 0.14s;
+  }
+  .modal-tab:hover { color: var(--text-1); }
+  .modal-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .field-lbl { font-size: 12px; font-weight: 500; color: var(--text-2); margin-bottom: 5px; display: block; }
+  .switch {
+    width: 34px; height: 19px; border-radius: 99px;
+    background: var(--track-bg); border: 1px solid var(--border);
+    position: relative; transition: background 0.16s; flex-shrink: 0;
+  }
+  .switch::after {
+    content: ''; position: absolute; left: 2px; top: 2px;
+    width: 13px; height: 13px; border-radius: 50%;
+    background: var(--text-2); transition: transform 0.16s, background 0.16s;
+  }
+  .switch.on { background: var(--accent); border-color: transparent; }
+  .switch.on::after { transform: translateX(15px); background: var(--btn-primary-text); }
+
+  .drawer { position: absolute; inset: 0; background: rgba(0,0,0,0.5); z-index: 45; display: none; }
+  .drawer.show { display: flex; }
+  .drawer-panel { width: 250px; height: 100%; background: var(--shell-bg); border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; justify-content: space-between; }
+  .r-drawer {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.42);
+    z-index: 35; display: flex; justify-content: flex-end;
+  }
+  .r-drawer-panel {
+    width: min(370px, 92%); height: 100%; background: var(--stage-bg);
+    border-left: 1px solid var(--border-hi); box-shadow: -16px 0 40px rgba(0,0,0,0.4);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  .toast {
+    position: absolute; right: 16px; bottom: 16px; padding: 8px 14px;
+    border-radius: 8px; background: var(--text-1); color: var(--stage-bg);
+    font-size: 12px; font-weight: 500; opacity: 0; transform: translateY(6px);
+    pointer-events: none; transition: all 0.16s; z-index: 80;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ── 各页面专属视觉工艺 ── */
+  /* 1. 内网穿透：可视化网络链路节点 */
+  .tunnel-flow {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 16px; border-bottom: 1px solid var(--border);
+  }
+  .tunnel-flow:last-child { border-bottom: none; }
+  .node-pill {
+    padding: 5px 10px; border-radius: 7px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    font-family: var(--font-mono); font-size: 11.5px; white-space: nowrap;
+  }
+  .link-wire {
+    flex: 1; height: 2px; position: relative; min-width: 40px;
+    background: linear-gradient(90deg, var(--border-hi), var(--accent), var(--border-hi));
+    border-radius: 99px;
+  }
+  .link-wire::after {
+    content: ''; position: absolute; right: 0; top: -3px;
+    width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .link-wire.warn {
+    background: linear-gradient(90deg, var(--border-hi), var(--warn), var(--border-hi));
+  }
+  .link-wire.warn::after {
+    background: var(--warn);
+    box-shadow: 0 0 8px var(--warn);
+  }
+
+  /* 2. 局域网传输：AirDrop 式可视化拖拽投递台 */
+  .drop-zone {
+    border: 1.5px dashed var(--accent-border);
+    background: linear-gradient(180deg, var(--accent-soft) 0%, transparent 100%);
+    border-radius: 12px; padding: 20px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    text-align: center; transition: border-color 0.15s, background 0.15s;
+  }
+  .drop-zone:hover { border-color: var(--accent); }
+
+  /* 3. 验证码：实体安全令牌卡（底部倒计时光条） */
+  .mfa-token {
+    position: relative; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 11px;
+    padding: 16px 18px 18px; overflow: hidden; cursor: pointer;
+    box-shadow: var(--rim); transition: transform 0.14s, border-color 0.14s;
+  }
+  .mfa-token:hover { transform: translateY(-2px); border-color: var(--border-hi); }
+  .mfa-token.expiring { border-color: rgba(251, 113, 133, 0.45); }
+  .mfa-progress {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+    background: var(--track-bg);
+  }
+  .mfa-progress-fill { height: 100%; background: var(--accent); }
+  .mfa-token.expiring .mfa-progress-fill { background: var(--danger); }
+
+  /* 4. 网址收藏：品牌色图标徽章 */
+  .brand-tile {
+    width: 34px; height: 34px; border-radius: 9px;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 12px; line-height: 1;
+    color: #fff; flex-shrink: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.25);
+  }
+
+  /* 5. 笔记：沉浸写作空间、斜杠命令浮层、附件列 */
+  .note-list-grp {
+    padding: 8px 14px 4px; font-size: 10.5px; font-weight: 600;
+    color: var(--text-3); letter-spacing: 0.04em; background: var(--head-bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .note-editor-bar {
+    display: flex; align-items: center; gap: 2px; padding-top: 6px;
+    border-top: 1px solid var(--border); position: relative;
+  }
+  .nb-btn {
+    height: 22px; padding: 0 7px; border-radius: 5px;
+    font-size: 11.5px; color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 4px;
+    transition: background 0.12s, color 0.12s;
+  }
+  .nb-btn:hover { background: var(--hover-bg); color: var(--text-1); }
+  .sb-toggle {
+    width: 28px; height: 28px; border-radius: 7px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--text-2); background: transparent;
+    transition: background 0.12s, color 0.12s, transform 0.1s;
+  }
+  .sb-toggle:hover { background: var(--hover-bg); color: var(--text-1); }
+  .sb-toggle:active { background: var(--nav-active); color: var(--text-1); transform: scale(0.92); }
+  .tag-popover {
+    position: absolute; left: 10px; top: 40px; width: 248px;
+    background: var(--surface-2); border: 1px solid var(--border-hi);
+    border-radius: 10px; padding: 8px;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.48), var(--rim);
+    z-index: 35; display: flex; flex-direction: column; gap: 6px;
+  }
+  .tag-opt {
+    height: 28px; padding: 0 9px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--text-2); text-align: left;
+  }
+  .tag-opt:hover { background: var(--hover-bg); color: var(--text-1); }
+  .tag-opt.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+  .att-strip {
+    display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 4px;
+  }
+  .att-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 24px; padding: 0 8px; border-radius: 6px;
+    background: var(--chip-bg); font-size: 11px; color: var(--text-2);
+  }
+  .ctx-menu {
+    position: fixed; min-width: 176px; background: var(--surface-2);
+    border: 1px solid var(--border-hi); border-radius: 9px; padding: 5px;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.52), var(--rim); z-index: 90;
+    display: none; flex-direction: column; gap: 2px;
+  }
+  .ctx-menu.show { display: flex; }
+  .ctx-sep { height: 1px; background: var(--border); margin: 3px 4px; }
+</style>
+</head>
+<body>
+
+<div class="studio-bar">
+  <div class="sg">
+    <span class="sg-lbl">端别</span>
+    <button class="st-btn active" onclick="setVp('1040',this)">桌面 1040×670</button>
+    <button class="st-btn" onclick="setVp('800',this)">最小窗 800×600</button>
+    <button class="st-btn" onclick="setVp('1360',this)">宽屏 1360</button>
+    <button class="st-btn" onclick="setVp('mobile',this)">Web 触屏</button>
+    <button class="st-btn" onclick="setVp('shareweb',this)">独立传输网页</button>
+    <button class="st-btn" onclick="setVp('hud',this)">Codex 挂件</button>
+  </div>
+  <div class="sg">
+    <span class="sg-lbl">场景</span>
+    <button class="st-btn active" onclick="setGlobal('app',this)">工作台</button>
+    <button class="st-btn" onclick="setGlobal('setup',this)">首次初始化</button>
+    <button class="st-btn" onclick="setGlobal('lock',this)">锁屏</button>
+    <button class="st-btn" onclick="setGlobal('empty-mods',this)">无模块首页</button>
+  </div>
+  <div class="sg">
+    <span class="sg-lbl">状态</span>
+    <button class="st-btn active" onclick="setSim('normal',this)">正常</button>
+    <button class="st-btn" onclick="setSim('loading',this)">加载</button>
+    <button class="st-btn" onclick="setSim('empty',this)">空态</button>
+    <button class="st-btn" onclick="setSim('noresult',this)">无结果</button>
+    <button class="st-btn" onclick="setSim('error',this)">失败重试</button>
+    <button class="st-btn" onclick="setSim('busy',this)">处理中</button>
+  </div>
+  <div class="sg">
+    <span class="sg-lbl">流程</span>
+    <button class="st-btn" onclick="openModal('settings')">设置</button>
+    <button class="st-btn" onclick="openModal('codex-switch')">切号</button>
+    <button class="st-btn" onclick="openModal('backup-restore')">恢复备份</button>
+    <button class="st-btn" onclick="openModal('note-lock')">笔记口令</button>
+    <button class="st-btn" onclick="openModal('quit')">退出确认</button>
+    <button class="st-btn" onclick="toggleTheme()">深/浅色</button>
+  </div>
+</div>
+
+<div class="studio-stage">
+  <div class="app-win" id="app-win"></div>
+</div>
+<div class="ctx-menu" id="ctx-menu"></div>
+
+<script>
+const ICONS = {
+  notes: '<path d="M4 6h16M4 12h12M4 18h8"/>',
+  entries: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  files: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  mfa: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  fileshare: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>',
+  tunnel: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18"/>',
+  bypass: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>',
+  codex: '<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  sidebarOpen: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="M5.5 8h1M5.5 11.5h1M5.5 15h1" stroke-width="1.9"/><path d="m15.5 9.5-2.5 2.5 2.5 2.5"/>',
+  sidebarClosed: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="m13.5 9.5 2.5 2.5-2.5 2.5"/>',
+  menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>'
+};
+const ico = (name, cls='') => `<svg class="ico ${cls}" viewBox="0 0 24 24">${ICONS[name]||''}</svg>`;
+
+const S = {
+  vp: '1040', global: 'app', sim: 'normal', route: 'codex', codexSub: 'accounts',
+  compactSb: false, batch: false, acctIdx: 0, sessIdx: 0, usageRange: 'week',
+  noteView: 'all', noteBatch: false, noteSlash: false, noteFull: false, noteTag: '全部', noteTagOpen: false, noteTagQuery: '', noteMode: 'preview', noteUnlocked: false, noteExportTitle: 'Desko 桌面端重构规范', noteExportFmt: 'md', authTab: 'browser',
+  sessDir: '全部', sessDirOpen: false, sessSearchMode: '标题', sessModel: '', usageTab: 'models', usageDrill: '', shareDark: true, shareCost: true,
+  entryIdx: 0, entryCat: '全部', entryCatOpen: false, entryShowPwd: false, entryBatch: false, entryMode: 'view', mfaTab: 'uri', mfaCopied: '',
+  bpProbeOpen: false, bpExpanded: '', fsRunning: true, fsDirFilter: 'all', fsQrOpen: false, shareWebTab: 'records', lockShowPwd: false, lockErr: '', lockQuoteIdx: 0,
+  setTab: 'appearance', material: 'mica', hudSkin: '兔子', hudPinned: false, hudState: 'normal', setupShow1: false, setupShow2: false,
+  enabledMods: ['notes','entries','files','mfa','fileshare','tunnel','bypass','codex'], mobDetail: false,
+  hudExpanded: true, shareLogged: true, modals: [], lastFocus: null
+};
+
+const MODS = [
+  { g: '日常工具', id: 'notes', name: '笔记', cnt: '12', desc: '加密随手记与 Markdown' },
+  { g: '日常工具', id: 'entries', name: '网址收藏', cnt: '28', desc: '常用网址、凭据与子路径' },
+  { g: '日常工具', id: 'files', name: '文件快捷', cnt: '9', desc: '本地目录与终端直达' },
+  { g: '日常工具', id: 'mfa', name: '验证码', cnt: '6', desc: 'TOTP 动态令牌' },
+  { g: '开发与连接', id: 'fileshare', name: '局域网传输', cnt: '在线', desc: '局域网文件与文字收发' },
+  { g: '开发与连接', id: 'tunnel', name: '内网穿透', cnt: '2', desc: 'Cloudflare 隧道映射' },
+  { g: '开发与连接', id: 'bypass', name: '网络选路', cnt: '14', desc: '系统直连分流与探测' },
+  { g: '开发与连接', id: 'codex', name: 'Codex', cnt: '4', desc: '账号池、会话与用量' }
+];
+
+const ACCTS = [
+  { id: 0, abbr: 'AC', name: '主工作号', email: 'alex.chen@work.dev', plan: 'Plus', team: '个人账户', login: 'Google', tags: ['主力', '工作'], credits: '42.5 / 100', resetCredits: 2, lastUsed: '10 分钟前', updatedAt: '14:30', q5h: 82, q7d: 68, r5At: '15:14', r5Rel: '3h 12m 后', r7At: '12-08', r7Full: '12-08 09:00', r7Rel: '3 天后', expAt: '12-18', expFull: '2026-12-18 14:30', expDays: 14, st: 'ok', cur: true, wsl: true, reauth: false, pts: [22,34,28,48,44,62,58,72,66,82] },
+  { id: 1, abbr: 'SB', name: '备用池', email: 'studio.backup@gmail.com', plan: 'Pro 200', team: '个人账户', login: 'Password', tags: ['备用'], credits: '不限额', resetCredits: 0, lastUsed: '昨天 21:40', updatedAt: '14:30', q5h: 100, q7d: 91, r5At: '', r5Rel: '满额', r7At: '12-10', r7Full: '12-10 18:00', r7Rel: '6 天后', expAt: '01-03', expFull: '2027-01-03 10:00', expDays: 30, st: 'ok', cur: false, wsl: false, reauth: false, pts: [12,14,15,13,18,16,15,19,17,20] },
+  { id: 2, abbr: 'CI', name: 'CI 构建', email: 'ci.runner@team.io', plan: 'Team', team: 'org_9a2f…', login: 'GitHub', tags: ['CI'], credits: '18.2 / 50', resetCredits: 0, lastUsed: '2 小时前', updatedAt: '14:25', q5h: 18, q7d: 40, r5At: '13:07', r5Rel: '1h 05m 后', r7At: '12-06', r7Full: '12-06 20:00', r7Rel: '2 天后', expAt: '12-07', expFull: '2026-12-07 23:59', expDays: 3, st: 'warn', cur: false, wsl: false, reauth: false, pts: [50,62,70,66,78,84,80,90,88,94] },
+  { id: 3, abbr: 'OS', name: '沙盒测试', email: 'old.sandbox@outlook.com', plan: 'Plus', team: '个人账户', login: 'Google', tags: ['测试'], credits: '0', resetCredits: 0, lastUsed: '6 天前', updatedAt: '11-28 09:10', q5h: 0, q7d: 12, r5At: '12:44', r5Rel: '42m 后', r7At: '12-05', r7Full: '12-05 08:00', r7Rel: '20h 后', expAt: '11-28', expFull: '2026-11-28 09:00', expDays: -6, st: 'danger', cur: false, wsl: false, reauth: true, pts: [45,38,30,22,16,10,6,3,1,0] }
+];
+function acctExpiryMeta(x) {
+  if (x.expDays == null) return { hero: '长期有效', row: '长期有效', tip: '长期有效', tone: 'var(--text-3)' };
+  if (x.expDays < 0) return { hero: `已过期 ${Math.abs(x.expDays)} 天（${x.expAt}）`, row: `已过期 ${Math.abs(x.expDays)} 天`, tip: `订阅已过期 · ${x.expFull}`, tone: 'var(--danger)' };
+  if (x.expDays <= 7) return { hero: `${x.expAt} 到期 · 剩 ${x.expDays} 天`, row: `${x.expAt} · 剩 ${x.expDays} 天`, tip: `有效期至 ${x.expFull}（剩 ${x.expDays} 天）`, tone: 'var(--warn)' };
+  return { hero: `${x.expAt} 到期 · 剩 ${x.expDays} 天`, row: `${x.expAt} · 剩 ${x.expDays} 天`, tip: `有效期至 ${x.expFull}（剩 ${x.expDays} 天）`, tone: 'var(--text-2)' };
+}
+
+function flashCopy(btn, msg) {
+  const old = btn.textContent;
+  btn.textContent = '✓ 已复制';
+  btn.style.color = 'var(--ok)';
+  setTimeout(() => { btn.textContent = old; btn.style.color = ''; }, 1400);
+  if (msg) toast(msg);
+}
+function toast(m) {
+  const el = document.getElementById('app-toast');
+  if (!el) return;
+  el.textContent = m; el.classList.add('show');
+  clearTimeout(window._t); window._t = setTimeout(() => el.classList.remove('show'), 1700);
+}
+function setVp(v, b) { S.vp = v; b.parentElement.querySelectorAll('.st-btn').forEach(x=>x.classList.remove('active')); b.classList.add('active'); render(); }
+function setGlobal(g, b) { S.global = g; b.parentElement.querySelectorAll('.st-btn').forEach(x=>x.classList.remove('active')); b.classList.add('active'); render(); }
+function setSim(st, b) { S.sim = st; b.parentElement.querySelectorAll('.st-btn').forEach(x=>x.classList.remove('active')); b.classList.add('active'); render(); }
+function toggleTheme() { const h=document.documentElement; h.setAttribute('data-theme', h.getAttribute('data-theme')==='dark'?'light':'dark'); }
+function openModal(id) { S.lastFocus=document.activeElement; S.modals.push(id); render(); setTimeout(()=>{const f=document.querySelector('[data-af]'); if(f)f.focus();},20); }
+function closeModal() { S.modals.pop(); render(); if(!S.modals.length && S.lastFocus?.focus) S.lastFocus.focus(); }
+window.addEventListener('keydown', e => {
+  if (e.key==='Escape') {
+    hideCtx();
+    if (S.modals.length) { e.preventDefault(); closeModal(); }
+    else if (S.route==='codex' && S.codexSub==='usage' && S.usageDrill) { e.preventDefault(); S.usageDrill=''; render(); }
+  }
+});
+window.addEventListener('click', () => hideCtx());
+
+function hideCtx() {
+  const m = document.getElementById('ctx-menu');
+  if (m) m.classList.remove('show');
+}
+function placeCtx(m, x, y) {
+  m.classList.add('show');
+  const wr = document.getElementById('app-win').getBoundingClientRect();
+  const mr = m.getBoundingClientRect();
+  const lx = Math.max(wr.left + 8, Math.min(x, wr.right - mr.width - 8));
+  const ty = Math.max(wr.top + 8, Math.min(y, wr.bottom - mr.height - 8));
+  m.style.left = lx + 'px';
+  m.style.top = ty + 'px';
+}
+function openAcctCtx(e, email, isCurrent) {
+  e.stopPropagation();
+  const rect = e.currentTarget.getBoundingClientRect();
+  const m = document.getElementById('ctx-menu');
+  m.innerHTML = `
+    <button class="tag-opt" onclick="toast('刷新配额：${email}')"><span>刷新配额</span></button>
+    <button class="tag-opt" onclick="toast('刷新订阅信息')"><span>刷新订阅信息</span></button>
+    <button class="tag-opt" onclick="openModal('danger')"><span>强制刷新令牌</span></button>
+    <button class="tag-opt" onclick="openModal('codex-auth')"><span>重新登录</span></button>
+    <div class="ctx-sep"></div>
+    <button class="tag-opt" onclick="openModal('codex-switch')"><span>在 WSL 中使用</span></button>
+    <button class="tag-opt" onclick="toast('打开重置 5 小时额度弹窗')"><span>重置 5 小时额度</span></button>
+    <button class="tag-opt" onclick="toast('打开编辑名称与备注弹窗')"><span>名称与备注</span></button>
+    <div class="ctx-sep"></div>
+    <button class="tag-opt" onclick="toast('已复制邮箱：${email}')"><span>复制邮箱</span></button>
+    <button class="tag-opt" onclick="toast('导出 JSON 凭据')"><span>导出 JSON</span></button>
+    <button class="tag-opt" style="color:var(--danger)" onclick="openModal('danger')"><span>删除</span></button>
+  `;
+  placeCtx(m, rect.right - 176, rect.bottom + 4);
+}
+function openFileCtx(e, name) {
+  e.preventDefault();
+  const m = document.getElementById('ctx-menu');
+  m.innerHTML = `
+    <button class="tag-opt" onclick="openModal('file-form')"><span>编辑</span></button>
+    <button class="tag-opt" onclick="toast('已打开所在目录：${name}')"><span>打开所在目录</span></button>
+    <button class="tag-opt" onclick="toast('在默认终端中打开：${name}')"><span>在终端中打开</span></button>
+    <button class="tag-opt" onclick="toast('已复制路径地址')"><span>复制地址</span></button>
+    <div class="ctx-sep"></div>
+    <button class="tag-opt" style="color:var(--danger)" onclick="openModal('danger')"><span>删除快捷方式</span></button>
+  `;
+  placeCtx(m, e.clientX, e.clientY);
+}
+function openNoteCtx(e, title, locked) {
+  e.preventDefault();
+  e.stopPropagation();
+  const m = document.getElementById('ctx-menu');
+  m.innerHTML = `
+    <button class="tag-opt" onclick="hideCtx();toast('置顶 / 取消置顶：${title}')"><span>置顶 / 取消置顶</span></button>
+    <button class="tag-opt" onclick="hideCtx();toast('收藏 / 取消收藏：${title}')"><span>收藏 / 取消收藏</span></button>
+    <button class="tag-opt" onclick="hideCtx();toast('已复制正文')"><span>复制正文</span></button>
+    <button class="tag-opt" onclick="hideCtx();S.noteFull=true;render()"><span>全屏查看</span></button>
+    <div class="ctx-sep"></div>
+    <button class="tag-opt" onclick="openNoteExportModal('${title}')"><span>导出为…</span></button>
+    <button class="tag-opt" onclick="hideCtx();openModal('note-lock')"><span>${locked?'解锁笔记':'加密笔记'}</span></button>
+    <button class="tag-opt" onclick="hideCtx();toast('已归档：${title}')"><span>归档</span></button>
+    <div class="ctx-sep"></div>
+    <button class="tag-opt" style="color:var(--danger)" onclick="hideCtx();openModal('danger')"><span>删除</span></button>
+  `;
+  const x = e.type === 'click' ? e.currentTarget.getBoundingClientRect().right : e.clientX;
+  const y = e.type === 'click' ? e.currentTarget.getBoundingClientRect().bottom + 4 : e.clientY;
+  placeCtx(m, x, y);
+}
+function openNoteExportModal(title) {
+  hideCtx();
+  S.noteExportTitle = title;
+  openModal('note-export');
+}
+
+function renderPetSvg(skin, state='normal') {
+  const isLock = state==='lock', isLow = state==='low';
+  const eyes = isLock
+    ? '<path d="M11 16h3M18 16h3" stroke="#111" stroke-width="1.6" stroke-linecap="round"/><text x="23" y="10" font-size="7" fill="var(--text-2)" font-family="monospace">z</text>'
+    : isLow
+    ? '<g class="pet-eyes"><circle cx="12.5" cy="16" r="1.3" fill="#111"/><circle cx="19.5" cy="16" r="1.3" fill="#111"/></g><path d="M24 11c1.2 1.8 1.2 3.2 0 3.2s-1.2-1.4 0-3.2z" fill="#38bdf8"/>'
+    : '<g class="pet-eyes"><circle cx="12.5" cy="15.5" r="1.4" fill="#111"/><circle cx="19.5" cy="15.5" r="1.4" fill="#111"/></g><path d="M14.5 18.5q1.5 1.4 3 0" stroke="#111" stroke-width="1.3" fill="none" stroke-linecap="round"/>';
+  if (skin==='兔子') return `<svg width="34" height="34" viewBox="0 0 32 32"><ellipse class="ear-l" cx="12" cy="8" rx="2.6" ry="6" fill="#f4f6fb"/><ellipse class="ear-r" cx="20" cy="8" rx="2.6" ry="6" fill="#f4f6fb"/><circle cx="16" cy="17" r="9" fill="#f4f6fb"/>${eyes}</svg>`;
+  if (skin==='企鹅') return `<svg width="34" height="34" viewBox="0 0 32 32"><ellipse class="wing-l" cx="7.5" cy="19" rx="2.4" ry="4.8" fill="#1e2430"/><ellipse class="wing-r" cx="24.5" cy="19" rx="2.4" ry="4.8" fill="#1e2430"/><circle cx="16" cy="17" r="9.2" fill="#272c38"/><ellipse cx="16" cy="18.5" rx="6.4" ry="6.8" fill="#f4f6fb"/><polygon points="14.5,17 17.5,17 16,19.5" fill="#f59e0b"/>${eyes}</svg>`;
+  return `<svg width="34" height="34" viewBox="0 0 32 32"><line class="ear-l" x1="10" y1="15" x2="8" y2="10" stroke="#f4f6fb" stroke-width="1.6" stroke-linecap="round"/><line class="ear-r" x1="13" y1="15" x2="14" y2="10" stroke="#f4f6fb" stroke-width="1.6" stroke-linecap="round"/><circle cx="18" cy="17" r="8" fill="#d9a05b"/><circle cx="18" cy="17" r="4.5" fill="none" stroke="#925e24" stroke-width="1.5"/><circle cx="11" cy="19" r="5" fill="#f4f6fb"/>${eyes}</svg>`;
+}
+
+function sparkSvg(pts, col) {
+  const w=148, h=34, step=w/(pts.length-1);
+  const d = pts.map((v,i)=>`${i?'L':'M'} ${i*step} ${h-(v/100)*(h-6)-3}`).join(' ');
+  const a = `${d} L ${w} ${h} L 0 ${h} Z`;
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block">
+    <defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity="0.28"/><stop offset="100%" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <path d="${a}" fill="url(#sg)"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+function fallback(title) {
+  if (S.sim==='loading') return `<div class="scroll-body"><div class="panel" style="padding:18px;display:flex;flex-direction:column;gap:12px"><div class="skel" style="width:32%"></div><div class="skel" style="height:38px"></div><div class="skel" style="height:38px"></div><div class="skel" style="width:70%;height:38px"></div></div></div>`;
+  if (S.sim==='empty') return `<div class="state-box"><div class="state-inner"><div style="font-size:14.5px;font-weight:600">还没有${title}</div><div style="color:var(--text-2)">创建第一条记录后，内容将显示在这里。</div><button class="btn btn-primary" onclick="toast('新建${title}')">${ico('plus','ico-sm')} 添加第一条</button></div></div>`;
+  if (S.sim==='noresult') return `<div class="state-box"><div class="state-inner"><div style="font-size:14.5px;font-weight:600">没有匹配的${title}</div><div style="color:var(--text-2)">尝试更换关键词或清除当前筛选。</div><button class="btn btn-ghost" onclick="S.sim='normal';render()">清除筛选</button></div></div>`;
+  if (S.sim==='error') return `<div class="state-box"><div class="state-inner"><div style="font-size:14.5px;font-weight:600;color:var(--danger)">读取${title}失败</div><div style="color:var(--text-2)">本地服务暂不可用或权限受限，请稍后重试。</div><button class="btn btn-primary" onclick="S.sim='normal';render()">重试</button></div></div>`;
+  return null;
+}
+
+function viewCodex() {
+  const bar = `<div class="stage-bar">
+    <div class="bar-l">
+      <span class="stage-title">Codex</span>
+      <div class="seg">
+        <button class="${S.codexSub==='accounts'?'active':''}" onclick="S.codexSub='accounts';render()">账号</button>
+        <button class="${S.codexSub==='sessions'?'active':''}" onclick="S.codexSub='sessions';render()">会话</button>
+        <button class="${S.codexSub==='usage'?'active':''}" onclick="S.codexSub='usage';render()">用量</button>
+        <button class="${S.codexSub==='trash'?'active':''}" onclick="S.codexSub='trash';render()">回收站</button>
+      </div>
+    </div>
+    <div class="bar-r">
+      ${S.codexSub==='sessions'
+        ? `<label class="search-wrap">${ico('search','ico-sm')}<input placeholder="按${S.sessSearchMode}搜索会话..." /><button class="chip active" style="height:19px;font-size:10.5px;margin-right:-4px" onclick="event.preventDefault();S.sessSearchMode=S.sessSearchMode==='标题'?'正文':'标题';render()" title="切换搜索范围：标题 / 正文">${S.sessSearchMode}</button></label>`
+        : S.codexSub==='accounts'
+        ? `<label class="search-wrap">${ico('search','ico-sm')}<input placeholder="搜索邮箱、名称、标签" /></label>`
+        : ''}
+      ${S.codexSub==='accounts'?`<button class="btn btn-ghost" onclick="S.batch=!S.batch;render()">${S.batch?'完成':'选择'}</button>`:''}
+      <button class="btn btn-ghost" ${S.sim==='busy'?'disabled':''} onclick="toast('正在刷新...')">${S.sim==='busy'?'刷新中...':S.codexSub==='accounts'?'刷新配额':S.codexSub==='usage'?'重新统计':'刷新'}</button>
+      ${S.codexSub==='accounts'?`<button class="btn btn-primary" onclick="openModal('codex-auth')">${ico('plus','ico-sm')} 添加账号</button>`:''}
+      ${S.codexSub==='usage'?`<button class="btn btn-primary" onclick="openModal('usage-share')">分享图片</button>`:''}
+    </div>
+  </div>`;
+  const fb = fallback('Codex 数据'); if (fb) return bar + fb;
+
+  if (S.codexSub==='accounts') {
+    const a = ACCTS[S.acctIdx], c = `var(--${a.st})`, aExp = acctExpiryMeta(a);
+    return bar + `<div class="scroll-body">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <button class="chip active">全部 4</button><button class="chip">需处理 1</button><button class="chip">低配额 2</button><button class="chip">已过期 1</button>
+        <button class="chip" style="margin-left:auto" onclick="toast('排序：可用配额优先')">排序：默认 ▾</button>
+      </div>
+      <section class="hero-deck">
+        <div class="hero-top">
+          <div>
+            <div style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:${c};margin-bottom:5px;flex-wrap:wrap">
+              <span class="dot" style="background:${c}"></span>${a.cur?'当前激活账号':'预览账号'}${a.wsl?' · WSL 使用中':''}${a.reauth?' · 需重新登录':''}
+            </div>
+            <div style="font-size:16px;font-weight:600;letter-spacing:-0.02em">${a.email}</div>
+            <div style="font-size:11.5px;color:var(--text-2);margin-top:5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="chip ${a.plan.startsWith('Pro')?'active':''}" style="height:20px">${a.plan}</span>
+              <span>${a.name}</span>
+              ${a.tags.map(t=>`<span class="chip" style="height:19px;font-size:10.5px">#${t}</span>`).join('')}
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;color:var(--text-2);margin-bottom:4px">
+                <span>5 小时额度 <span class="mono" style="font-size:10.5px;color:var(--text-3);margin-left:4px">${a.r5At ? `${a.r5At} 重置（${a.r5Rel}）` : '满额'}</span>${a.resetCredits?`<span style="color:var(--accent);font-size:10.5px;margin-left:6px">可重置 ${a.resetCredits} 次</span>`:''}</span>
+                <span class="mono" style="color:var(--text-1);font-weight:600">${a.q5h}%</span>
+              </div>
+              <div class="bar"><div class="bar-fill" style="width:${a.q5h}%;background:${c}"></div></div>
+            </div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;color:var(--text-2);margin-bottom:4px">
+                <span>7 天额度 <span class="mono" style="font-size:10.5px;color:var(--text-3);margin-left:4px" title="重置 ${a.r7Full}">${a.r7At} 重置（${a.r7Rel}）</span></span>
+                <span class="mono" style="color:var(--text-1);font-weight:600">${a.q7d}%</span>
+              </div>
+              <div class="bar"><div class="bar-fill" style="width:${a.q7d}%;opacity:0.55"></div></div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+            <div class="mono" style="font-size:26px;font-weight:700;line-height:1">${a.q5h}<span style="font-size:13px;color:var(--text-2)">%</span></div>
+            ${sparkSvg(a.pts, c)}
+          </div>
+        </div>
+        <div class="hero-meta">
+          <span>Credits <b class="mono">${a.credits}</b></span>
+          <span>工作区 <b>${a.team}</b></span>
+          <span>登录 <b>${a.login}</b></span>
+          <span title="${aExp.tip}">订阅 <b class="mono" style="color:${aExp.tone}">${aExp.hero}</b></span>
+          <span>上次使用 <b class="mono">${a.lastUsed}</b></span>
+          <span style="margin-left:auto">额度更新 <b class="mono">${a.updatedAt}</b></span>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="t-head" style="grid-template-columns:1.75fr 1fr 0.85fr 0.85fr 112px"><div>账号</div><div>订阅 / 到期</div><div>5H 额度</div><div>7D 额度</div><div style="text-align:right">操作</div></div>
+        ${ACCTS.map(x=>{const exp=acctExpiryMeta(x);return `
+        <div class="t-row mob-hide ${x.id===S.acctIdx?'selected':''}" style="grid-template-columns:1.75fr 1fr 0.85fr 0.85fr 112px" onclick="S.acctIdx=${x.id};render()">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0">
+            ${S.batch?'<input type="checkbox" checked onclick="event.stopPropagation()"/>':`<div class="avatar">${x.abbr}</div>`}
+            <div style="min-width:0">
+              <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                <span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${x.email}</span>
+                ${x.cur?'<span class="chip active" style="height:18px;font-size:10px;padding:0 6px">当前</span>':''}
+                ${x.wsl?'<span class="chip" style="height:18px;font-size:10px;padding:0 6px">WSL</span>':''}
+                ${x.reauth?'<span class="chip" style="height:18px;font-size:10px;padding:0 6px;background:var(--danger-bg);color:var(--danger)">需重登</span>':''}
+              </div>
+              <div style="font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px">${x.name}</div>
+            </div>
+          </div>
+          <div style="min-width:0">
+            <div><span class="chip ${x.plan.startsWith('Pro')?'active':''}">${x.plan}</span></div>
+            <div class="mono" style="font-size:10.5px;color:${exp.tone};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${exp.tip}">${exp.row}</div>
+          </div>
+          <div style="min-width:0" title="${x.r5At?`${x.r5At} 重置（${x.r5Rel}）`:'满额'}${x.resetCredits?` · 可重置 ${x.resetCredits} 次`:''}">
+            <div class="mono" style="font-size:11.5px;color:var(--${x.st});font-weight:600">${x.q5h}%</div>
+            <div class="mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px">${x.r5At?`${x.r5At} 重置`:'满额'}</div>
+          </div>
+          <div style="min-width:0" title="${x.r7Full} 重置（${x.r7Rel}）">
+            <div class="mono" style="font-size:11.5px;color:var(--text-1);font-weight:600">${x.q7d}%</div>
+            <div class="mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px">${x.r7At} 重置</div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:4px">
+            <button class="btn btn-ghost" style="height:22px;padding:0 8px" onclick="event.stopPropagation();openModal('codex-switch')">${x.cur?'重用':'切换'}</button>
+            <button class="btn btn-ghost" style="height:22px;padding:0 7px" onclick="openAcctCtx(event,'${x.email}',${x.cur})">···</button>
+          </div>
+        </div>
+        <div class="t-row mob-only ${x.id===S.acctIdx?'selected':''}" style="flex-direction:column;gap:7px;padding:12px 14px" onclick="S.acctIdx=${x.id};render()">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              <div class="avatar">${x.abbr}</div>
+              <div style="min-width:0"><div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${x.email}</div><div style="font-size:11px;color:var(--text-3)">${x.name}${x.cur?' · 当前':''}${x.reauth?' · 需重登':''}</div></div>
+            </div>
+            <div class="mono" style="font-size:15px;font-weight:700;color:var(--${x.st});flex-shrink:0">${x.q5h}%</div>
+          </div>
+          <div class="mono" style="font-size:10.5px;color:var(--text-3);display:flex;justify-content:space-between;gap:8px;width:100%">
+            <span>5H ${x.r5At?`${x.r5At} 重置`:'满额'} · 7D ${x.q7d}%（${x.r7At}）</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:6px;border-top:1px solid var(--border)">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0"><span class="chip ${x.plan.startsWith('Pro')?'active':''}">${x.plan}</span><span class="mono" style="font-size:10.5px;color:${exp.tone}">${exp.row}</span></div>
+            <div style="display:flex;gap:5px">
+              <button class="btn btn-ghost" style="height:26px;padding:0 10px" onclick="event.stopPropagation();openModal('codex-switch')">${x.cur?'重用':'切换'}</button>
+              <button class="btn btn-ghost" style="height:26px;padding:0 8px" onclick="openAcctCtx(event,'${x.email}',${x.cur})">···</button>
+            </div>
+          </div>
+        </div>`;}).join('')}
+      </section>
+    </div>${S.batch?`<div class="batch-dock"><span style="font-weight:600">已选 4 项</span><button class="btn btn-ghost" onclick="toast('批量刷新配额')">刷新配额</button><button class="btn btn-ghost" onclick="toast('导出 JSON')">导出 JSON</button><button class="btn btn-danger-soft" onclick="openModal('danger')">删除选中</button><button class="btn btn-primary" onclick="S.batch=false;render()">完成</button></div>`:''}`;
+  }
+
+  if (S.codexSub==='sessions') {
+    const allSess = [
+      { id:0, sid:'sess_9a4f2c8e', title:'重构 Desko Windows 11 桌面骨架', dir:'desko', cwd:'C:\\Code\\Codespace\\desko', env:'Windows', time:'今天 19:46', reqs:14, total:'48.2K', cost:'$0.18', fresh:'11.0K', cached:'31.0K', out:'6.2K', pFresh:23, pCached:64, pOut:13 },
+      { id:1, sid:'sess_7b1e08a1', title:'排查 Tauri 构建产物签名脚本', dir:'desko', cwd:'C:\\Code\\Codespace\\desko', env:'Windows', time:'今天 15:12', reqs:9, total:'31.5K', cost:'$0.11', fresh:'8.2K', cached:'19.1K', out:'4.2K', pFresh:26, pCached:61, pOut:13 },
+      { id:2, sid:'sess_3d8c41f0', title:'优化局域网传输流式 SHA-256 校验', dir:'api-server', cwd:'/home/jxiaow/api-server', env:'WSL · Ubuntu', time:'昨天 22:10', reqs:21, total:'62.8K', cost:'$0.24', fresh:'14.5K', cached:'40.2K', out:'8.1K', pFresh:23, pCached:64, pOut:13 }
+    ];
+    const sessList = S.sessDir==='全部' ? allSess : allSess.filter(s=>s.dir===S.sessDir);
+    const cur = sessList.find(s=>s.id===S.sessIdx) || sessList[0];
+    const dirs = [['全部', 3], ['desko', 2], ['api-server', 1]];
+    return bar + `<div class="split" style="grid-template-columns:310px 1fr">
+      <div class="split-l" style="overflow:visible;position:relative">
+        <div style="padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:6px;position:relative;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:5px">
+            <button class="btn btn-ghost" style="height:24px;padding:0 9px;${S.sessDir!=='全部'?'border-color:var(--accent-border);color:var(--accent)':''}" onclick="S.sessDirOpen=!S.sessDirOpen;render()">
+              目录：${S.sessDir} ▾
+            </button>
+            ${S.sessModel?`<button class="chip active" onclick="S.sessModel='';render()" title="点击清除模型筛选">${S.sessModel} ×</button>`:''}
+          </div>
+          ${S.sessDir!=='全部'
+            ? `<button class="btn btn-danger-soft" style="height:22px;padding:0 8px" onclick="openModal('danger')">清空此目录</button>`
+            : `<span class="mono" style="font-size:11px;color:var(--text-3)">共 ${sessList.length} 条 · $0.53</span>`}
+          ${S.sessDirOpen?`<div class="tag-popover">
+            ${dirs.map(d=>`<button class="tag-opt ${S.sessDir===d[0]?'active':''}" onclick="S.sessDir='${d[0]}';S.sessDirOpen=false;render()"><span>${d[0]==='全部'?'全部工作目录':d[0]}</span><span class="mono" style="font-size:11px;opacity:0.75">${S.sessDir===d[0]?'✓ ':''}${d[1]}</span></button>`).join('')}
+          </div>`:''}
+        </div>
+        <div style="flex:1;overflow-y:auto">
+          ${sessList.map(s=>`<div class="t-row ${s.id===S.sessIdx?'selected':''}" style="display:block;padding:11px 14px" onclick="S.sessIdx=${s.id};if(S.vp==='mobile')S.mobDetail=true;render()">
+            <div style="font-weight:${s.id===S.sessIdx?600:500};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.title}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--text-3)">
+              <span style="display:inline-flex;align-items:center;gap:5px"><span class="chip" style="height:18px;font-size:10px">${s.dir}</span>${s.env.startsWith('WSL')?'<span class="chip active" style="height:18px;font-size:10px">WSL</span>':''}</span>
+              <span class="mono" style="color:${s.id===S.sessIdx?'var(--accent)':'var(--text-2)'}">${s.total} · ${s.cost}</span>
+            </div>
+          </div>`).join('')}
+        </div>
+      </div>
+      <div class="split-r" style="padding:20px 24px">
+        <div style="display:flex;flex-direction:column;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--border)">
+          <div>
+            <div style="font-size:16px;font-weight:600;letter-spacing:-0.015em;line-height:1.4">${cur.title}</div>
+            <div class="mono" style="font-size:11.5px;color:var(--text-3);margin-top:4px">${cur.time} · ${cur.reqs} 次请求 · ${cur.env}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-ghost" onclick="toast('已在资源管理器打开位置')">打开位置</button>
+            <button class="btn btn-ghost" onclick="toast('打开原始 JSONL 会话文件')">打开文件</button>
+            <button class="btn btn-danger-soft" style="margin-left:auto" onclick="openModal('danger')">移到回收站</button>
+          </div>
+        </div>
+
+        <div class="panel" style="padding:16px 18px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <div><span style="font-size:11.5px;color:var(--text-2)">本次会话总消耗</span><div class="mono" style="font-size:22px;font-weight:700;margin-top:2px">${cur.total} <span style="font-size:13px;font-weight:500;color:var(--accent)">${cur.cost}</span></div></div>
+            <span class="mono" style="font-size:11px;color:var(--text-3)">缓存命中 ${cur.pCached}%</span>
+          </div>
+          <div style="height:7px;border-radius:99px;overflow:hidden;display:flex;background:var(--track-bg)">
+            <div style="width:${cur.pFresh}%;background:#3b82f6"></div>
+            <div style="width:${cur.pCached}%;background:var(--accent)"></div>
+            <div style="width:${cur.pOut}%;background:var(--warn)"></div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:11.5px">
+            <div><span class="dot" style="background:#3b82f6;margin-right:5px"></span><span style="color:var(--text-2)">净输入</span> <span class="mono" style="font-weight:600">${cur.fresh}</span></div>
+            <div><span class="dot" style="background:var(--accent);margin-right:5px"></span><span style="color:var(--text-2)">缓存命中</span> <span class="mono" style="font-weight:600">${cur.cached}</span></div>
+            <div><span class="dot" style="background:var(--warn);margin-right:5px"></span><span style="color:var(--text-2)">输出</span> <span class="mono" style="font-weight:600">${cur.out}</span></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="t-row" style="grid-template-columns:92px 1fr auto"><span style="color:var(--text-2)">会话 ID</span><span class="mono">${cur.sid}</span><button class="btn btn-ghost" style="height:22px" onclick="flashCopy(this)">复制</button></div>
+          <div class="t-row" style="grid-template-columns:92px 1fr auto"><span style="color:var(--text-2)">工作目录</span><span class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${cur.cwd}</span><button class="btn btn-ghost" style="height:22px" onclick="flashCopy(this)">复制</button></div>
+          <div class="t-row" style="grid-template-columns:92px 1fr auto"><span style="color:var(--text-2)">运行来源</span><span>${cur.env}</span><span class="mono" style="font-size:11px;color:var(--text-3)">JSONL</span></div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (S.codexSub==='usage') {
+    if (S.usageDrill) {
+      const mSess = [
+        ['重构 Desko Windows 11 桌面骨架','desko','今天 19:46','48.2K','$0.18',0],
+        ['排查 Tauri 构建产物签名脚本','desko','今天 15:12','31.5K','$0.11',1],
+        ['优化局域网传输流式 SHA-256 校验','api-server','昨天 22:10','62.8K','$0.24',2],
+        ['整理 Codex 用量统计与缓存命中计算','desko','12-01 18:20','54.1K','$0.19',0],
+        ['修复笔记全屏模式 Esc 焦点归位','desko','11-30 14:05','22.6K','$0.08',1]
+      ];
+      return bar + `<div style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <button class="btn btn-ghost" onclick="S.usageDrill='';render()">← 返回用量概览</button>
+          <span style="color:var(--text-3)">/</span>
+          <span class="mono" style="font-weight:600;font-size:13px">${S.usageDrill}</span>
+          <span class="chip active">共 ${mSess.length} 条会话 · 1.34M · $4.62</span>
+        </div>
+        <label class="search-wrap">${ico('search','ico-sm')}<input placeholder="在 ${S.usageDrill} 中搜索..." /></label>
+      </div>
+      <div class="scroll-body">
+        <div class="panel">
+          <div class="t-head" style="grid-template-columns:1.8fr 90px 100px 90px 136px"><div>会话标题</div><div>目录</div><div>时间</div><div>消耗</div><div style="text-align:right">操作</div></div>
+          ${mSess.map(x=>`<div class="t-row" style="grid-template-columns:1.8fr 90px 100px 90px 136px">
+            <div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${x[0]}</div>
+            <div><span class="chip">${x[1]}</span></div>
+            <div class="mono" style="font-size:11.5px;color:var(--text-3)">${x[2]}</div>
+            <div class="mono" style="font-size:11.5px;color:var(--accent)">${x[3]} <span style="color:var(--text-3)">${x[4]}</span></div>
+            <div style="display:flex;justify-content:flex-end;gap:4px">
+              <button class="btn btn-ghost" style="height:22px;padding:0 7px" onclick="flashCopy(this)">复制 ID</button>
+              <button class="btn btn-ghost" style="height:22px;padding:0 7px;color:var(--accent)" onclick="S.usageDrill='';S.codexSub='sessions';S.sessIdx=${x[5]};render()">详情 →</button>
+            </div>
+          </div>`).join('')}
+        </div>
+      </div>`;
+    }
+    const presets = {
+      today: { label:'2026-12-03 · 本地时间 00:00 起', total:'142.4K', cost:'$0.52', cache:'66.8%', sess:'6' },
+      week:  { label:'2026-11-27 至 2026-12-03 · 本地时间', total:'1.86M', cost:'$6.48', cache:'64.2%', sess:'18' },
+      month: { label:'2026-11-04 至 2026-12-03 · 本地时间', total:'7.42M', cost:'$25.90', cache:'61.5%', sess:'74' },
+      all:   { label:'全部本地会话记录', total:'18.9M', cost:'$64.20', cache:'62.1%', sess:'196' }
+    };
+    const p = presets[S.usageRange] || presets.week;
+    const bars=[45,62,38,84,70,92,58], days=['11/27','11/28','11/29','11/30','12/01','12/02','今天'], dVals=['180K','248K','152K','336K','280K','368K','142K'], dCosts=['$0.64','$0.88','$0.51','$1.18','$0.96','$1.29','$0.52'];
+    return bar + `<div class="scroll-body">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="seg">
+          <button class="${S.usageRange==='today'?'active':''}" onclick="S.usageRange='today';render()">今天</button>
+          <button class="${S.usageRange==='week'?'active':''}" onclick="S.usageRange='week';render()">近 7 天</button>
+          <button class="${S.usageRange==='month'?'active':''}" onclick="S.usageRange='month';render()">近 30 天</button>
+          <button class="${S.usageRange==='all'?'active':''}" onclick="S.usageRange='all';render()">全部</button>
+        </div>
+        <span class="mono" style="font-size:11px;color:var(--text-3)">${p.label}</span>
+      </div>
+      <div class="kpi-grid">
+        <div class="panel" style="padding:14px"><div style="font-size:11.5px;color:var(--text-2)">总 Token</div><div class="mono" style="font-size:20px;font-weight:700;margin-top:4px">${p.total}</div></div>
+        <div class="panel" style="padding:14px"><div style="font-size:11.5px;color:var(--text-2)">估算金额</div><div class="mono" style="font-size:20px;font-weight:700;margin-top:4px">${p.cost}</div></div>
+        <div class="panel" style="padding:14px"><div style="font-size:11.5px;color:var(--text-2)">缓存命中率</div><div class="mono" style="font-size:20px;font-weight:700;margin-top:4px;color:var(--accent)">${p.cache}</div></div>
+        <div class="panel" style="padding:14px"><div style="font-size:11.5px;color:var(--text-2)">活跃会话</div><div class="mono" style="font-size:20px;font-weight:700;margin-top:4px">${p.sess}</div></div>
+      </div>
+      <div class="panel" style="padding:16px 18px">
+        <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span style="font-weight:600">${S.usageRange==='today'?'今日小时用量走势':'近 7 日 Token 用量趋势'}</span><span class="mono" style="font-size:11px;color:var(--text-3)">净输入 24% · 缓存 64% · 输出 12%</span></div>
+        <div style="height:7px;border-radius:99px;overflow:hidden;display:flex;background:var(--track-bg);margin-bottom:14px"><div style="width:24%;background:#3b82f6"></div><div style="width:64%;background:var(--accent)"></div><div style="width:12%;background:var(--warn)"></div></div>
+        <div class="bar-grid">
+          ${bars.map((v,i)=>`<div style="display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:flex-end" title="${dVals[i]} (${dCosts[i]})"><span class="mono" style="font-size:10px;color:var(--text-2)">${dVals[i]}</span><div class="bar-col-w" style="height:${v}%;border-radius:5px 5px 2px 2px;background:var(--accent);opacity:0.85"></div><span class="mono" style="font-size:10.5px;color:var(--text-3)">${days[i]}</span></div>`).join('')}
+        </div>
+      </div>
+      <div class="panel" style="min-height:240px">
+        <div style="padding:8px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+          <div class="seg">
+            <button class="${S.usageTab==='models'?'active':''}" onclick="S.usageTab='models';render()">按模型 (2)</button>
+            <button class="${S.usageTab==='daily'?'active':''}" onclick="S.usageTab='daily';render()">每日明细 (7)</button>
+          </div>
+          <span style="font-size:11px;color:var(--text-3)">${S.usageTab==='models'?'点击模型可展开关联会话':'按本地日期倒序排列'}</span>
+        </div>
+        <div>
+        ${S.usageTab==='models'
+          ? `<div class="t-head" style="grid-template-columns:1.5fr 90px 1.4fr 70px 84px"><div>模型（点击查看全部关联会话）</div><div>总 Token</div><div>净输入 / 缓存 / 输出</div><div>请求</div><div style="text-align:right">估算金额</div></div>
+             <div class="t-row" style="height:46px;grid-template-columns:1.5fr 90px 1.4fr 70px 84px" onclick="S.usageDrill='gpt-5.4-codex';render()"><div><div class="mono" style="font-weight:500">gpt-5.4-codex</div><div class="bar" style="width:96px;height:3px;margin-top:4px"><div class="bar-fill" style="width:72%"></div></div></div><div class="mono" style="font-weight:600">1.34M</div><div class="mono" style="font-size:11px;color:var(--text-2)">310K / <span style="color:var(--accent)">898K</span> / 132K</div><div class="mono" style="font-size:11.5px;color:var(--text-2)">142</div><div class="mono" style="text-align:right;color:var(--accent)">$4.62 →</div></div>
+             <div class="t-row" style="height:46px;grid-template-columns:1.5fr 90px 1.4fr 70px 84px" onclick="S.usageDrill='o3-mini';render()"><div><div class="mono" style="font-weight:500">o3-mini</div><div class="bar" style="width:96px;height:3px;margin-top:4px"><div class="bar-fill" style="width:28%;opacity:0.65"></div></div></div><div class="mono" style="font-weight:600">380K</div><div class="mono" style="font-size:11px;color:var(--text-2)">102K / <span style="color:var(--accent)">220K</span> / 58K</div><div class="mono" style="font-size:11.5px;color:var(--text-2)">38</div><div class="mono" style="text-align:right;color:var(--accent)">$1.32 →</div></div>`
+          : `<div class="t-head" style="grid-template-columns:1.5fr 90px 1.4fr 70px 84px"><div>日期</div><div>总 Token</div><div>净输入 / 缓存 / 输出</div><div>请求</div><div style="text-align:right">估算金额</div></div>
+             ${days.map((d,i)=>`<div class="t-row" style="height:44px;grid-template-columns:1.5fr 90px 1.4fr 70px 84px"><div class="mono" style="font-weight:500">${d}</div><div class="mono" style="font-weight:600;color:var(--accent)">${dVals[i]}</div><div class="mono" style="font-size:11px;color:var(--text-2)">24% / <span style="color:var(--accent)">64%</span> / 12%</div><div class="mono" style="font-size:11.5px;color:var(--text-2)">${12+i*3}</div><div class="mono" style="text-align:right">${dCosts[i]}</div></div>`).reverse().join('')}`}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  return bar + `<div class="scroll-body">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div class="seg"><button class="active">全部 3</button><button>账号 1</button><button>会话 2</button></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-ghost" onclick="openModal('danger')">清空账号</button><button class="btn btn-danger-soft" onclick="openModal('danger')">清空会话</button></div>
+    </div>
+    <div class="panel">
+      <div class="t-row" style="grid-template-columns:1.6fr 1fr 120px"><div><div style="font-weight:500">old.temp@test.dev</div><div style="font-size:11px;color:var(--text-3)">账号 · Free · 昨天删除</div></div><div style="font-size:11.5px;color:var(--text-2)">账号回收站</div><div style="display:flex;justify-content:flex-end;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="toast('已恢复账号')">恢复</button><button class="btn btn-danger-soft" style="height:22px" onclick="openModal('danger')">彻删</button></div></div>
+      <div class="t-row" style="grid-template-columns:1.6fr 1fr 120px"><div><div style="font-weight:500">临时测试对话：正则匹配脚本</div><div class="mono" style="font-size:11px;color:var(--text-3)">会话 · desko · 42 KB · 2 小时前删除</div></div><div style="font-size:11.5px;color:var(--text-2)">会话回收站</div><div style="display:flex;justify-content:flex-end;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="toast('已恢复会话')">恢复</button><button class="btn btn-danger-soft" style="height:22px" onclick="openModal('danger')">彻删</button></div></div>
+    </div>
+  </div>`;
+}
+
+function viewNotes() {
+  const bar = `<div class="stage-bar">
+    <div class="bar-l">
+      <span class="stage-title">笔记</span>
+      <div class="seg">
+        <button class="${S.noteView==='all'?'active':''}" onclick="S.noteView='all';render()">全部 12</button>
+        <button class="${S.noteView==='pin'?'active':''}" onclick="S.noteView='pin';render()">置顶 2</button>
+        <button class="${S.noteView==='star'?'active':''}" onclick="S.noteView='star';render()">收藏 3</button>
+        <button class="${S.noteView==='archive'?'active':''}" onclick="S.noteView='archive';render()">归档 4</button>
+      </div>
+    </div>
+    <div class="bar-r">
+      <label class="search-wrap">${ico('search','ico-sm')}<input placeholder="搜索笔记 (Ctrl+K)" /></label>
+      <button class="btn btn-ghost" onclick="S.noteBatch=!S.noteBatch;render()">${S.noteBatch?'完成':'选择'}</button>
+      <button class="btn btn-ghost" onclick="openModal('note-lock')" title="锁定/解锁加密笔记">${ico('lock','ico-sm')}</button>
+      <button class="btn btn-primary" onclick="S.noteMode='new';if(S.vp==='mobile')S.mobDetail=true;render()">${ico('plus','ico-sm')} 新建笔记</button>
+    </div>
+  </div>`;
+  const fb = fallback('笔记'); if (fb) return bar + fb;
+
+  const archiveBanner = S.noteView==='archive'
+    ? `<div style="padding:8px 16px;background:var(--head-bg);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-2)"><span>归档笔记不会出现在「全部」中，仍可搜索（共 4 条）</span><button class="btn btn-ghost" style="height:22px" onclick="toast('已全部取消归档')">全部取消归档</button></div>`
+    : '';
+
+  const editorPane = S.noteMode==='none'
+    ? `<div class="split-r" style="justify-content:center;align-items:center;text-align:center">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:10px;max-width:260px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--chip-bg);display:grid;place-items:center;color:var(--text-3)">${ico('notes')}</div>
+          <div style="font-size:14px;font-weight:600">未选择笔记</div>
+          <div style="font-size:12px;color:var(--text-3)">点击左侧列表查看内容，或直接写一条新笔记。</div>
+          <button class="btn btn-primary" style="margin-top:4px" onclick="S.noteMode='new';render()">${ico('plus','ico-sm')} 新建笔记</button>
+        </div>
+      </div>`
+    : S.noteMode==='locked'
+    ? `<div class="split-r" style="padding:18px 28px 14px;position:relative">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3)">
+            <span class="mono">昨天 21:10</span>
+            <span class="chip" style="color:var(--accent);background:var(--accent-soft)">已加密</span>
+          </div>
+          <button class="btn btn-ghost" style="height:24px;padding:0 8px" onclick="S.noteMode='none';render()">✕</button>
+        </div>
+        <div style="font-size:20px;font-weight:600;letter-spacing:-0.02em;padding:6px 0 4px">个人服务器私钥备忘</div>
+        <div style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;padding-bottom:40px">
+          <div style="color:var(--text-3);display:flex;align-items:center;gap:6px;font-size:12.5px">${ico('lock','ico-sm')}<span>此笔记已加密，输入口令以查看内容</span></div>
+          <div style="display:flex;align-items:center;gap:6px;width:min(300px,90%)">
+            <input class="input" type="password" style="height:30px" placeholder="输入笔记口令..." onkeydown="if(event.key==='Enter'){S.noteUnlocked=true;S.noteMode='preview';render();toast('已解锁')}" autofocus />
+            <button class="btn btn-primary" style="height:30px;padding:0 14px" onclick="S.noteUnlocked=true;S.noteMode='preview';render();toast('已解锁')">解锁</button>
+          </div>
+          <button class="nb-btn" style="font-size:11.5px;color:var(--text-3)" onclick="toast('使用当前主密码恢复笔记口令')">忘记口令？用主密码恢复</button>
+        </div>
+      </div>`
+    : S.noteMode==='preview'
+    ? `<div class="split-r" style="padding:18px 28px 14px;${S.noteFull?'position:absolute;inset:0;background:var(--stage-bg);z-index:20;padding:24px 56px 16px':''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3)">
+            <span class="mono">今天 19:42</span>
+            <span class="chip active">#设计</span>
+            <span class="chip">预览态</span>
+          </div>
+          <div class="mob-hide" style="display:flex;gap:5px">
+            <button class="btn btn-primary" style="height:24px" onclick="S.noteMode='edit';render()">编辑</button>
+            <button class="btn btn-ghost" style="height:24px" onclick="flashCopy(this)">复制</button>
+            ${S.noteUnlocked?`<button class="btn btn-ghost" style="height:24px;padding:0 7px" title="重新锁定笔记" aria-label="重新锁定笔记" onclick="S.noteUnlocked=false;S.noteMode='locked';render();toast('已重新锁定')">${ico('lock','ico-sm')}</button>`:''}
+            <button class="btn btn-ghost" style="height:24px" onclick="S.noteFull=!S.noteFull;render()">${S.noteFull?'退出全屏':'全屏'}</button>
+            <button class="btn btn-ghost" style="height:24px;padding:0 8px" onclick="S.noteMode='none';render()" title="关闭预览（查看未选中态）">✕</button>
+          </div>
+        </div>
+        <div style="font-size:20px;font-weight:600;letter-spacing:-0.02em;padding:6px 0 4px">Desko 桌面端重构规范</div>
+        <div style="flex:1;line-height:1.85;font-size:13.5px;color:var(--text-1);display:flex;flex-direction:column;gap:10px" ondblclick="S.noteMode='edit';render()" title="双击进入编辑">
+          <p>采用 Windows 11 L 形壳体，彻底移除旧版底层光斑和套娃外框。</p>
+          <div style="display:flex;flex-direction:column;gap:6px;padding-left:2px">
+            <label style="display:flex;align-items:center;gap:8px;color:var(--text-2);text-decoration:line-through"><input type="checkbox" checked /> 确定曜石深色 / 瓷白浅色双套高对比 Token</label>
+            <label style="display:flex;align-items:center;gap:8px;color:var(--text-2);text-decoration:line-through"><input type="checkbox" checked /> 补齐 8 大模块与 Codex 四子页完整交互</label>
+            <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" /> 进入 Phase 1 真实 Vue / Tauri 代码落地</label>
+          </div>
+        </div>
+      </div>`
+    : S.noteMode==='new'
+    ? `<div class="split-r" style="padding:18px 28px 8px;${S.noteFull?'position:absolute;inset:0;background:var(--stage-bg);z-index:20;padding:24px 56px 10px':''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3)">
+            <span class="mono">刚刚</span>
+            <span class="chip active">新建草稿</span>
+          </div>
+          <div class="mob-hide" style="display:flex;gap:5px">
+            <button class="btn btn-ghost" style="height:24px" onclick="S.noteMode='preview';render()">取消</button>
+            <button class="btn btn-ghost" style="height:24px" onclick="S.noteFull=!S.noteFull;render()">${S.noteFull?'退出全屏':'全屏'}</button>
+            <button class="btn btn-primary" style="height:24px" onclick="S.noteMode='preview';render();toast('已保存新笔记')">保存笔记</button>
+          </div>
+        </div>
+        <input style="font-size:20px;font-weight:600;letter-spacing:-0.02em;padding:6px 0 2px" placeholder="输入笔记标题..." autofocus />
+        <textarea style="flex:1;line-height:1.85;resize:none;font-size:13.5px;color:var(--text-1)" placeholder="开始写作，输入 / 唤起命令菜单，支持 Markdown、待办与粘贴图片..."></textarea>
+        <div class="note-editor-bar">
+          <button class="nb-btn" onclick="toast('撤销')">撤销</button>
+          <button class="nb-btn" onclick="toast('重做')">重做</button>
+          <button class="nb-btn" onclick="S.noteSlash=!S.noteSlash;render()">/ 命令</button>
+          <button class="nb-btn" onclick="toast('插入图片或文件到正文')">插入媒体</button>
+          <button class="nb-btn" onclick="toast('插入 #标签')">#标签</button>
+          <span class="mono" style="margin-left:auto;font-size:11px;color:var(--text-3)">草稿 · 0 字</span>
+          ${S.noteSlash?`<div class="tag-popover" style="left:0;top:auto;bottom:36px;width:200px">
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入标题 1')"><span>标题 1</span><span class="mono" style="color:var(--text-3)">#</span></button>
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入任务列表')"><span>任务列表</span><span class="mono" style="color:var(--text-3)">[]</span></button>
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入代码块')"><span>代码块</span><span class="mono" style="color:var(--text-3)">\`\`\`</span></button>
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入引用')"><span>引用块</span><span class="mono" style="color:var(--text-3)">&gt;</span></button>
+          </div>`:''}
+        </div>
+      </div>`
+    : `<div class="split-r" style="padding:18px 28px 8px;${S.noteFull?'position:absolute;inset:0;background:var(--stage-bg);z-index:20;padding:24px 56px 10px':''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3)">
+            <span class="mono">今天 19:42</span>
+            <span class="chip active">#设计</span>
+            <span class="chip" style="color:var(--warn)">编辑中</span>
+          </div>
+          <div style="display:flex;gap:5px">
+            <button class="btn btn-primary" style="height:24px" onclick="S.noteMode='preview';render();toast('已保存并返回预览')">完成</button>
+            <button class="btn btn-ghost" style="height:24px" onclick="S.noteFull=!S.noteFull;render()">${S.noteFull?'退出全屏':'全屏'}</button>
+            <button class="btn btn-ghost" style="height:24px;padding:0 8px" onclick="toast('更多：置顶 / 收藏 / 加密 / 导出 / 删除')">···</button>
+          </div>
+        </div>
+
+        <input style="font-size:20px;font-weight:600;letter-spacing:-0.02em;padding:6px 0 2px" value="Desko 桌面端重构规范" />
+        <textarea style="flex:1;line-height:1.85;resize:none;font-size:13.5px;color:var(--text-1)">采用 Windows 11 L 形壳体，彻底移除旧版底层光斑和套娃外框。
+
+- [x] 确定曜石深色 / 瓷白浅色双套高对比 Token
+- [x] 补齐 8 大模块与 Codex 四子页完整交互
+- [ ] 进入 Phase 1 真实 Vue / Tauri 代码落地</textarea>
+
+        <div class="note-editor-bar">
+          <button class="nb-btn" onclick="toast('撤销')">撤销</button>
+          <button class="nb-btn" onclick="toast('重做')">重做</button>
+          <button class="nb-btn" onclick="S.noteSlash=!S.noteSlash;render()">/ 命令</button>
+          <button class="nb-btn" onclick="toast('插入图片或文件到正文')">插入媒体</button>
+          <button class="nb-btn" onclick="toast('插入 #标签')">#标签</button>
+          <span class="mono" style="margin-left:auto;font-size:11px;color:var(--text-3)">已自动保存 · 186 字</span>
+          ${S.noteSlash?`<div class="tag-popover" style="left:0;top:auto;bottom:36px;width:200px">
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入标题 1')"><span>标题 1</span><span class="mono" style="color:var(--text-3)">#</span></button>
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入任务列表')"><span>任务列表</span><span class="mono" style="color:var(--text-3)">[]</span></button>
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入代码块')"><span>代码块</span><span class="mono" style="color:var(--text-3)">\`\`\`</span></button>
+            <button class="tag-opt" onclick="S.noteSlash=false;render();toast('插入引用')"><span>引用块</span><span class="mono" style="color:var(--text-3)">&gt;</span></button>
+          </div>`:''}
+        </div>
+      </div>`;
+
+  const allTags = [
+    ['全部', 12], ['#设计', 4], ['#发版', 3], ['#网络', 5], ['#Tauri', 2],
+    ['#Rust', 3], ['#前端', 6], ['#服务器', 2], ['#灵感', 4], ['#待办', 5]
+  ];
+  const filteredTags = allTags.filter(t => !S.noteTagQuery || t[0].toLowerCase().includes(S.noteTagQuery.toLowerCase()));
+
+  return bar + archiveBanner + `<div class="split">
+    <div class="split-l" style="overflow:visible;position:relative">
+      <div style="padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:relative">
+        <button class="btn btn-ghost" style="height:24px;padding:0 9px;${S.noteTag!=='全部'?'border-color:var(--accent-border);color:var(--accent)':''}" onclick="S.noteTagOpen=!S.noteTagOpen;render()">
+          标签：${S.noteTag} ▾
+        </button>
+        ${S.noteTag!=='全部'?`<button class="chip" onclick="S.noteTag='全部';S.noteTagOpen=false;render()">清除</button>`:'<span class="mono" style="font-size:11px;color:var(--text-3)">10 个标签</span>'}
+        ${S.noteTagOpen?`<div class="tag-popover">
+          <label class="search-wrap" style="width:100%">${ico('search','ico-sm')}<input style="width:100%" placeholder="搜索标签..." value="${S.noteTagQuery}" oninput="S.noteTagQuery=this.value;render()" autofocus /></label>
+          <div style="overflow-y:auto;max-height:190px;display:flex;flex-direction:column;gap:2px">
+            ${filteredTags.map(t=>`<button class="tag-opt ${S.noteTag===t[0]?'active':''}" onclick="S.noteTag='${t[0]}';S.noteTagOpen=false;S.noteTagQuery='';render()"><span>${t[0]}</span><span class="mono" style="font-size:11px;opacity:0.75">${S.noteTag===t[0]?'✓ ':''}${t[1]}</span></button>`).join('')}
+          </div>
+        </div>`:''}
+      </div>
+      <div style="flex:1;overflow-y:auto">
+      ${S.noteMode==='new'?`<div class="t-row selected" style="display:block;padding:11px 14px;border-left:2px solid var(--accent)">
+        <div style="display:flex;align-items:center;gap:6px"><span style="font-weight:600;color:var(--accent)">未命名新笔记</span><span class="chip active" style="height:18px;font-size:10px;padding:0 6px">草稿</span></div>
+        <div style="font-size:11.5px;color:var(--text-3);margin-top:3px">正在右侧编辑新内容...</div>
+        <div class="mono" style="font-size:10.5px;color:var(--text-3);margin-top:6px">刚刚 · 未保存</div>
+      </div>`:''}
+      <div class="note-list-grp">置顶</div>
+      <div class="t-row ${S.noteMode==='preview'||S.noteMode==='edit'?'selected':''}" style="display:block;padding:11px 14px" onclick="S.noteUnlocked=false;S.noteMode='preview';if(S.vp==='mobile')S.mobDetail=true;render()" oncontextmenu="openNoteCtx(event,'Desko 桌面端重构规范',false)">
+        <div style="display:flex;align-items:center;gap:6px">${S.noteBatch?'<input type="checkbox" checked onclick="event.stopPropagation()"/>':''}<span style="font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Desko 桌面端重构规范</span><button class="nb-btn" style="height:20px;padding:0 5px;flex-shrink:0" title="更多操作" onclick="openNoteCtx(event,'Desko 桌面端重构规范',false)">···</button></div>
+        <div style="font-size:11.5px;color:var(--text-2);margin-top:3px">采用 Windows 11 L 形壳体，彻底移除旧版光斑...</div>
+        <div class="mono" style="font-size:10.5px;color:var(--text-3);margin-top:6px;display:flex;justify-content:space-between"><span>今天 19:42 · #设计</span><span>☑ 2/3 · 2 附件</span></div>
+      </div>
+      <div class="note-list-grp">普通</div>
+      <div class="t-row ${S.noteMode==='locked'?'selected':''}" style="display:block;padding:11px 14px" onclick="S.noteMode='locked';if(S.vp==='mobile')S.mobDetail=true;render()" oncontextmenu="openNoteCtx(event,'个人服务器私钥备忘',true)">
+        <div style="display:flex;align-items:center;gap:6px;font-weight:500">${S.noteBatch?'<input type="checkbox" onclick="event.stopPropagation()"/>':ico('lock','ico-sm')}<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">个人服务器私钥备忘</span><button class="nb-btn" style="height:20px;padding:0 5px;flex-shrink:0" title="更多操作" onclick="openNoteCtx(event,'个人服务器私钥备忘',true)">···</button></div>
+        <div style="font-size:11.5px;color:var(--text-3);margin-top:3px">内容已加密锁定 · 点击输入笔记口令解锁</div>
+        <div class="mono" style="font-size:10.5px;color:var(--text-3);margin-top:6px">昨天 21:10 · 已加密</div>
+      </div>
+      </div>
+    </div>
+    ${editorPane}
+  </div>
+  ${S.noteBatch?`<div class="batch-dock">
+    <span style="font-weight:600">已选 2 条</span>
+    <button class="btn btn-ghost" onclick="openNoteExportModal('已选 2 条笔记')">导出</button>
+    <button class="btn btn-ghost" onclick="toast('合并所选笔记（≥2条）')">合并</button>
+    <button class="btn btn-ghost" onclick="toast('批量归档')">归档</button>
+    <button class="btn btn-danger-soft" onclick="openModal('danger')">删除</button>
+    <button class="btn btn-primary" onclick="S.noteBatch=false;render()">完成</button>
+  </div>`:''}`;
+}
+
+function viewOther(id) {
+  const names = { entries:'网址收藏', files:'文件快捷', mfa:'验证码', fileshare:'局域网传输', tunnel:'内网穿透', bypass:'网络选路' };
+  const addLabels = { entries:'新增条目', files:'添加快捷方式', mfa:'添加验证码', fileshare:'发送文件', tunnel:'添加服务', bypass:'开始探测' };
+  const bar = `<div class="stage-bar">
+    <div class="bar-l">
+      <span class="stage-title">${names[id]}</span>
+      ${id==='fileshare'?`<div class="seg">
+        <button class="${S.fsDirFilter==='all'?'active':''}" onclick="S.fsDirFilter='all';render()">全部 4</button>
+        <button class="${S.fsDirFilter==='in'?'active':''}" onclick="S.fsDirFilter='in';render()">收到 2</button>
+        <button class="${S.fsDirFilter==='out'?'active':''}" onclick="S.fsDirFilter='out';render()">发出 2</button>
+      </div>`:''}
+    </div>
+    <div class="bar-r">
+      ${id==='entries'||id==='files'||id==='fileshare'?`<label class="search-wrap">${ico('search','ico-sm')}<input placeholder="${id==='fileshare'?'搜索传输记录...':`搜索${names[id]} (Ctrl+K)`}" /></label>`:''}
+      ${id==='entries'?`<button class="btn btn-ghost" onclick="S.entryBatch=!S.entryBatch;render()">${S.entryBatch?'完成':'选择'}</button>`:''}
+      ${id==='fileshare'?'<button class="btn btn-ghost" onclick="openModal(\'settings\')">共享设置</button><button class="btn btn-ghost" onclick="setVp(\'shareweb\',document.querySelectorAll(\'.st-btn\')[4])">预览独立网页</button>':''}
+      ${id==='bypass'
+        ? `<button class="btn btn-ghost" onclick="toast('正在检查全部直连状态...')">检查全部</button><button class="btn btn-ghost" style="padding:0 8px" onclick="toast('更多：复制直连清单 / 撤销上次配置')">···</button><button class="btn btn-primary" onclick="openModal('bypass-apply')">配置直连 2</button>`
+        : id==='fileshare' ? ''
+        : `<button class="btn btn-primary" onclick="${id==='entries'?"S.entryMode='new';render()":id==='files'?"openModal('file-form')":id==='mfa'?"openModal('mfa-form')":id==='tunnel'?"openModal('tunnel-svc')":`toast('${addLabels[id]}')`}">${ico('plus','ico-sm')} ${addLabels[id]}</button>`}
+    </div>
+  </div>`;
+  const fb = fallback(names[id]); if (fb) return bar + fb;
+
+  if (id==='entries') {
+    const allEntries = [
+      { id:0, abbr:'GH', bg:'linear-gradient(135deg,#24292f,#4b5563)', name:'GitHub Enterprise', cat:'开发', url:'https://github.com', user:'jxiaow@company.com', pwd:'ghp_9xK2#mP7vQ4!', note:'公司研发主仓库，开启 2FA', date:'2026-11-18', paths:[['Pull Requests','/pulls'],['Actions CI','/actions']] },
+      { id:1, abbr:'CF', bg:'linear-gradient(135deg,#f38020,#ea580c)', name:'Cloudflare Dashboard', cat:'基础设施', url:'https://dash.cloudflare.com', user:'ops@desko.local', pwd:'cf_Ops#8821!Lk', note:'域名解析与内网穿透主账号', date:'2026-11-05', paths:[['DNS 记录','/dns'],['Zero Trust','/zero-trust']] },
+      { id:2, abbr:'PG', bg:'linear-gradient(135deg,#336791,#1d4ed8)', name:'Production Postgres', cat:'数据库', url:'10.0.14.22:5432', user:'readonly_audit', pwd:'pg_Audit$2026', note:'生产只读审计账号，仅内网直连', date:'2026-10-22', paths:[] }
+    ];
+    const cats = [['全部',28],['开发',12],['基础设施',8],['数据库',5],['其他',3]];
+    const list = S.entryCat==='全部' ? allEntries : allEntries.filter(e=>e.cat===S.entryCat);
+    const cur = list.find(e=>e.id===S.entryIdx) || list[0];
+
+    return bar + `<div class="split" style="grid-template-columns:300px 1fr">
+      <div class="split-l" style="overflow:visible;position:relative">
+        <div style="padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:relative">
+          <button class="btn btn-ghost" style="height:24px;padding:0 9px;${S.entryCat!=='全部'?'border-color:var(--accent-border);color:var(--accent)':''}" onclick="S.entryCatOpen=!S.entryCatOpen;render()">分类：${S.entryCat} ▾</button>
+          <span class="mono" style="font-size:11px;color:var(--text-3)">共 ${list.length} 条</span>
+          ${S.entryCatOpen?`<div class="tag-popover">
+            ${cats.map(c=>`<button class="tag-opt ${S.entryCat===c[0]?'active':''}" onclick="S.entryCat='${c[0]}';S.entryCatOpen=false;render()"><span>${c[0]}</span><span class="mono" style="font-size:11px;opacity:0.75">${S.entryCat===c[0]?'✓ ':''}${c[1]}</span></button>`).join('')}
+          </div>`:''}
+        </div>
+        <div style="flex:1;overflow-y:auto">
+          ${S.entryMode==='new'?`<div class="t-row selected" style="grid-template-columns:34px 1fr auto;padding:10px 12px">
+            <div class="brand-tile" style="background:var(--accent);color:var(--btn-primary-text)">+</div>
+            <div style="min-width:0"><div style="font-weight:600;color:var(--accent)">未命名新收藏</div><div style="font-size:11px;color:var(--text-3)">正在右侧新建...</div></div>
+            <span class="chip active">草稿</span>
+          </div>`:''}
+          ${list.map(e=>`<div class="t-row ${S.entryMode!=='new' && e.id===cur.id?'selected':''}" style="grid-template-columns:34px 1fr auto;padding:10px 12px" onclick="S.entryIdx=${e.id};S.entryMode='view';S.entryShowPwd=false;if(S.vp==='mobile')S.mobDetail=true;render()">
+            ${S.entryBatch?'<input type="checkbox" checked onclick="event.stopPropagation()" style="margin:auto"/>':`<div class="brand-tile" style="background:${e.bg}">${e.abbr}</div>`}
+            <div style="min-width:0">
+              <div style="font-weight:${e.id===cur.id?600:500};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.name}</div>
+              <div class="mono" style="font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.url.replace(/^https?:\/\//,'')}</div>
+            </div>
+            <span class="chip">${e.cat}</span>
+          </div>`).join('')}
+        </div>
+      </div>
+      <div class="split-r no-pad" style="padding:0;display:flex;flex-direction:column;overflow:hidden">
+        ${S.entryMode!=='view' ? `
+          <div class="entry-detail-pad" style="flex:1;overflow-y:auto;padding:20px 26px;display:flex;flex-direction:column;gap:14px">
+            <div style="font-size:16px;font-weight:600;padding-bottom:12px;border-bottom:1px solid var(--border)">${S.entryMode==='new'?'新增网址收藏':'编辑收藏 · '+cur.name}</div>
+            <div class="form-2col">
+              <div><label class="field-lbl">名称 *</label><input class="input" data-af placeholder="例如：GitHub Enterprise" value="${S.entryMode==='new'?'':cur.name}" /></div>
+              <div><label class="field-lbl">所属分类 *</label><input class="input" placeholder="选择或输入新分类" value="${S.entryMode==='new'?'':cur.cat}" /></div>
+            </div>
+            <div><label class="field-lbl">网址 *</label><input class="input mono" placeholder="https://..." value="${S.entryMode==='new'?'':cur.url}" /></div>
+            <div class="form-2col">
+              <div><label class="field-lbl">登录用户名</label><input class="input mono" value="${S.entryMode==='new'?'':cur.user}" /></div>
+              <div><label class="field-lbl">登录密码</label><input class="input mono" type="password" value="${S.entryMode==='new'?'':cur.pwd}" /></div>
+            </div>
+            <div class="panel">
+              <div style="padding:9px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+                <span style="font-size:12px;font-weight:500;color:var(--text-2)">子路径（内联编辑）</span>
+                <button class="btn btn-ghost" style="height:22px" onclick="toast('已新增一行子路径')">+ 添加子路径</button>
+              </div>
+              <div style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+                ${(S.entryMode==='new'?[['','']]:cur.paths.length?cur.paths:[['','']]).map(p=>`
+                  <div class="entry-path-edit" style="display:grid;grid-template-columns:1fr 1.3fr auto;gap:8px;align-items:center">
+                    <input class="input" style="height:26px" placeholder="路径标签（如 Issues）" value="${p[0]}" />
+                    <input class="input mono" style="height:26px" placeholder="/issues" value="${p[1]}" />
+                    <button class="btn btn-danger-soft" style="height:26px;padding:0 8px" onclick="toast('已移除子路径')">✕</button>
+                  </div>`).join('')}
+              </div>
+            </div>
+            <div><label class="field-lbl">备注</label><textarea class="input" style="height:60px;padding:8px 10px;resize:none" placeholder="可选备注...">${S.entryMode==='new'?'':cur.note}</textarea></div>
+          </div>
+          <div style="padding:10px 26px;border-top:1px solid var(--border);background:var(--stage-bg);display:flex;justify-content:flex-end;gap:8px;flex-shrink:0">
+            <button class="btn btn-ghost" style="height:28px;padding:0 14px" onclick="S.entryMode='view';render()">取消</button>
+            <button class="btn btn-primary" style="height:28px;padding:0 14px" onclick="S.entryMode='view';render();toast('已保存收藏条目')">保存条目</button>
+          </div>
+        ` : `
+        <div class="entry-detail-pad" style="flex:1;overflow-y:auto;padding:20px 26px;display:flex;flex-direction:column;gap:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--border);flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0">
+              <div class="brand-tile" style="width:42px;height:42px;font-size:15px;background:${cur.bg}">${cur.abbr}</div>
+              <div style="min-width:0">
+                <div style="font-size:16px;font-weight:600;letter-spacing:-0.015em">${cur.name}</div>
+                <div style="font-size:11.5px;color:var(--text-3);margin-top:2px">${cur.cat} · 添加于 ${cur.date}</div>
+              </div>
+            </div>
+            <div class="mob-hide" style="display:flex;gap:6px;flex-shrink:0">
+              <button class="btn btn-ghost" onclick="S.entryMode='edit';render()">编辑</button>
+              <button class="btn btn-ghost" style="padding:0 8px" onclick="toast('更多：创建副本 / 删除条目')">···</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="t-row" style="grid-template-columns:86px 1fr auto"><span style="color:var(--text-2)">网址</span><span class="mono" style="color:var(--accent)">${cur.url}</span><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="flashCopy(this)">复制</button><button class="btn btn-ghost" style="height:22px;color:var(--accent)" onclick="toast('在浏览器打开 ${cur.url}')">打开 ↗</button></div></div>
+            <div class="t-row" style="grid-template-columns:86px 1fr auto"><span style="color:var(--text-2)">用户名</span><span class="mono">${cur.user}</span><button class="btn btn-ghost" style="height:22px" onclick="flashCopy(this)">复制</button></div>
+            <div class="t-row" style="grid-template-columns:86px 1fr auto"><span style="color:var(--text-2)">登录密码</span><span class="mono" style="letter-spacing:${S.entryShowPwd?'0':'0.14em'}">${S.entryShowPwd?cur.pwd:'••••••••••••'}</span><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px;padding:0 6px" title="${S.entryShowPwd?'隐藏密码':'显示密码'}" aria-label="${S.entryShowPwd?'隐藏密码':'显示密码'}" onclick="S.entryShowPwd=!S.entryShowPwd;render()">${ico(S.entryShowPwd?'eyeOff':'eye','ico-sm')}</button><button class="btn btn-primary" style="height:22px" onclick="flashCopy(this,'已复制密码，30 秒后自动清空')">复制密码</button></div></div>
+          </div>
+
+          <div class="panel">
+            <div style="padding:9px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:12px;font-weight:500;color:var(--text-2)">子路径（${cur.paths.length}）</span>
+            </div>
+            ${cur.paths.length
+              ? cur.paths.map(p=>`<div class="t-row entry-path-row" style="grid-template-columns:1fr auto;min-height:38px" onclick="toast('在浏览器打开 ${cur.url}${p[1]}')"><div><span style="font-weight:500">${p[0]}</span> <span class="mono" style="font-size:11px;color:var(--text-3);margin-left:8px">${p[1]}</span></div><span style="font-size:11.5px;color:var(--accent)">打开 ↗</span></div>`).join('')
+              : `<div style="padding:14px;font-size:12px;color:var(--text-3)">暂无子路径，可在「编辑」中添加常用直达路径。</div>`}
+          </div>
+
+          ${cur.note?`<div style="font-size:12px;color:var(--text-2);padding:2px 4px"><span style="color:var(--text-3);margin-right:6px">备注：</span>${cur.note}</div>`:''}
+        </div>
+        `}
+      </div>
+    </div>
+    ${S.entryBatch?`<div class="batch-dock"><span style="font-weight:600">已选 ${list.length} 条</span><button class="btn btn-danger-soft" onclick="openModal('danger')">删除选中</button><button class="btn btn-primary" onclick="S.entryBatch=false;render()">完成</button></div>`:''}`;
+  }
+
+  if (id==='files') {
+    const fList = [
+      ['Desko 源码目录','C:\\Code\\Codespace\\desko','目录','DIR','var(--accent-soft)','var(--accent)'],
+      ['SSH Config','C:\\Users\\jxiaow\\.ssh\\config','文件','CFG','var(--chip-bg)','var(--text-2)'],
+      ['Hosts 文件','C:\\Windows\\System32\\drivers\\etc\\hosts','文件','SYS','var(--chip-bg)','var(--text-2)']
+    ];
+    return bar + `<div class="scroll-body"><div class="panel">
+      <div class="t-head" style="grid-template-columns:1.3fr 2fr 196px"><div>名称（右键更多操作）</div><div>本地路径</div><div style="text-align:right">快捷操作</div></div>
+      ${fList.map(f=>`
+      <div class="t-row" style="grid-template-columns:1.3fr 2fr 196px" oncontextmenu="openFileCtx(event,'${f[0]}')" onclick="toast('已打开 ${f[0]}')">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <div class="avatar" style="background:${f[4]};color:${f[5]};border-color:transparent">${f[3]}</div>
+          <div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${f[0]}</div>
+        </div>
+        <div class="mono" style="font-size:11.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${f[1]}</div>
+        <div style="display:flex;justify-content:flex-end;gap:4px">
+          <button class="btn btn-ghost" style="height:22px;padding:0 7px" onclick="event.stopPropagation();toast('已打开 ${f[0]}')">打开</button>
+          <button class="btn btn-ghost" style="height:22px;padding:0 7px" onclick="event.stopPropagation();flashCopy(this)">复制</button>
+          <button class="btn btn-ghost" style="height:22px;padding:0 7px" onclick="event.stopPropagation();toast('在默认终端中打开')">终端</button>
+          <button class="btn btn-ghost" style="height:22px;padding:0 7px" onclick="event.stopPropagation();openFileCtx(event,'${f[0]}')">···</button>
+        </div>
+      </div>`).join('')}
+    </div></div>`;
+  }
+
+  if (id==='mfa') {
+    return bar + `<div class="scroll-body"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px">
+      ${[['GitHub','482 910','jxiaow@company.com',24,'#24292f'],['Cloudflare','719 304','ops@desko.local',18,'#ea580c'],['AWS Console','105 882','prod-admin',5,'#d97706']].map(x=>`<div class="mfa-token ${x[3]<10?'expiring':''}" onclick="S.mfaCopied='${x[0]}';render();setTimeout(()=>{if(S.mfaCopied==='${x[0]}'){S.mfaCopied='';render();}},1400)">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="display:flex;align-items:center;gap:8px"><span class="dot" style="background:${x[4]};width:8px;height:8px"></span><span style="font-weight:600">${x[0]}</span></div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="mono" style="font-size:11px;color:${x[3]<10?'var(--danger)':'var(--text-3)'}">${x[3]}s</span>
+            <button class="nb-btn" style="height:20px;padding:0 5px;color:var(--text-3)" title="删除验证码" onclick="event.stopPropagation();openModal('danger')">✕</button>
+          </div>
+        </div>
+        <div class="mono" style="font-size:26px;font-weight:700;color:${x[3]<10?'var(--danger)':'var(--text-1)'};letter-spacing:0.1em;margin:12px 0 6px">${x[1]}</div>
+        <div style="font-size:11.5px;color:var(--text-2);display:flex;justify-content:space-between"><span>${x[2]}</span><span style="color:${S.mfaCopied===x[0]?'var(--ok)':'var(--accent)'};font-size:11px;font-weight:500">${S.mfaCopied===x[0]?'✓ 已复制':'点击复制'}</span></div>
+        <div class="mfa-progress"><div class="mfa-progress-fill" style="width:${(x[3]/30)*100}%"></div></div>
+      </div>`).join('')}
+    </div></div>`;
+  }
+
+  if (id==='fileshare') {
+    const recs = [
+      { dir:'in', type:'file', title:'desko-v1.0.20.msi', meta:'18.4 MB · Downloads/Desko', time:'19:22' },
+      { dir:'out', type:'text', title:'curl -sL https://preview.desko.dev/health', meta:'42 B · 纯文本', time:'18:50' },
+      { dir:'in', type:'file', title:'design-assets-pack.zip', meta:'64.2 MB · Downloads/Desko', time:'16:14' },
+      { dir:'out', type:'file', title:'ui-redesign-spec.md', meta:'12 KB · 文档', time:'14:08' }
+    ].filter(r => S.fsDirFilter==='all' || r.dir===S.fsDirFilter);
+
+    return bar + `<div style="flex:1;min-height:0;display:flex;flex-direction:column;position:relative">
+      ${S.fsRunning?`<div style="padding:7px 18px;border-bottom:1px solid var(--border);background:var(--head-bg);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="dot" style="background:var(--ok)"></span>
+          <span class="mono" style="font-size:11.5px;color:var(--accent)">http://192.168.1.104:53317</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button class="nb-btn" style="height:22px;padding:0 7px" onclick="flashCopy(this)">复制地址</button>
+          <button class="nb-btn" style="height:22px;padding:0 7px;${S.fsQrOpen?'color:var(--accent)':''}" onclick="S.fsQrOpen=!S.fsQrOpen;render()">手机扫码</button>
+          <button class="nb-btn" style="height:22px;padding:0 7px;color:var(--danger)" onclick="S.fsRunning=false;S.fsQrOpen=false;render();toast('已停止局域网传输服务')">停止</button>
+        </div>
+      </div>`:''}
+
+      ${S.fsQrOpen?`<div style="padding:12px 16px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:center;gap:14px">
+        <div style="width:64px;height:64px;border-radius:7px;background:#fff;padding:5px;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;flex-shrink:0">
+          ${[1,1,1,0,1,1,0,1,1,0,1,1,0,1,1,0,1,1,0,1,1,0,1,1,1].map(b=>`<span style="background:${b?'#111':'#fff'};border-radius:1px"></span>`).join('')}
+        </div>
+        <div style="flex:1"><div style="font-weight:600;font-size:12.5px">同局域网手机扫码打开独立传输网页</div><div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">http://192.168.1.104:53317</div></div>
+        <button class="nb-btn" onclick="S.fsQrOpen=false;render()">✕</button>
+      </div>`:''}
+
+      <div class="scroll-body" style="padding:14px 18px;gap:8px">
+        ${recs.map(r=>`<div class="panel" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0">
+            <span class="chip ${r.dir==='in'?'active':''}">${r.dir==='in'?'收到':'发出'}</span>
+            <div style="min-width:0">
+              <div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
+              <div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">${r.meta} · ${r.time}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0">
+            <button class="btn btn-ghost" style="height:22px;padding:0 8px" onclick="${r.type==='text'?'flashCopy(this)':'toast(\'在资源管理器定位\')'}">${r.type==='text'?'复制':'定位'}</button>
+            <button class="btn btn-danger-soft" style="height:22px;padding:0 7px" onclick="toast('已删除记录')">删</button>
+          </div>
+        </div>`).join('')}
+      </div>
+
+      ${S.fsRunning
+        ? `<div style="padding:10px 16px 14px;border-top:1px solid var(--border);background:var(--stage-bg);flex-shrink:0">
+        <div class="panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+          <textarea style="width:100%;min-height:68px;max-height:140px;resize:none;font-size:13px;line-height:1.6" placeholder="输入多行文字、代码片段发送/暂存（Ctrl+Enter 发送），或直接拖入文件到窗口任意位置..." onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){this.value='';toast('已发送文字')}"></textarea>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding-top:8px;border-top:1px solid var(--border);gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px">
+              <button class="btn btn-ghost" style="height:26px" onclick="toast('选择文件发送（也支持整页直接拖入）')">${ico('files','ico-sm')} 发送文件</button>
+              <span style="font-size:11.5px;color:var(--text-3)">目录：<strong style="color:var(--text-2);font-weight:500">Downloads/Desko ▾</strong></span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="mono" style="font-size:11px;color:var(--text-3)">0 / 64 KB</span>
+              <button class="btn btn-primary" style="height:26px;padding:0 14px" onclick="toast('已发送文字')">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>`
+        : `<div style="padding:12px 16px 14px;border-top:1px solid var(--border);background:var(--head-bg);flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2)">
+          <span class="dot" style="background:var(--text-3)"></span>
+          <span>局域网传输服务未启动，当前仅可浏览历史记录。</span>
+        </div>
+        <button class="btn btn-primary" style="height:28px;padding:0 14px" onclick="S.fsRunning=true;render();toast('已启动局域网传输服务')">启动服务</button>
+      </div>`}
+    </div>`;
+  }
+
+  if (id==='tunnel') {
+    return bar + `<div class="scroll-body">
+      <div class="panel" style="padding:13px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:8px"><span class="dot" style="background:var(--ok)"></span><strong>desko-main</strong><span class="mono" style="color:var(--text-2)">desko.dev · PID 14820 · 14ms</span></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-ghost" onclick="openModal('tunnel-diag')">连接诊断</button>
+          <button class="btn btn-ghost" onclick="openModal('tunnel-setup')">接入配置</button>
+          <button class="btn btn-danger-soft" onclick="toast('已停止隧道')">停止隧道</button>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="padding:8px 14px;border-bottom:1px solid var(--border);background:var(--head-bg);display:flex;justify-content:space-between;align-items:center;font-size:11.5px">
+          <span style="font-weight:600">本地服务映射（2）</span>
+          <button class="btn btn-ghost" style="height:22px;color:var(--accent)" onclick="toast('已将未登记规则立即应用到隧道')">立即应用</button>
+        </div>
+        <div class="tunnel-flow">
+          <div style="width:130px;min-width:0"><div style="font-weight:600">局域网传输</div><div style="font-size:11px;color:var(--ok)">● 已登记 · 允许上传</div></div>
+          <span class="node-pill">127.0.0.1:53317</span>
+          <div class="link-wire"></div>
+          <span class="node-pill" style="color:var(--accent);border-color:var(--accent-border)">https://share.desko.dev</span>
+          <div style="display:flex;gap:4px">
+            <button class="btn btn-ghost" style="height:24px" onclick="flashCopy(this)">复制</button>
+            <button class="btn btn-ghost" style="height:24px" onclick="openModal('tunnel-svc')">公网设置</button>
+          </div>
+        </div>
+        <div class="tunnel-flow">
+          <div style="width:130px;min-width:0"><div style="font-weight:600">Desko Web 预览</div><div style="font-size:11px;color:var(--warn)">● 待应用</div></div>
+          <span class="node-pill">127.0.0.1:5173</span>
+          <div class="link-wire warn"></div>
+          <span class="node-pill">https://preview.desko.dev</span>
+          <div style="display:flex;gap:4px">
+            <button class="btn btn-ghost" style="height:24px" onclick="flashCopy(this)">复制</button>
+            <button class="btn btn-danger-soft" style="height:24px;padding:0 7px" onclick="openModal('danger')">移除</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  return bar + `<div class="scroll-body">
+    <div class="panel" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;gap:10px;align-items:center">
+        <input class="input" style="height:34px;font-size:13px;flex:1" placeholder="输入域名、URL、IPv4 或网段（Enter 开始探测）" onkeydown="if(event.key==='Enter'){S.bpProbeOpen=true;render()}" />
+        <button class="btn btn-primary" style="height:34px;padding:0 16px;font-size:12.5px" onclick="S.bpProbeOpen=true;render()">开始探测</button>
+      </div>
+      ${S.bpProbeOpen?`<div style="padding:12px 14px;border-radius:8px;background:var(--surface-2);border:1px solid var(--accent-border);display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><span style="font-weight:600;color:var(--ok)">● 建议配置内网直连</span> <span class="mono" style="font-size:11.5px;color:var(--text-2);margin-left:8px">10.0.0.0/8 → Ethernet (1ms)</span></div>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-ghost" style="height:24px" onclick="flashCopy(this)">复制结论</button>
+            <button class="btn btn-ghost" style="height:24px" onclick="S.bpProbeOpen=false;render();toast('已加入待处理清单')">加入清单</button>
+            <button class="btn btn-primary" style="height:24px" onclick="openModal('bypass-apply')">配置直连</button>
+            <button class="nb-btn" style="height:24px" onclick="S.bpProbeOpen=false;render()">✕</button>
+          </div>
+        </div>
+        <details style="font-size:11.5px;color:var(--text-2)"><summary style="cursor:pointer">查看技术详情</summary><div class="mono" style="margin-top:6px;padding:7px 10px;border-radius:6px;background:var(--stage-bg);border:1px solid var(--border)">route: 10.0.0.0/8 via 10.0.0.1 dev Ethernet metric 15</div></details>
+      </div>`:''}
+    </div>
+
+    <div class="panel">
+      <div style="padding:8px 14px;border-bottom:1px solid var(--border);background:var(--head-bg);display:flex;justify-content:space-between;align-items:center;font-size:11.5px">
+        <span style="font-weight:600;color:var(--warn)">待处理（1）</span>
+        <span style="color:var(--text-3)">探测完成后可一键写入系统直连路由</span>
+      </div>
+      <div class="tunnel-flow">
+        <div style="width:160px;min-width:0"><div class="mono" style="font-weight:600">10.0.0.0/8</div><div style="font-size:11px;color:var(--warn)">待配置 · 内网网段</div></div>
+        <div class="link-wire warn"></div>
+        <span class="node-pill">自动选择 · Ethernet</span>
+        <div style="display:flex;gap:4px">
+          <button class="btn btn-ghost" style="height:24px" onclick="S.bpProbeOpen=true;render()">重测</button>
+          <button class="btn btn-danger-soft" style="height:24px;padding:0 7px" onclick="openModal('danger')">移出</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div style="padding:8px 14px;border-bottom:1px solid var(--border);background:var(--head-bg);display:flex;justify-content:space-between;align-items:center;font-size:11.5px">
+        <span style="font-weight:600;color:var(--ok)">已配置直连（2）</span>
+        <label class="search-wrap" style="height:22px">${ico('search','ico-sm')}<input style="width:120px;font-size:11px" placeholder="按名称筛选..." /></label>
+      </div>
+      ${[['*.internal.corp','Ethernet · 10.0.0.1'],['git.company.local','Ethernet · 10.0.0.1']].map(item=>`
+        <div class="tunnel-flow" style="cursor:pointer" onclick="S.bpExpanded=S.bpExpanded==='${item[0]}'?'':'${item[0]}';render()">
+          <div style="width:160px;min-width:0"><div class="mono" style="font-weight:600">${item[0]}</div><div style="font-size:11px;color:var(--ok)">● 直连生效中</div></div>
+          <div class="link-wire"></div>
+          <span class="node-pill" style="color:var(--accent);border-color:var(--accent-border)">${item[1]}</span>
+          <button class="btn btn-ghost" style="height:24px">${S.bpExpanded===item[0]?'收起':'详情'}</button>
+        </div>
+        ${S.bpExpanded===item[0]?`<div style="padding:12px 16px;background:var(--head-bg);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <input class="input mono" style="height:28px;flex:1;min-width:180px" value="${item[0]}" />
+          <button class="btn btn-primary" style="height:28px" onclick="toast('已重新探测并保存修改')">探测并保存</button>
+          <button class="btn btn-ghost" style="height:28px" onclick="openModal('bypass-apply')">更换出口</button>
+          <button class="btn btn-danger-soft" style="height:28px" onclick="openModal('danger')">移出清单</button>
+        </div>`:''}
+      `).join('')}
+    </div>
+  </div>`;
+}
+
+function renderModal() {
+  if (!S.modals.length) return '';
+  const id = S.modals[S.modals.length-1];
+  const wrap = (title, body, foot, size='') => `<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="modal ${size}"><div class="modal-head"><span>${title}</span><button class="modal-close" onclick="closeModal()" title="关闭 (Esc)">✕</button></div>${body}${foot?`<div class="modal-foot">${foot}</div>`:''}</div></div>`;
+  if (id==='change-pwd') return wrap('修改主密码', `<div class="modal-body">
+    <div><label class="field-lbl">当前主密码 *</label><input class="input" type="password" data-af placeholder="输入当前主密码..." /></div>
+    <div><label class="field-lbl">新主密码（至少 6 位）*</label><input class="input" type="password" placeholder="输入新主密码..." /></div>
+    <div><label class="field-lbl">再次输入新主密码 *</label><input class="input" type="password" placeholder="再次确认新主密码..." /></div>
+    <div style="font-size:11.5px;color:var(--text-3)">修改主密码后，已登录的 Desko Web 浏览器会话将失效并需重新登录。</div>
+  </div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('主密码已修改')">确认修改</button>`);
+
+  if (id==='settings') {
+    const t = S.setTab;
+    const sw = (on=true, msg='已切换开关') => `<button class="switch ${on?'on':''}" onclick="this.classList.toggle('on');toast('${msg}')"></button>`;
+    const accents = ['#2dd4bf','#3b82f6','#6366f1','#a855f7','#f43f5e','#e11d48','#f97316','#f59e0b','#84cc16','#10b981','#64748b','#a8a29e'];
+    const setNav = [
+      { g:'通用', items:[['appearance','外观'],['modules','模块']] },
+      { g:'模块配置', items:[['s-notes','笔记'],['s-files','文件快捷'],['s-fileshare','局域网传输'],['s-codex','Codex']] },
+      { g:'数据与安全', items:[['s-web','Web 访问'],['s-profiles','档案'],['s-backup','数据与备份'],['s-security','安全'],['s-about','关于']] }
+    ];
+    let pane = '';
+    if (t==='appearance') pane = `
+      <div style="font-weight:600;font-size:14.5px">外观</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="panel" style="padding:13px;cursor:pointer;border-color:var(--accent-border)" onclick="document.documentElement.setAttribute('data-theme','dark')"><div style="font-weight:600">曜石深色</div><div style="font-size:11.5px;color:var(--text-3);margin-top:3px">深邃低刺激 · 默认</div></div>
+        <div class="panel" style="padding:13px;cursor:pointer" onclick="document.documentElement.setAttribute('data-theme','light')"><div style="font-weight:600">瓷白浅色</div><div style="font-size:11.5px;color:var(--text-3);margin-top:3px">通透干净 · 曜石黑主钮</div></div>
+      </div>
+      <div class="panel" style="padding:13px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:12px;font-weight:500">窗口材质</div>
+          <div style="font-size:11px;color:var(--text-3);margin-top:2px">Win11 优先原生 Mica，不支持时依次降级为淡化壁纸 / 4% 纸感微噪点</div>
+        </div>
+        <div class="seg">
+          <button class="${S.material==='mica'?'active':''}" onclick="S.material='mica';render()">跟随系统</button>
+          <button class="${S.material==='paper'?'active':''}" onclick="S.material='paper';render()">纸感微噪点</button>
+          <button class="${S.material==='solid'?'active':''}" onclick="S.material='solid';render()">纯色分层</button>
+        </div>
+      </div>
+      <div class="panel" style="padding:13px 14px">
+        <div style="font-size:12px;font-weight:500;margin-bottom:10px">强调色（12 色单选，点击实时预览）</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${accents.map(c=>`<button style="width:20px;height:20px;border-radius:50%;background:${c};border:2px solid var(--stage-bg);box-shadow:0 0 0 1px var(--border-hi)" onclick="document.documentElement.style.setProperty('--accent','${c}');toast('已切换强调色')"></button>`).join('')}
+        </div>
+      </div>`;
+    else if (t==='modules') pane = `
+      <div style="font-weight:600;font-size:14.5px">功能模块（8 项）</div>
+      <div class="panel">${MODS.map(m=>`<div class="t-row" style="grid-template-columns:1fr auto;min-height:42px"><div><div style="font-weight:500">${m.name}</div><div style="font-size:11px;color:var(--text-3)">${m.desc}</div></div>${sw(true,'已更新模块开关')}</div>`).join('')}</div>`;
+    else if (t==='s-notes') pane = `
+      <div style="font-weight:600;font-size:14.5px">笔记设置</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">粘贴时整理格式</div><div style="font-size:11px;color:var(--text-3)">自动清理外部网页冗余样式</div></div>${sw(true)}</div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">笔记加密口令</div><div style="font-size:11px;color:var(--text-3)">已设置 · 所有加密笔记共用</div></div><button class="btn btn-ghost" style="height:24px" onclick="openModal('note-lock')">修改口令</button></div>
+      </div>`;
+    else if (t==='s-files') pane = `
+      <div style="font-weight:600;font-size:14.5px">文件快捷（桌面）</div>
+      <div class="panel"><div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">默认终端</div><div style="font-size:11px;color:var(--text-3)">右键「在终端中打开」使用的终端</div></div><div class="seg"><button class="active">自动</button><button>Windows Terminal</button><button>CMD</button></div></div></div>`;
+    else if (t==='s-fileshare') pane = `
+      <div style="font-weight:600;font-size:14.5px">局域网传输设置</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr 90px"><span>服务端口</span><input class="input mono" style="height:26px" value="53317" /></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>仅本机访问</span>${sw(false)}</div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>独立访问口令（已设置）</span><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="toast('修改访问口令')">修改</button><button class="btn btn-danger-soft" style="height:22px" onclick="toast('已清除口令')">清除</button></div></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">共享目录（首个接收上传）</div><div class="mono" style="font-size:11px;color:var(--text-3)">C:\\Users\\jxiaow\\Downloads\\Desko</div></div><button class="btn btn-ghost" style="height:22px" onclick="toast('选择共享文件夹')">+ 添加文件夹</button></div>
+      </div>`;
+    else if (t==='s-codex') pane = `
+      <div style="font-size:11.5px;font-weight:600;color:var(--text-3);letter-spacing:0.03em">凭据与会话（桌面）</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">Codex 存储路径</div><div class="mono" style="font-size:11px;color:var(--text-3)">C:\\Users\\jxiaow\\.codex（auth.json / sessions）</div></div><button class="btn btn-ghost" style="height:24px" onclick="toast('已打开 config.toml')">打开 config.toml</button></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">切换账号时重启 Codex</div><div style="font-size:11px;color:var(--text-3)">切换后自动重启运行中的 Windows Codex 进程</div></div>${sw(true,'已更新重启策略')}</div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">自动统计 WSL 会话</div><div class="mono" style="font-size:11px;color:var(--text-3)">自动扫描 \\\\wsl.localhost\\Ubuntu\\...\\.codex</div></div>${sw(true,'已更新 WSL 统计')}</div>
+      </div>
+      <div class="panel" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:500;font-size:12px">额外会话统计目录（每行一个路径）</span><div style="display:flex;gap:5px"><button class="btn btn-ghost" style="height:22px" onclick="toast('已重新读取目录配置')">重新读取</button><button class="btn btn-primary" style="height:22px" onclick="toast('额外统计目录已保存')">保存统计目录</button></div></div>
+        <textarea class="input mono" style="height:52px;padding:7px 9px;resize:none;font-size:11.5px" placeholder="\\\\wsl.localhost\\Ubuntu\\home\\用户名\\.codex"></textarea>
+      </div>
+
+      <div style="font-size:11.5px;font-weight:600;color:var(--text-3);letter-spacing:0.03em;margin-top:4px">配额与提醒</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">自动刷新配额</div><div style="font-size:11px;color:var(--text-3)">后台定时同步账号池剩余额度</div></div><div class="seg"><button>不自动</button><button>5 分钟</button><button class="active">10 分钟</button><button>30 分钟</button></div></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">低配额预警阈值</div><div style="font-size:11px;color:var(--text-3)">低于此百分比时列表与挂件转为预警色</div></div><div class="seg"><button>剩余 10%</button><button class="active">剩余 20%</button><button>剩余 30%</button></div></div>
+      </div>
+
+      <div style="font-size:11.5px;font-weight:600;color:var(--text-3);letter-spacing:0.03em;margin-top:4px">桌面额度挂件</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">显示桌面额度挂件</div><div style="font-size:11px;color:var(--text-3)">与系统托盘菜单同步联动</div></div>${sw(true,'已切换挂件显示')}</div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">固定展开面板</div><div style="font-size:11px;color:var(--text-3)">保持读数展开，不随鼠标移开收起</div></div>${sw(S.hudPinned,'已切换固定展开')}</div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">桌面小动作</div><div style="font-size:11px;color:var(--text-3)">允许宠物眨眼、点击跳跃等微动效</div></div>${sw(true,'已切换桌面小动作')}</div>
+        <div style="padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <span style="font-weight:500;font-size:12px">挂件角色皮肤与状态预览</span>
+            <div class="seg">
+              <button class="${S.hudState==='normal'?'active':''}" onclick="S.hudState='normal';render()">充沛</button>
+              <button class="${S.hudState==='low'?'active':''}" onclick="S.hudState='low';render()">低额</button>
+              <button class="${S.hudState==='lock'?'active':''}" onclick="S.hudState='lock';render()">锁定</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+            ${['兔子','企鹅','蜗牛'].map(s=>`<button class="panel" style="padding:10px;display:flex;flex-direction:column;align-items:center;gap:6px;border-color:${S.hudSkin===s?'var(--accent-border)':'var(--border)'};background:${S.hudSkin===s?'var(--accent-soft)':'var(--surface)'}" onclick="S.hudSkin='${s}';render()"><div class="pet-idle">${renderPetSvg(s, S.hudState)}</div><span style="font-size:12px;font-weight:${S.hudSkin===s?600:500};color:${S.hudSkin===s?'var(--accent)':'var(--text-1)'}">${s}</span></button>`).join('')}
+          </div>
+        </div>
+      </div>`;
+    else if (t==='s-web') pane = `
+      <div style="font-weight:600;font-size:14.5px">Web 访问（Desko Web）</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><span class="dot" style="background:var(--ok);margin-right:6px"></span><strong>运行中 · 端口 8420</strong><div class="mono" style="font-size:11px;color:var(--accent);margin-top:2px">http://192.168.1.104:8420</div></div><div style="display:flex;gap:6px"><button class="btn btn-ghost" style="height:24px" onclick="flashCopy(this)">复制地址</button><button class="btn btn-danger-soft" style="height:24px" onclick="openModal('danger')">停止服务</button></div></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>允许局域网设备访问</span>${sw(true)}</div>
+      </div>`;
+    else if (t==='s-profiles') pane = `
+      <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:14.5px">档案管理</span><button class="btn btn-primary" style="height:24px" onclick="toast('打开新建档案弹窗')">+ 新建档案</button></div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">默认档案 <span class="chip active" style="margin-left:4px">使用中</span></div><div class="mono" style="font-size:11px;color:var(--text-3)">云目录：/desko-default</div></div><button class="btn btn-ghost" style="height:22px" onclick="toast('重命名档案')">重命名</button></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">工作环境</div><div class="mono" style="font-size:11px;color:var(--text-3)">云目录：/desko-work</div></div><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="openModal('danger')">切换</button><button class="btn btn-danger-soft" style="height:22px" onclick="openModal('danger')">删除</button></div></div>
+      </div>`;
+    else if (t==='s-backup') pane = `
+      <div style="font-weight:600;font-size:14.5px">数据与备份</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">本地数据库 & 未引用附件</div><div class="mono" style="font-size:11px;color:var(--text-3)">%APPDATA%\\desko\\vault.db · 2 个未引用附件</div></div><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="flashCopy(this)">复制路径</button><button class="btn btn-ghost" style="height:22px" onclick="openModal('danger')">清理</button></div></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">坚果云 WebDAV（已连接）</div><div style="font-size:11px;color:var(--ok)">备份密码已设置 · 最近同步 2 分钟前</div></div><div style="display:flex;gap:4px"><button class="btn btn-primary" style="height:22px" onclick="toast('正在执行云端备份...')">立即备份</button><button class="btn btn-ghost" style="height:22px" onclick="toast('打开坚果云配置')">配置</button><button class="btn btn-danger-soft" style="height:22px" onclick="openModal('danger')">断开</button></div></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>自动备份调度 / 即时备份</span><div style="display:flex;gap:8px;align-items:center"><span class="chip">每 15 分钟 ▾</span>${sw(true)}</div></div>
+        <div class="t-row" style="grid-template-columns:1fr 76px"><span>云端保留份数（1–100）</span><input class="input mono" style="height:26px" value="30" /></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>恢复与迁移（.dsbk）</span><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px" onclick="openModal('backup-restore')">云端列表</button><button class="btn btn-ghost" style="height:22px" onclick="toast('导出 .dsbk 迁移包')">导出</button><button class="btn btn-ghost" style="height:22px" onclick="openModal('backup-restore')">选文件恢复</button></div></div>
+      </div>`;
+    else if (t==='s-security') pane = `
+      <div style="font-weight:600;font-size:14.5px">安全与锁定</div>
+      <div class="panel">
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>主密码（修改后旧 Web 会话需重登）</span><button class="btn btn-ghost" style="height:24px" onclick="openModal('change-pwd')">修改主密码</button></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>闲置自动锁定</span><div style="display:flex;gap:8px;align-items:center"><input class="input mono" style="width:58px;height:24px;text-align:center" value="15" /><span style="font-size:11.5px;color:var(--text-3)">分钟</span>${sw(true)}</div></div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>关闭主窗口时锁定</span>${sw(false)}</div>
+        <div class="t-row" style="grid-template-columns:1fr auto"><span>系统锁屏时自动锁定</span>${sw(true)}</div>
+      </div>`;
+    else pane = `
+      <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:42px 20px">
+        <div class="brand-mark" style="width:48px;height:48px;font-size:20px;border-radius:12px">D</div>
+        <div style="font-size:17px;font-weight:600">案头 Desko</div>
+        <div class="mono" style="font-size:12px;color:var(--accent)">v1.0.20 · Windows / Tauri</div>
+        <div style="font-size:12px;color:var(--text-2);max-width:300px">面向开发者的本地加密个人桌面工作台，集成笔记、网址收藏、验证码、传输、穿透与 Codex 管理。</div>
+      </div>`;
+
+    const titleMap = {
+      appearance:'外观', modules:'功能模块', 's-notes':'笔记设置', 's-files':'文件快捷', 's-fileshare':'局域网传输',
+      's-codex':'Codex 设置', 's-web':'Web 访问', 's-profiles':'档案管理', 's-backup':'数据与备份', 's-security':'安全与锁定', 's-about':'关于'
+    };
+    if (S.vp==='mobile') {
+      const webTabs = [['appearance','外观'],['s-notes','笔记'],['modules','模块'],['s-fileshare','局域网传输'],['s-codex','Codex']];
+      return `<div class="overlay">
+        <div class="modal wide" style="display:flex;flex-direction:column">
+          <div class="modal-head"><span>浏览器设置</span><button class="modal-close" onclick="closeModal()">✕</button></div>
+          <div style="display:flex;gap:6px;padding:8px 14px;border-bottom:1px solid var(--border);overflow-x:auto;flex-shrink:0">
+            ${webTabs.map(it=>`<button class="chip ${t===it[0]?'active':''}" style="height:28px;padding:0 11px;flex-shrink:0" onclick="S.setTab='${it[0]}';render()">${it[1]}</button>`).join('')}
+          </div>
+          <div class="modal-body" style="padding:14px">${pane}</div>
+          <div class="modal-foot" style="justify-content:space-between">
+            <button class="btn btn-danger-soft" onclick="closeModal();S.global='lock';render()">退出浏览器访问</button>
+            <button class="btn btn-primary" onclick="closeModal()">完成</button>
+          </div>
+        </div>
+      </div>`;
+    }
+    return `<div class="overlay" onclick="if(event.target===this)closeModal()">
+      <div class="modal wide" style="display:grid;grid-template-columns:188px 1fr;grid-template-rows:1fr">
+        <div style="background:var(--shell-bg);border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;overflow-y:auto;min-height:0">
+          <div style="font-size:13.5px;font-weight:600;padding:2px 8px 10px;color:var(--text-1)">设置</div>
+          ${setNav.map(grp=>`<div class="sb-grp">${grp.g}</div>${grp.items.map(it=>`<button class="sb-item ${t===it[0]?'active':''}" onclick="S.setTab='${it[0]}';render()">${it[1]}</button>`).join('')}`).join('')}
+        </div>
+        <div style="display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--stage-bg)">
+          <div style="height:46px;padding:0 16px 0 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
+            <span style="font-size:14px;font-weight:600">${titleMap[t]||'设置'}</span>
+            <button class="modal-close" onclick="closeModal()" title="关闭 (Esc)">✕</button>
+          </div>
+          <div class="modal-body" style="padding:18px 22px">${pane}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (id==='codex-auth') {
+    const t = S.authTab;
+    const content = t==='browser'
+      ? `<div style="font-size:12.5px;color:var(--text-2);line-height:1.65">在默认浏览器完成 OpenAI / Codex 授权后，凭据将自动回调并安全写入本地库。</div>
+         <div style="padding-top:4px"><label class="field-lbl">手动回调地址（仅本机回调受限时填写）</label><input class="input" placeholder="http://localhost:1455/auth/callback?code=..." /></div>`
+      : t==='device'
+      ? `<div style="font-size:12.5px;color:var(--text-2)">打开验证页并输入下方 8 位设备码完成授权：</div>
+         <div class="panel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px">
+           <div class="mono" style="font-size:24px;font-weight:700;letter-spacing:0.16em;color:var(--accent)">WDKJ-942P</div>
+           <div style="display:flex;gap:8px"><button class="btn btn-ghost" onclick="flashCopy(this)">复制设备码</button><button class="btn btn-ghost" onclick="toast('已打开验证页')">打开验证页</button></div>
+         </div>`
+      : t==='apikey'
+      ? `<div><label class="field-lbl">API Key</label><input class="input" type="password" data-af placeholder="sk-..." /></div>
+         <div><label class="field-lbl">Base URL（可选）</label><input class="input" placeholder="留空使用官方默认端点" /></div>`
+      : `<div style="font-size:12.5px;color:var(--text-2)">选择凭据来源以快速导入已有 Codex 账号：</div>
+         <div class="panel">
+           <div class="t-row" style="grid-template-columns:1fr auto" onclick="toast('读取本机 ~/.codex/auth.json')"><div><div style="font-weight:500">本机凭据</div><div class="mono" style="font-size:11px;color:var(--text-3)">~/.codex/auth.json</div></div><span style="color:var(--accent);font-size:12px">导入 →</span></div>
+           <div class="t-row" style="grid-template-columns:1fr auto" onclick="toast('选择本地 auth.json 文件')"><div><div style="font-weight:500">从 JSON 文件导入</div><div style="font-size:11px;color:var(--text-3)">支持单个或批量选择</div></div><span style="color:var(--text-2);font-size:12px">选择 →</span></div>
+           <div class="t-row" style="grid-template-columns:1fr auto" onclick="toast('粘贴 JSON 或 Access/Refresh Token')"><div><div style="font-weight:500">粘贴 JSON / Token</div><div style="font-size:11px;color:var(--text-3)">兼容 Access Token 与 Token 组合</div></div><span style="color:var(--text-2);font-size:12px">输入 →</span></div>
+         </div>`;
+    return wrap('添加 Codex 账号', `<div class="modal-tabs">
+      <button class="modal-tab ${t==='browser'?'active':''}" onclick="S.authTab='browser';render()">浏览器登录</button>
+      <button class="modal-tab ${t==='device'?'active':''}" onclick="S.authTab='device';render()">设备码</button>
+      <button class="modal-tab ${t==='apikey'?'active':''}" onclick="S.authTab='apikey';render()">API Key</button>
+      <button class="modal-tab ${t==='import'?'active':''}" onclick="S.authTab='import';render()">导入凭据</button>
+    </div><div class="modal-body">${content}</div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已发起添加账号流程')">${t==='browser'?'开始登录':t==='device'?'重新取码':t==='apikey'?'添加账号':'导入'}</button>`);
+  }
+  if (id==='share-upload') return wrap('上传到电脑 · Downloads/Desko', `<div class="modal-body">
+    <div class="drop-zone" style="padding:16px">
+      <div style="font-weight:600;font-size:13px">点击或拖拽文件到此继续加入队列</div>
+      <button class="btn btn-ghost" style="margin-top:4px" onclick="toast('继续添加文件')">+ 再加文件</button>
+    </div>
+    <div class="panel" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px">
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span>build-release.zip (42.8 MB)</span><span class="mono" style="color:var(--accent)">68% · 14.2 MB/s</span></div>
+        <div class="bar"><div class="bar-fill" style="width:68%"></div></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-2)"><span>ui-mockups.fig (12.1 MB)</span><span class="mono" style="color:var(--ok)">✓ 已完成</span></div>
+    </div>
+  </div>`, `<button class="btn btn-ghost" onclick="closeModal();S.shareWebTab='files';render()">查看共享文件</button><button class="btn btn-primary" onclick="closeModal()">后台运行</button>`);
+
+  if (id==='tunnel-svc') return wrap('添加 / 编辑本地服务', `<div class="modal-body">
+    <div class="seg" style="width:100%;display:grid;grid-template-columns:1fr 1fr"><button class="active">局域网传输</button><button>其他本地服务</button></div>
+    <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px">
+      <div><label class="field-lbl">服务名称 *</label><input class="input" data-af value="局域网传输" /></div>
+      <div><label class="field-lbl">本机端口 *</label><input class="input mono" value="53317" /></div>
+    </div>
+    <div><label class="field-lbl">对外子域名（主域名 desko.dev）</label><input class="input mono" value="share" placeholder="share → share.desko.dev" /></div>
+    <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:10px;align-items:end">
+      <div><label class="field-lbl">公网访问口令（留空保留原口令）</label><input class="input" type="password" placeholder="设置独立公网口令..." /></div>
+      <div><label class="field-lbl">公网权限</label><div class="seg" style="width:100%;display:grid;grid-template-columns:1fr 1fr"><button class="active">只读</button><button>允许上传</button></div></div>
+    </div>
+  </div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已保存隧道服务配置')">保存</button>`);
+
+  if (id==='tunnel-diag') return wrap('隧道连接诊断', `<div class="modal-body">
+    <div class="panel">
+      <div class="t-row" style="grid-template-columns:96px 1fr"><span style="color:var(--text-2)">程序版本</span><span class="mono">cloudflared 2026.10.0（校验通过）</span></div>
+      <div class="t-row" style="grid-template-columns:96px 1fr"><span style="color:var(--text-2)">运行进程</span><span class="mono" style="color:var(--ok)">PID 14820 · 运行中</span></div>
+      <div class="t-row" style="grid-template-columns:96px 1fr"><span style="color:var(--text-2)">SHA-256</span><span class="mono" style="font-size:11px;color:var(--text-3)">a9f4c2e1...88b0d31f</span></div>
+      <div class="t-row" style="grid-template-columns:96px 1fr"><span style="color:var(--text-2)">出口节点</span><span class="mono">HKG · 14ms · 正常</span></div>
+    </div>
+  </div>`, `<button class="btn btn-ghost" onclick="toast('正在重新检查出口节点...')">检查出口节点</button><button class="btn btn-primary" onclick="closeModal()">完成</button>`);
+
+  if (id==='tunnel-setup') return wrap('Cloudflare 隧道接入配置', `<div class="modal-body">
+    <div class="panel">
+      <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">1. 获取 cloudflared 程序</div><div style="font-size:11px;color:var(--ok)">已就绪 · 校验通过</div></div><button class="btn btn-ghost" style="height:22px" onclick="toast('重新校验程序')">重验</button></div>
+      <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">2. Cloudflare 账号授权</div><div style="font-size:11px;color:var(--ok)">已授权 · desko.dev</div></div><button class="btn btn-danger-soft" style="height:22px" onclick="openModal('danger')">撤销授权</button></div>
+      <div class="t-row" style="grid-template-columns:1fr auto"><div><div style="font-weight:500">3. 隧道实例</div><div class="mono" style="font-size:11px;color:var(--text-2)">desko-main</div></div><span class="chip active">已绑定</span></div>
+    </div>
+  </div>`, `<button class="btn btn-primary" onclick="closeModal()">完成</button>`);
+
+  if (id==='bypass-probe') return wrap('探测结论 · 10.0.0.0/8', `<div class="modal-body">
+    <div class="panel" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+      <div style="font-weight:600;color:var(--ok)">建议配置内网直连</div>
+      <div style="font-size:12px;color:var(--text-2)">目标属于私有内网网段，经由本机网卡 Ethernet（网关 10.0.0.1）直连延迟 1ms。</div>
+    </div>
+    <details style="font-size:11.5px;color:var(--text-2)"><summary style="cursor:pointer;color:var(--text-1)">展开技术详情</summary><div class="mono" style="margin-top:6px;padding:8px 10px;border-radius:6px;background:var(--surface);border:1px solid var(--border)">route: 10.0.0.0/8 via 10.0.0.1 dev Ethernet metric 15</div></details>
+  </div>`, `<button class="btn btn-ghost" style="margin-right:auto" onclick="flashCopy(this)">复制结论</button><button class="btn btn-ghost" onclick="closeModal();toast('已加入待处理清单')">加入清单</button><button class="btn btn-primary" onclick="closeModal();openModal('bypass-apply')">配置直连</button>`);
+
+  if (id==='bypass-detail') return wrap('直连详情 · *.internal.corp', `<div class="modal-body">
+    <div style="font-size:12px;color:var(--ok)">● 当前直连生效中 · 网卡 Ethernet (10.0.0.1)</div>
+    <div><label class="field-lbl">原始目标输入</label><input class="input mono" value="*.internal.corp" /></div>
+  </div>`, `<button class="btn btn-danger-soft" style="margin-right:auto" onclick="openModal('danger')">移出清单</button><button class="btn btn-ghost" onclick="closeModal();openModal('bypass-apply')">更换出口</button><button class="btn btn-primary" onclick="closeModal();toast('已重新探测并保存修改')">探测并保存</button>`);
+
+  if (id==='bypass-apply') return wrap('确认直连配置', `<div class="modal-body">
+    <div style="font-size:12px;color:var(--text-2)">以下 2 项已就绪，将写入本机直连路由表（需要管理员权限，配置后可一键撤销本次批次）：</div>
+    <div class="panel">
+      <div class="t-row" style="grid-template-columns:1fr auto;min-height:42px">
+        <div><div class="mono" style="font-weight:500">10.0.0.0/8</div><div style="font-size:11px;color:var(--ok)">就绪 · 内网直连</div></div>
+        <button class="btn btn-ghost" style="height:24px" onclick="toast('切换出口网卡：自动选择 / Ethernet / Wi-Fi')">自动选择 (Ethernet) ▾</button>
+      </div>
+      <div class="t-row" style="grid-template-columns:1fr auto;min-height:42px">
+        <div><div class="mono" style="font-weight:500">*.internal.corp</div><div style="font-size:11px;color:var(--ok)">就绪 · 保持现有直连</div></div>
+        <button class="btn btn-ghost" style="height:24px" onclick="toast('切换出口网卡')">Ethernet · 10.0.0.1 ▾</button>
+      </div>
+    </div>
+  </div>`, `<button class="btn btn-ghost" data-af onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('直连配置已写入系统路由')">确认并配置</button>`);
+  if (id==='mfa-form') {
+    const t = S.mfaTab;
+    return wrap('添加验证码', `<div class="modal-tabs">
+      <button class="modal-tab ${t==='uri'?'active':''}" onclick="S.mfaTab='uri';render()">otpauth 链接</button>
+      <button class="modal-tab ${t==='manual'?'active':''}" onclick="S.mfaTab='manual';render()">手动密钥</button>
+    </div><div class="modal-body">
+      ${t==='uri'
+        ? `<div><label class="field-lbl">粘贴 otpauth:// 链接或直接 Ctrl+V 粘贴二维码图片</label><textarea class="input mono" style="height:76px;padding:8px 10px;resize:none" data-af placeholder="otpauth://totp/GitHub:jxiaow?secret=..."></textarea></div>
+           <div><button class="btn btn-ghost" onclick="toast('打开系统文件选择器识别二维码图片')">识别二维码图片</button></div>`
+        : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label class="field-lbl">服务名称</label><input class="input" data-af placeholder="如：GitHub" /></div><div><label class="field-lbl">账号标签</label><input class="input" placeholder="如：jxiaow@..." /></div></div>
+           <div><label class="field-lbl">Base32 密钥 *</label><input class="input mono" placeholder="JBSWY3DPEHPK3PXP" /></div>`}
+    </div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已添加验证码')">添加</button>`);
+  }
+  if (id==='file-form') return wrap('添加 / 编辑快捷方式', `<div class="modal-body">
+    <div>
+      <label class="field-lbl">本地路径 *</label>
+      <input class="input mono" data-af placeholder="粘贴或选择文件 / 文件夹路径..." value="C:\\Code\\Codespace\\desko" />
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <button class="btn btn-ghost" onclick="toast('已从剪贴板粘贴路径')">从剪贴板粘贴</button>
+        <button class="btn btn-ghost" onclick="toast('打开系统文件选择器')">选择文件</button>
+        <button class="btn btn-ghost" onclick="toast('打开系统文件夹选择器')">选择文件夹</button>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:10px;align-items:end">
+      <div><label class="field-lbl">显示名称 *</label><input class="input" value="Desko 源码目录" /></div>
+      <div><label class="field-lbl">类型</label><div class="seg" style="width:100%;display:grid;grid-template-columns:1fr 1fr"><button class="active">文件夹</button><button>文件</button></div></div>
+    </div>
+  </div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已保存快捷方式')">保存</button>`);
+  if (id==='entry-form') return wrap('添加 / 编辑收藏', `<div class="modal-body">
+    <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px">
+      <div><label class="field-lbl">名称 *</label><input class="input" data-af placeholder="例如：GitHub Enterprise" value="GitHub Enterprise" /></div>
+      <div><label class="field-lbl">所属分类 *</label><input class="input" placeholder="选择或输入新分类" value="开发" /></div>
+    </div>
+    <div><label class="field-lbl">网址 *</label><input class="input mono" placeholder="https://..." value="https://github.com" /></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div><label class="field-lbl">登录用户名</label><input class="input mono" value="jxiaow@company.com" /></div>
+      <div><label class="field-lbl">登录密码</label><input class="input mono" type="password" value="ghp_9xK2#mP7vQ4!" /></div>
+    </div>
+    <div class="panel" style="padding:10px 12px;display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-size:12px;font-weight:500">子路径（已配置 2 条）</div><div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">/pulls · /actions</div></div>
+      <button class="btn btn-ghost" style="height:24px" onclick="openModal('entry-paths')">管理子路径</button>
+    </div>
+    <div><label class="field-lbl">备注</label><textarea class="input" style="height:56px;padding:8px 10px;resize:none" placeholder="可选备注...">公司研发主仓库，开启 2FA</textarea></div>
+  </div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已保存收藏条目')">保存条目</button>`);
+
+  if (id==='entry-paths') return wrap('子路径管理 · GitHub Enterprise', `<div class="modal-body">
+    <div class="panel">
+      <div class="t-row" style="grid-template-columns:1fr 1fr auto;min-height:38px"><span style="font-weight:500">Pull Requests</span><span class="mono" style="font-size:11.5px;color:var(--text-2)">/pulls</span><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px;padding:0 6px" onclick="flashCopy(this)">复制</button><button class="btn btn-danger-soft" style="height:22px;padding:0 6px" onclick="toast('已删除子路径')">删</button></div></div>
+      <div class="t-row" style="grid-template-columns:1fr 1fr auto;min-height:38px"><span style="font-weight:500">Actions CI</span><span class="mono" style="font-size:11.5px;color:var(--text-2)">/actions</span><div style="display:flex;gap:4px"><button class="btn btn-ghost" style="height:22px;padding:0 6px" onclick="flashCopy(this)">复制</button><button class="btn btn-danger-soft" style="height:22px;padding:0 6px" onclick="toast('已删除子路径')">删</button></div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1.2fr auto;gap:8px;align-items:end">
+      <div><label class="field-lbl">新路径标签</label><input class="input" data-af placeholder="如：Issues" /></div>
+      <div><label class="field-lbl">相对路径</label><input class="input mono" placeholder="/issues" /></div>
+      <button class="btn btn-primary" style="height:30px" onclick="toast('已添加子路径')">添加</button>
+    </div>
+  </div>`, `<button class="btn btn-primary" onclick="closeModal()">完成</button>`);
+
+  if (id==='usage-share') {
+    const dk = S.shareDark;
+    const pBars = [45,62,38,84,70,92,58];
+    return wrap('分享用量图片', `<div class="modal-body">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div class="seg"><button class="${dk?'active':''}" onclick="S.shareDark=true;render()">深色海报</button><button class="${!dk?'active':''}" onclick="S.shareDark=false;render()">浅色海报</button></div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" ${S.shareCost?'checked':''} onchange="S.shareCost=this.checked;render()" /> 展示估算金额</label>
+      </div>
+      <div style="position:relative;overflow:hidden;padding:24px;border-radius:14px;border:1px solid ${dk?'rgba(255,255,255,0.12)':'rgba(15,23,42,0.1)'};background:${dk?'radial-gradient(circle at 90% 10%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 55%), linear-gradient(160deg,#12151e 0%,#0b0d12 100%)':'radial-gradient(circle at 90% 10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 55%), linear-gradient(160deg,#ffffff 0%,#f1f5f9 100%)'};color:${dk?'#f4f6fb':'#0f172a'};box-shadow:0 16px 40px rgba(0,0,0,0.28)">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
+          <div style="display:flex;align-items:center;gap:8px"><span class="brand-mark" style="background:var(--accent);color:${dk?'#051412':'#fff'}">D</span><span style="font-weight:700;letter-spacing:-0.01em">Desko · Codex</span></div>
+          <span class="mono" style="font-size:11px;padding:3px 8px;border-radius:99px;background:${dk?'rgba(255,255,255,0.08)':'rgba(15,23,42,0.06)'}">近 7 天用量</span>
+        </div>
+        <div style="font-size:11.5px;opacity:0.65;margin-bottom:4px">TOTAL TOKENS</div>
+        <div class="mono" style="font-size:36px;font-weight:700;letter-spacing:-0.03em;line-height:1;color:var(--accent)">1.86M</div>
+        <div style="height:6px;border-radius:99px;overflow:hidden;display:flex;background:${dk?'rgba(255,255,255,0.1)':'rgba(15,23,42,0.08)'};margin:14px 0 18px">
+          <div style="width:24%;background:#3b82f6"></div><div style="width:64%;background:var(--accent)"></div><div style="width:12%;background:#f59e0b"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(7,1fr);align-items:end;gap:8px;height:52px;margin-bottom:18px">
+          ${pBars.map(v=>`<div style="height:${v}%;border-radius:4px 4px 2px 2px;background:color-mix(in srgb, var(--accent) 75%, transparent)"></div>`).join('')}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(${S.shareCost?3:2},1fr);gap:10px;padding-top:14px;border-top:1px solid ${dk?'rgba(255,255,255,0.1)':'rgba(15,23,42,0.08)'}">
+          ${S.shareCost?`<div><div style="font-size:10.5px;opacity:0.6">估算费用</div><div class="mono" style="font-size:15px;font-weight:600;margin-top:2px">$6.48</div></div>`:''}
+          <div><div style="font-size:10.5px;opacity:0.6">缓存命中</div><div class="mono" style="font-size:15px;font-weight:600;margin-top:2px">64.2%</div></div>
+          <div><div style="font-size:10.5px;opacity:0.6">活跃会话</div><div class="mono" style="font-size:15px;font-weight:600;margin-top:2px">18 次</div></div>
+        </div>
+        <div class="mono" style="margin-top:16px;font-size:10px;opacity:0.45;display:flex;justify-content:space-between"><span>GENERATED BY DESKO</span><span>1200 × 840 PNG · 2026-12-03</span></div>
+      </div>
+    </div>`, `<button class="btn btn-ghost" onclick="flashCopy(this,'已复制 PNG 图片')">复制图片</button><button class="btn btn-primary" onclick="closeModal();toast('已保存用量海报 PNG')">保存图片</button>`);
+  }
+  if (id==='codex-switch') return wrap('切换 Codex 账号', `<div class="modal-body"><div style="font-size:13px">将当前账号切换为 <strong>studio.backup@gmail.com</strong>（Pro）</div><div class="panel" style="padding:12px 14px;font-size:12px;color:var(--text-2)">预检通过：将更新 ~/.codex/auth.json 并同步重启运行中的 Codex 实例。</div><label style="display:flex;align-items:center;gap:8px;font-size:12.5px"><input type="checkbox" checked /> 同时用于 WSL（Ubuntu-22.04）</label></div>`, `<button class="btn btn-ghost" data-af onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已切换账号')">确认切换</button>`);
+  if (id==='backup-restore') return wrap('恢复云端备份', `<div class="modal-body"><div class="panel" style="padding:12px 14px;font-size:12px;color:var(--text-2)">所选备份：2026-12-03_1800.dsbk。恢复前自动备份当前库，完成后需重新解锁。</div><input class="input" type="password" data-af placeholder="输入独立备份密码（至少 8 位）" /></div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-danger" onclick="closeModal();toast('恢复完成')">确认恢复</button>`);
+  if (id==='note-export') {
+    const fmts = [
+      ['md', 'Markdown', '.md', '纯文本源码，便于二次编辑'],
+      ['html', 'HTML 网页', '.html', '单文件排版，浏览器直开'],
+      ['docx', 'Word 文档', '.docx', '兼容 Office 与 WPS'],
+      ['pdf', 'PDF 文档', '.pdf', '固定版式，适合归档分享']
+    ];
+    return wrap('导出笔记', `<div class="modal-body">
+      <div style="font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">目标：<strong style="color:var(--text-1);font-weight:500">${S.noteExportTitle}</strong></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        ${fmts.map(f=>`<button class="panel" style="padding:11px 12px;text-align:left;cursor:pointer;border-color:${S.noteExportFmt===f[0]?'var(--accent-border)':'var(--border)'};background:${S.noteExportFmt===f[0]?'var(--accent-soft)':'var(--surface)'}" onclick="S.noteExportFmt='${f[0]}';render()">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span style="font-weight:600;color:${S.noteExportFmt===f[0]?'var(--accent)':'var(--text-1)'}">${f[1]}</span><span class="mono" style="font-size:10.5px;color:var(--text-3)">${f[2]}</span></div>
+          <div style="font-size:11px;color:var(--text-3);margin-top:4px">${f[3]}</div>
+        </button>`).join('')}
+      </div>
+      <div style="font-size:11px;color:var(--text-3)">图片与内联附件将随文件一并导出。</div>
+    </div>`, `<button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" data-af onclick="closeModal();toast('已导出 .${S.noteExportFmt}：${S.noteExportTitle}')">导出 .${S.noteExportFmt}</button>`, 'sm');
+  }
+  if (id==='note-lock') return wrap('解锁全部加密笔记', `<div class="modal-body"><div style="font-size:12.5px;color:var(--text-2)">所有加密笔记共用同一独立口令。</div><input class="input" type="password" data-af placeholder="输入笔记口令..." /></div>`, `<button class="btn btn-ghost" style="margin-right:auto" onclick="toast('使用主密码恢复口令')">用主密码恢复</button><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="closeModal();toast('已解锁')">解锁</button>`);
+  if (id==='quit') return wrap('确认退出 Desko', `<div class="modal-body"><div style="color:var(--text-2);line-height:1.6">退出将停止正在运行的 <strong>Web 访问</strong>、<strong>局域网传输</strong> 与 <strong>内网穿透</strong> 服务。</div></div>`, `<button class="btn btn-ghost" data-af onclick="closeModal()">取消</button><button class="btn btn-danger" onclick="closeModal();toast('正在安全退出...')">确认退出</button>`, 'sm');
+  return wrap('确认危险操作', `<div class="modal-body"><div style="color:var(--text-2);line-height:1.6">此操作不可撤销（或移入回收站）。默认焦点在「取消」，Esc 可安全关闭。</div></div>`, `<button class="btn btn-ghost" data-af onclick="closeModal()">取消</button><button class="btn btn-danger" onclick="closeModal();toast('操作已执行')">确认</button>`, 'sm');
+}
+
+function render() {
+  const win = document.getElementById('app-win');
+  win.className = 'app-win' + (S.material==='paper'?' mat-paper':S.material==='solid'?' mat-solid':'') + (S.vp==='800'?' vp-800':'') + (S.vp==='1360'?' vp-1360':'') + (S.vp==='mobile'?' vp-mobile':'') + (S.vp==='mobile'&&S.mobDetail?' mob-detail':'') + (S.vp==='hud'?' vp-hud':'') + (S.compactSb?' compact-sb':'');
+
+  if (S.vp==='hud') {
+    const isLow = S.hudState==='low', isLock = S.hudState==='lock';
+    const pct = isLock ? 0 : isLow ? 14 : 82;
+    const col = isLock ? 'var(--text-3)' : isLow ? 'var(--warn)' : 'var(--accent)';
+    const circ = 2*Math.PI*11;
+    const petSvg = (skin) => {
+      const eyes = isLock
+        ? '<path d="M11 16h3M18 16h3" stroke="#111" stroke-width="1.6" stroke-linecap="round"/><text x="23" y="10" font-size="7" fill="var(--text-2)" font-family="monospace">z</text>'
+        : isLow
+        ? '<g class="pet-eyes"><circle cx="12.5" cy="16" r="1.3" fill="#111"/><circle cx="19.5" cy="16" r="1.3" fill="#111"/></g><path d="M24 11c1.2 1.8 1.2 3.2 0 3.2s-1.2-1.4 0-3.2z" fill="#38bdf8"/>'
+        : '<g class="pet-eyes"><circle cx="12.5" cy="15.5" r="1.4" fill="#111"/><circle cx="19.5" cy="15.5" r="1.4" fill="#111"/></g><path d="M14.5 18.5q1.5 1.4 3 0" stroke="#111" stroke-width="1.3" fill="none" stroke-linecap="round"/>';
+      if (skin==='兔子') return `<svg width="34" height="34" viewBox="0 0 32 32"><ellipse class="ear-l" cx="12" cy="8" rx="2.6" ry="6" fill="#f4f6fb"/><ellipse class="ear-r" cx="20" cy="8" rx="2.6" ry="6" fill="#f4f6fb"/><circle cx="16" cy="17" r="9" fill="#f4f6fb"/>${eyes}</svg>`;
+      if (skin==='企鹅') return `<svg width="34" height="34" viewBox="0 0 32 32"><ellipse class="wing-l" cx="7.5" cy="19" rx="2.4" ry="4.8" fill="#1e2430"/><ellipse class="wing-r" cx="24.5" cy="19" rx="2.4" ry="4.8" fill="#1e2430"/><circle cx="16" cy="17" r="9.2" fill="#272c38"/><ellipse cx="16" cy="18.5" rx="6.4" ry="6.8" fill="#f4f6fb"/><polygon points="14.5,17 17.5,17 16,19.5" fill="#f59e0b"/>${eyes}</svg>`;
+      return `<svg width="34" height="34" viewBox="0 0 32 32"><line class="ear-l" x1="10" y1="15" x2="8" y2="10" stroke="#f4f6fb" stroke-width="1.6" stroke-linecap="round"/><line class="ear-r" x1="13" y1="15" x2="14" y2="10" stroke="#f4f6fb" stroke-width="1.6" stroke-linecap="round"/><circle cx="18" cy="17" r="8" fill="#d9a05b"/><circle cx="18" cy="17" r="4.5" fill="none" stroke="#925e24" stroke-width="1.5"/><circle cx="11" cy="19" r="5" fill="#f4f6fb"/>${eyes}</svg>`;
+    };
+
+    win.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:12px;width:100%">
+      <!-- 灵动胶囊主体 -->
+      <div style="width:${S.hudExpanded?'264px':'132px'};background:var(--stage-bg);border:1px solid var(--border-hi);border-radius:${S.hudExpanded?'16px':'99px'};box-shadow:var(--win-shadow);padding:${S.hudExpanded?'14px 16px':'6px 12px 6px 8px'};transition:all 0.22s ease">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div style="display:flex;align-items:center;gap:8px;cursor:pointer" onclick="const el=this.firstElementChild;const acts=['pet-hop','pet-wiggle','pet-spin'];el.className='';void el.offsetWidth;el.classList.add(acts[Math.floor(Math.random()*acts.length)]);setTimeout(()=>{el.className='pet-idle'},520)" title="点击随机触发小动作（蹦跳 / 摇摆 / 转圈）">
+            <div class="pet-idle" style="display:grid;place-items:center">${renderPetSvg(S.hudSkin, S.hudState)}</div>
+            ${S.hudExpanded?`<div><div style="font-weight:600;font-size:12.5px">Codex · ${S.hudSkin}</div><div style="font-size:10.5px;color:var(--text-3)">${isLock?'已锁定 · 打盹中':isLow?'额度偏低 · 建议切号':'额度充沛 · 运行中'}</div></div>`:''}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;cursor:pointer" onclick="S.hudExpanded=!S.hudExpanded;render()" title="切换紧凑/展开态">
+            <svg width="24" height="24" viewBox="0 0 28 28" style="transform:rotate(-90deg)"><circle cx="14" cy="14" r="11" fill="none" stroke="var(--track-bg)" stroke-width="2.6"/><circle cx="14" cy="14" r="11" fill="none" stroke="${col}" stroke-width="2.6" stroke-dasharray="${circ}" stroke-dashoffset="${circ*(1-pct/100)}"/></svg>
+            <span class="mono" style="font-size:12px;font-weight:700;color:${col}">${isLock?'--':pct+'%'}</span>
+          </div>
+        </div>
+
+        ${S.hudExpanded?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
+          ${isLock
+            ? `<div style="font-size:11.5px;color:var(--text-2);text-align:center;padding:6px 0;cursor:pointer" onclick="setVp('1040',document.querySelectorAll('.st-btn')[0]);S.global='lock';render()">Desko 已锁定 · 点击前往解锁</div>`
+            : `<div style="cursor:pointer" onclick="setVp('1040',document.querySelectorAll('.st-btn')[0]);S.route='codex';render()">
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-2);margin-bottom:4px"><span>5H 剩余额度</span><span class="mono" style="color:var(--text-1)">${pct}%</span></div>
+                <div class="bar"><div class="bar-fill" style="width:${pct}%;background:${col}"></div></div>
+                <div class="mono" style="font-size:11px;color:var(--text-2);display:flex;justify-content:space-between;margin-top:8px"><span>7D 68%</span><span>今日 142.4K · $0.52</span></div>
+              </div>`}
+          <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid var(--border);font-size:11px;color:var(--text-3)">
+            <button class="nb-btn" style="height:20px;padding:0 4px;font-size:11px" onclick="setVp('1040',document.querySelectorAll('.st-btn')[0]);S.setTab='s-codex';openModal('settings')">挂件设置…</button>
+            <button class="nb-btn" style="height:20px;padding:0 4px;font-size:11px" onclick="toast('已隐藏挂件')">隐藏挂件</button>
+          </div>
+        </div>`:''}
+      </div>
+
+      <!-- 演示控制条 -->
+      <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:center">
+        <button class="chip" onclick="S.hudExpanded=!S.hudExpanded;render()">${S.hudExpanded?'切紧凑胶囊':'切展开态'}</button>
+        <button class="chip" onclick="S.hudSkin=S.hudSkin==='兔子'?'企鹅':S.hudSkin==='企鹅'?'蜗牛':'兔子';render()">换肤：${S.hudSkin}</button>
+        <button class="chip" onclick="S.hudState=S.hudState==='normal'?'low':S.hudState==='low'?'lock':'normal';render()">状态：${isLock?'锁定':isLow?'低额':'正常'}</button>
+      </div>
+    </div><div class="toast" id="app-toast"></div>`;
+    return;
+  }
+
+  if (S.vp==='shareweb') {
+    win.innerHTML = `<div class="stage" style="border:none;border-radius:0">
+      <div class="stage-bar" style="padding:8px 20px">
+        <div class="bar-l">
+          <span class="brand-mark">D</span>
+          <span class="stage-title">Desko 共享</span>
+          <span class="chip" style="height:21px"><span class="dot" style="background:var(--ok)"></span><span class="mono" style="font-size:10.5px">share.desko.dev</span></span>
+          ${S.shareLogged?`<div class="seg" style="margin-left:6px">
+            <button class="${S.shareWebTab==='records'?'active':''}" onclick="S.shareWebTab='records';render()">传输记录 3</button>
+            <button class="${S.shareWebTab==='files'?'active':''}" onclick="S.shareWebTab='files';render()">共享文件 4</button>
+          </div>`:''}
+        </div>
+        <div class="bar-r">
+          <button class="btn btn-ghost" onclick="toggleTheme()">深/浅色</button>
+          <button class="btn btn-ghost" onclick="S.shareLogged=!S.shareLogged;render()">${S.shareLogged?'锁定/口令页':'进入首页'}</button>
+        </div>
+      </div>
+      ${!S.shareLogged?`<div class="state-box" style="background:radial-gradient(circle at 50% 18%, var(--accent-soft) 0%, transparent 55%)">
+        <div class="panel" style="width:min(360px,100%);padding:28px 24px;border-radius:14px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center">
+          <div class="brand-mark" style="width:42px;height:42px;font-size:19px;border-radius:11px">D</div>
+          <div>
+            <div style="font-size:16px;font-weight:600;letter-spacing:-0.015em">连接到 Desko 共享</div>
+            <div style="font-size:12px;color:var(--text-2);margin-top:4px">独立访问口令与 Desko 主密码分离</div>
+          </div>
+          <div style="width:100%;display:flex;flex-direction:column;gap:10px;margin-top:4px">
+            <div style="position:relative;display:flex;align-items:center">
+              <input class="input" type="${S.lockShowPwd?'text':'password'}" style="height:36px;padding-right:36px;border-radius:9px" placeholder="输入共享访问口令..." onkeydown="if(event.key==='Enter'){S.shareLogged=true;render()}" autofocus />
+              <button class="nb-btn" style="position:absolute;right:6px;width:24px;height:24px;padding:0;justify-content:center" title="${S.lockShowPwd?'隐藏口令':'显示口令'}" onclick="S.lockShowPwd=!S.lockShowPwd;render()">${ico(S.lockShowPwd?'eyeOff':'eye','ico-sm')}</button>
+            </div>
+            <button class="btn btn-primary" style="width:100%;height:34px;border-radius:9px;justify-content:center;font-size:12.5px" onclick="S.shareLogged=true;render()">验证并进入</button>
+          </div>
+          <div class="mono" style="font-size:10.5px;color:var(--text-3)">接收目录：Downloads/Desko · 局域网直连</div>
+        </div>
+      </div>`:`<div class="scroll-body" style="max-width:860px;margin:0 auto;width:100%;padding:18px 20px 28px;gap:14px">
+        ${S.shareWebTab==='records'
+          ? `<div class="panel" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+               <textarea style="min-height:56px;resize:none;font-size:13px;line-height:1.6" placeholder="输入文字或链接发送到电脑（Ctrl+Enter），或直接拖入文件到页面任意位置..." onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){this.value='';toast('已发送文字到电脑')}"></textarea>
+               <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border);gap:8px;flex-wrap:wrap">
+                 <div style="display:flex;align-items:center;gap:8px">
+                   <button class="btn btn-ghost" style="height:26px" onclick="openModal('share-upload')">${ico('fileshare','ico-sm')} 上传文件 <span class="mono" style="font-size:10.5px;color:var(--accent)">(2)</span></button>
+                   <span class="mono" style="font-size:11px;color:var(--text-3)">→ Downloads/Desko</span>
+                 </div>
+                 <div style="display:flex;align-items:center;gap:10px">
+                   <span class="mono" style="font-size:11px;color:var(--text-3)">0 / 64 KB</span>
+                   <button class="btn btn-primary" style="height:26px;padding:0 14px" onclick="toast('已发送文字到电脑')">发送</button>
+                 </div>
+               </div>
+             </div>
+             <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px">
+               <span style="font-size:12px;font-weight:600;color:var(--text-2)">最近传输（3）</span>
+               <span class="mono" style="font-size:11px;color:var(--text-3)">实时同步</span>
+             </div>
+             <div class="panel">
+               <div class="t-row" style="grid-template-columns:1fr auto">
+                 <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                   <div class="avatar" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border)">MSI</div>
+                   <div style="min-width:0"><div style="display:flex;align-items:center;gap:6px"><span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">desko-v1.0.20.msi</span><span class="chip active" style="height:18px;font-size:10px">电脑发出</span></div><div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">18.4 MB · 19:22</div></div>
+                 </div>
+                 <button class="btn btn-primary" style="height:24px;padding:0 10px" onclick="toast('开始下载 desko-v1.0.20.msi')">下载</button>
+               </div>
+               <div class="t-row" style="grid-template-columns:1fr auto">
+                 <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                   <div class="avatar">TXT</div>
+                   <div style="min-width:0"><div style="display:flex;align-items:center;gap:6px"><span class="mono" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">https://preview.desko.dev/health</span><span class="chip" style="height:18px;font-size:10px">本机上传</span></div><div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">32 B · 纯文本 · 18:50</div></div>
+                 </div>
+                 <button class="btn btn-ghost" style="height:24px;padding:0 10px" onclick="flashCopy(this)">复制</button>
+               </div>
+               <div class="t-row" style="grid-template-columns:1fr auto">
+                 <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                   <div class="avatar">ZIP</div>
+                   <div style="min-width:0"><div style="display:flex;align-items:center;gap:6px"><span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">design-assets-pack.zip</span><span class="chip active" style="height:18px;font-size:10px">电脑发出</span></div><div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">64.2 MB · 16:14</div></div>
+                 </div>
+                 <button class="btn btn-primary" style="height:24px;padding:0 10px" onclick="toast('开始下载 design-assets-pack.zip')">下载</button>
+               </div>
+             </div>`
+          : `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+               <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="chip active">全部目录 4</button><button class="chip">Downloads/Desko 3</button><button class="chip">Documents 1</button></div>
+               <label class="search-wrap" style="height:26px">${ico('search','ico-sm')}<input style="width:160px" placeholder="搜索共享文件名..." /></label>
+             </div>
+             <div class="panel">
+               <div class="t-head" style="grid-template-columns:1.8fr 1fr 84px 84px"><div>文件</div><div>共享目录</div><div>大小</div><div style="text-align:right">操作</div></div>
+               <div class="t-row" style="grid-template-columns:1.8fr 1fr 84px 84px"><div style="display:flex;align-items:center;gap:10px;min-width:0"><div class="avatar" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border)">MSI</div><span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">desko-v1.0.20.msi</span></div><div class="mono" style="font-size:11px;color:var(--text-3)">Downloads/Desko</div><div class="mono" style="font-size:11.5px">18.4 MB</div><div style="text-align:right"><button class="btn btn-primary" style="height:24px;padding:0 10px" onclick="toast('开始下载')">下载</button></div></div>
+               <div class="t-row" style="grid-template-columns:1.8fr 1fr 84px 84px"><div style="display:flex;align-items:center;gap:10px;min-width:0"><div class="avatar">ZIP</div><span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">design-assets-pack.zip</span></div><div class="mono" style="font-size:11px;color:var(--text-3)">Downloads/Desko</div><div class="mono" style="font-size:11.5px">64.2 MB</div><div style="text-align:right"><button class="btn btn-primary" style="height:24px;padding:0 10px" onclick="toast('开始下载')">下载</button></div></div>
+               <div class="t-row" style="grid-template-columns:1.8fr 1fr 84px 84px"><div style="display:flex;align-items:center;gap:10px;min-width:0"><div class="avatar">MD</div><span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">ui-redesign-spec.md</span></div><div class="mono" style="font-size:11px;color:var(--text-3)">Documents</div><div class="mono" style="font-size:11.5px">12 KB</div><div style="text-align:right"><button class="btn btn-primary" style="height:24px;padding:0 10px" onclick="toast('开始下载')">下载</button></div></div>
+             </div>`}
+      </div>`}
+    </div>${renderModal()}<div class="toast" id="app-toast"></div>`;
+    return;
+  }
+
+  const mob = S.vp==='mobile';
+  const tb = `<header class="titlebar">
+    <div class="tb-l" style="${mob && S.mobDetail ? 'width:100%;justify-content:space-between' : ''}">
+      ${mob && S.mobDetail
+        ? `<button class="nb-btn" style="font-size:13.5px;color:var(--accent);padding:0 4px" onclick="S.mobDetail=false;S.entryMode='view';render()">‹ 返回</button>
+           <span style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px">${S.route==='notes'?'笔记详情':S.route==='entries'?'收藏详情':'会话详情'}</span>
+           <button class="nb-btn" style="font-size:13px;color:var(--accent);padding:0 4px" onclick="${S.route==='notes'?"S.noteMode=S.noteMode==='edit'?'preview':'edit';render()":S.route==='entries'?"S.entryMode=S.entryMode==='edit'?'view':'edit';render()":"toast('更多：打开文件 / 移到回收站')"}">${S.route==='notes'?(S.noteMode==='edit'?'完成':'编辑'):S.route==='entries'?(S.entryMode==='edit'?'完成':'编辑'):'···'}</button>`
+        : `${mob ? `<button class="btn btn-ghost" style="height:30px" onclick="document.getElementById('w-drawer').classList.add('show')">${ico('menu','ico-sm')} 全部</button>` : ''}<button class="brand-btn" onclick="toast('品牌菜单：档案管理 / 关于 Desko')"><span class="brand-mark">D</span><span>Desko</span></button>${!mob && S.global==='app'?`<button class="sb-toggle" onclick="S.compactSb=!S.compactSb;render()" title="${S.compactSb?'展开侧栏':'收起侧栏'}" aria-label="${S.compactSb?'展开侧栏':'收起侧栏'}" aria-expanded="${!S.compactSb}">${ico(S.compactSb?'sidebarClosed':'sidebarOpen')}</button>`:''}`}
+    </div>
+    <div class="tb-r">
+      ${S.global==='app' && !mob?`<button class="tb-pill" onclick="toast('云端同步：已同步')"><span class="dot" style="background:var(--ok)"></span>云端同步</button><button class="tb-pill" onclick="openModal('settings')">Web :8420</button>`:''}
+      ${!mob?`<div class="win-ctrls"><button class="win-ctrl" title="最小化"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="1" fill="currentColor"/></svg></button><button class="win-ctrl" title="最大化"><svg width="14" height="14" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></button><button class="win-ctrl close" title="关闭" onclick="openModal('quit')"><svg width="14" height="14" viewBox="0 0 12 12"><path d="M2 2 10 10M10 2 2 10" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg></button></div>`:''}
+    </div>
+  </header>`;
+
+  if (S.global!=='app') {
+    const body = S.global==='setup'
+      ? `<div class="state-box" style="background:radial-gradient(circle at 50% 28%, var(--accent-soft) 0%, transparent 56%)">
+          <div style="width:min(360px,92%);display:flex;flex-direction:column;gap:16px;text-align:left;padding-bottom:20px">
+            <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;margin-bottom:4px">
+              <div class="brand-mark" style="width:44px;height:44px;font-size:19px;border-radius:12px">D</div>
+              <div style="font-size:18px;font-weight:600;letter-spacing:-0.02em">初始化案头 Desko</div>
+              <div style="color:var(--text-2);font-size:12.5px">为本地加密库设置主密码（至少 6 位）</div>
+            </div>
+            <div>
+              <label class="field-lbl">主密码</label>
+              <div style="position:relative;display:flex;align-items:center">
+                <input class="input" type="${S.setupShow1?'text':'password'}" style="height:36px;padding-right:36px;border-radius:9px" placeholder="至少 6 位字符..." autofocus />
+                <button class="nb-btn" style="position:absolute;right:6px;width:24px;height:24px;padding:0;justify-content:center" title="${S.setupShow1?'隐藏密码':'显示密码'}" aria-label="${S.setupShow1?'隐藏密码':'显示密码'}" onclick="S.setupShow1=!S.setupShow1;render()">${ico(S.setupShow1?'eyeOff':'eye','ico-sm')}</button>
+              </div>
+            </div>
+            <div>
+              <label class="field-lbl">再次输入主密码</label>
+              <div style="position:relative;display:flex;align-items:center">
+                <input class="input" type="${S.setupShow2?'text':'password'}" style="height:36px;padding-right:36px;border-radius:9px" placeholder="再次输入以确认..." onkeydown="if(event.key==='Enter'){S.global='empty-mods';render()}" />
+                <button class="nb-btn" style="position:absolute;right:6px;width:24px;height:24px;padding:0;justify-content:center" title="${S.setupShow2?'隐藏密码':'显示密码'}" aria-label="${S.setupShow2?'隐藏密码':'显示密码'}" onclick="S.setupShow2=!S.setupShow2;render()">${ico(S.setupShow2?'eyeOff':'eye','ico-sm')}</button>
+              </div>
+            </div>
+            <div style="padding:9px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:11.5px;color:var(--text-2);line-height:1.55">
+              主密码仅用于本机加密，不会上传至任何服务器。<strong style="color:var(--warn);font-weight:500">遗忘后无法找回</strong>，请妥善保管。
+            </div>
+            <button class="btn btn-primary" style="width:100%;height:36px;border-radius:9px;justify-content:center;font-size:13px" onclick="S.global='empty-mods';render()">设置主密码并继续</button>
+          </div>
+        </div>`
+      : S.global==='lock'
+      ? (() => {
+          const quotes = ['博观而约取，厚积而薄发。','流水不争先，争的是滔滔不绝。','星光不问赶路人，时光不负有心人。','知不足而奋进，望远山而力行。'];
+          const now = new Date();
+          const hh = String(now.getHours()).padStart(2,'0'), mm = String(now.getMinutes()).padStart(2,'0');
+          const wk = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][now.getDay()];
+          const dt = `${now.getMonth()+1}月${now.getDate()}日 ${wk}`;
+          return `<div class="state-box" style="background:radial-gradient(circle at 50% 28%, var(--accent-soft) 0%, transparent 56%)">
+            <div style="width:min(380px,92%);display:flex;flex-direction:column;align-items:center;gap:22px;padding-bottom:24px">
+              <div style="text-align:center">
+                <div class="mono" style="font-size:64px;font-weight:600;letter-spacing:-0.04em;line-height:1;color:var(--text-1)">${hh}:${mm}</div>
+                <div style="font-size:13.5px;color:var(--text-2);margin-top:8px;letter-spacing:0.04em">${dt}</div>
+              </div>
+
+              <div style="font-size:13px;color:var(--text-2);opacity:0.85;cursor:pointer;letter-spacing:0.06em" title="点击切换题词" onclick="S.lockQuoteIdx=(S.lockQuoteIdx+1)%4;render()">「 ${quotes[S.lockQuoteIdx]} 」</div>
+
+              <div style="width:min(300px,100%);display:flex;flex-direction:column;gap:10px;margin-top:6px">
+                <div style="position:relative;display:flex;align-items:center">
+                  <input class="input" id="lock-pwd" type="${S.lockShowPwd?'text':'password'}" style="height:36px;padding-right:36px;border-radius:9px" placeholder="输入主密码解锁..." onkeydown="if(event.key==='Enter'){S.lockErr='';S.global='app';render()}" autofocus />
+                  <button class="nb-btn" style="position:absolute;right:6px;width:24px;height:24px;padding:0;justify-content:center" title="${S.lockShowPwd?'隐藏密码':'显示密码'}" aria-label="${S.lockShowPwd?'隐藏密码':'显示密码'}" onclick="S.lockShowPwd=!S.lockShowPwd;render()">${ico(S.lockShowPwd?'eyeOff':'eye','ico-sm')}</button>
+                </div>
+                <button class="btn btn-primary" style="width:100%;height:34px;border-radius:9px;justify-content:center;font-size:12.5px" onclick="S.lockErr='';S.global='app';render()">解锁案头 Desko</button>
+              </div>
+            </div>
+          </div>`;
+        })()
+      : (() => {
+          const cnt = S.enabledMods.length;
+          return `<div class="scroll-body" style="padding:56px 28px 28px;background:radial-gradient(circle at 50% 10%, var(--accent-soft) 0%, transparent 50%)">
+            <div style="max-width:740px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:20px">
+              <div style="text-align:center">
+                <div style="font-size:19px;font-weight:600;letter-spacing:-0.02em">选择要启用的模块</div>
+                <div style="font-size:12.5px;color:var(--text-2);margin-top:5px">只保留你需要的工具，后续随时可在设置中开关，数据均会保留</div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px">
+                ${MODS.map(m => {
+                  const on = S.enabledMods.includes(m.id);
+                  return `<div class="panel" style="padding:14px;cursor:pointer;transition:all 0.14s;border-color:${on?'var(--accent-border)':'var(--border)'};background:${on?'var(--surface)':'transparent'};opacity:${on?'1':'0.62'}" onclick="if(S.enabledMods.includes('${m.id}'))S.enabledMods=S.enabledMods.filter(x=>x!=='${m.id}');else S.enabledMods.push('${m.id}');render()">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+                      <div style="width:28px;height:28px;border-radius:7px;background:${on?'var(--accent-soft)':'var(--chip-bg)'};color:${on?'var(--accent)':'var(--text-2)'};display:flex;align-items:center;justify-content:center">${ico(m.id)}</div>
+                      <span style="width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;background:${on?'var(--accent)':'transparent'};color:${on?'var(--btn-primary-text)':'transparent'};border:1.5px solid ${on?'var(--accent)':'var(--border-hi)'}">✓</span>
+                    </div>
+                    <div style="font-weight:600;font-size:13px">${m.name}</div>
+                    <div style="font-size:11.5px;color:var(--text-2);margin-top:3px;line-height:1.45">${m.desc}</div>
+                  </div>`;
+                }).join('')}
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;padding-top:12px;border-top:1px solid var(--border)">
+                <span style="font-size:12px;color:var(--text-2)">已选择 <strong class="mono" style="color:var(--text-1)">${cnt}</strong> / 8 个模块</span>
+                <button class="btn btn-primary" style="height:34px;padding:0 20px;font-size:12.5px" ${cnt===0?'disabled':''} onclick="S.global='app';render()">进入工作台</button>
+              </div>
+            </div>
+          </div>`;
+        })();
+    win.innerHTML = `<div style="position:relative;flex:1;display:flex;flex-direction:column;background:var(--stage-bg)">
+      <div style="position:absolute;top:0;left:0;right:0;z-index:10">${tb}</div>
+      <div style="flex:1;display:flex;flex-direction:column">${body}</div>
+    </div><div class="toast" id="app-toast"></div>`;
+    return;
+  }
+
+  const visibleMods = mob ? MODS.filter(m=>m.id!=='bypass') : MODS;
+  const nav = `<div>
+    <div class="sb-grp">日常工具</div>
+    ${visibleMods.filter(m=>m.g==='日常工具').map(m=>`<button class="sb-item ${S.route===m.id?'active':''}" onclick="S.route='${m.id}';document.getElementById('w-drawer')?.classList.remove('show');render()">${ico(m.id)}<span class="sb-lbl">${m.name}</span><span class="sb-cnt">${m.cnt}</span></button>`).join('')}
+    <div class="sb-grp">开发与连接</div>
+    ${visibleMods.filter(m=>m.g==='开发与连接').map(m=>`<button class="sb-item ${S.route===m.id?'active':''}" onclick="S.route='${m.id}';document.getElementById('w-drawer')?.classList.remove('show');render()">${ico(m.id)}<span class="sb-lbl">${m.name}</span><span class="sb-cnt">${m.cnt}</span></button>`).join('')}
+  </div><div style="border-top:1px solid var(--border);padding-top:8px">
+    <button class="sb-item" onclick="document.getElementById('w-drawer')?.classList.remove('show');openModal('settings')">${ico('settings')}<span class="sb-lbl">设置</span></button>
+    <button class="sb-item" onclick="document.getElementById('w-drawer')?.classList.remove('show');S.global='lock';render()">${ico('lock')}<span class="sb-lbl">${mob?'退出浏览器访问':'锁定'}</span>${mob?'':'<span class="sb-cnt">Ctrl+L</span>'}</button>
+  </div>`;
+
+  const mobTabBar = mob ? `<nav class="mob-tabbar">
+    <button class="mob-tab ${S.route==='notes'?'active':''}" onclick="S.route='notes';S.mobDetail=false;render()">${ico('notes')}<span>笔记</span></button>
+    <button class="mob-tab ${S.route==='entries'?'active':''}" onclick="S.route='entries';S.mobDetail=false;render()">${ico('entries')}<span>收藏</span></button>
+    <button class="mob-tab ${S.route==='codex'?'active':''}" onclick="S.route='codex';S.mobDetail=false;render()">${ico('codex')}<span>Codex</span></button>
+    <button class="mob-tab ${!['notes','entries','codex'].includes(S.route)?'active':''}" onclick="document.getElementById('w-drawer').classList.add('show')">${ico('menu')}<span>更多</span></button>
+  </nav>` : '';
+
+  const main = S.route==='codex' ? viewCodex() : S.route==='notes' ? viewNotes() : viewOther(S.route);
+  win.innerHTML = tb + `<div class="win-body"><aside class="sidebar">${nav}</aside><main class="stage">${main}</main></div>${mobTabBar}<div class="drawer" id="w-drawer" onclick="if(event.target===this)this.classList.remove('show')"><div class="drawer-panel">${nav}</div></div>${renderModal()}<div class="toast" id="app-toast"></div>`;
+}
+
+render();
+</script>
+</body>
+</html>

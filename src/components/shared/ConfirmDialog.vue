@@ -44,6 +44,6 @@ const { trapFocus } = useDialogFocus(panel, { when: () => props.dialog.show, ini
 
 <style scoped>
 .confirm-dialog {
-  width: 360px;
+  width: min(380px, calc(100vw - 32px));
 }
 </style>

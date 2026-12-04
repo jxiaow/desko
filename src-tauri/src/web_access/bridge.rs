@@ -267,6 +267,7 @@ impl Backend for AppBackend {
                             |mut shortcuts| {
                                 for shortcut in &mut shortcuts {
                                     shortcut.path.clear();
+                                    shortcut.notes.clear();
                                 }
                                 shortcuts
                             },

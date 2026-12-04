@@ -180,6 +180,8 @@ mod rekey_tests {
         note_lock::lock_note(State::from_ref(&web.state),note.id.clone()).unwrap();
         let result=notes::update_note(State::from_ref(&desktop),note.id.clone(),UpdateNoteInput {content_html:"stale desktop edit".into(),..input});
         assert!(result.is_err());
+        assert!(note_lock::unlock_note(State::from_ref(&desktop), note.id.clone()).is_err());
+        note_lock::note_key_unlock_with_state(&desktop, "fixture-note-password".into()).unwrap();
         assert_eq!(note_lock::unlock_note(State::from_ref(&desktop),note.id.clone()).unwrap(),"<p>changed on Web</p>");
         assert_eq!(note_lock::reveal_note(State::from_ref(&web.state),note.id).unwrap(),"<p>changed on Web</p>");
     }

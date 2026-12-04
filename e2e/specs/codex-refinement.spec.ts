@@ -22,34 +22,42 @@ async function chooseDirectory(page: import('@playwright/test').Page, name: stri
 }
 
 for (const width of [390, 800, 1040]) {
-  test(`${width}px 平铺会话在原卡片内展开，目录筛选不扫描`, async ({ page }) => {
+  test(`${width}px 会话详情自适应排布，目录筛选不扫描`, async ({ page }) => {
     await boot(page, width)
-    await expect(page.locator('.sess-detail')).toHaveCount(0)
+    await expect(page.locator('.sess-detail')).toHaveCount(width >= 800 ? 1 : 0)
     const count = await e2e.count(page, 'codex_list_sessions_across_instances')
-    const select = page.getByRole('button', { name: '目录筛选', exact: true })
-    const selectWidth = (await select.boundingBox())!.width
+    const directoryBar = page.locator('.sess-directory-bar')
+    const barWidth = (await directoryBar.boundingBox())!.width
     await chooseDirectory(page, 'Other — C:/Work/Other')
-    expect((await select.boundingBox())!.width).toBe(selectWidth)
+    expect((await directoryBar.boundingBox())!.width).toBe(barWidth)
     await expect(page.locator('.sess-row')).toHaveCount(2)
     expect(await e2e.count(page, 'codex_list_sessions_across_instances')).toBe(count)
     const row = page.locator('.sess-row[data-sid="two"]')
-    await row.click()
+    if (width < 800) await row.click()
     await expect(row).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.locator('.sess-item').filter({ has: row }).locator('.sess-identity dd')).toHaveText('two')
-    await expect(page.locator('.sess-detail')).toHaveCount(1)
+    const detail = page.locator('.sess-detail-pane .sess-detail')
+    await expect(detail.locator('.sess-identity dd')).toHaveText('two')
+    await expect(detail).toHaveCount(1)
+    const bounds = (await detail.boundingBox())!
+    const list = (await page.locator('.sess-list-pane').boundingBox())!
+    if (width >= 800) {
+      expect(bounds.x).toBeGreaterThan(list.x)
+      expect(list.width).toBe(width === 800 ? 220 : 310)
+    } else {
+      expect(bounds.y).toBeLessThan(list.y)
+    }
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await page.locator('.sess-item').filter({ has: row }).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.screenshot({ path: `.tmp/codex-inline/${width}.png` })
     await row.click()
-    await expect(page.locator('.sess-detail')).toHaveCount(0)
+    await expect(detail).toHaveCount(0)
     await expect(row).toBeFocused()
     await page.locator('.sess-row[data-sid="three"]').click()
     await expect(page.locator('.sess-identity dd')).toHaveText('three')
     await page.keyboard.press('Escape')
     await expect(page.locator('.sess-detail')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '目录筛选', exact: true })).toContainText('Other')
-    await page.getByRole('button', { name: '目录操作', exact: true }).click()
-    await page.getByRole('menuitem', { name: '将此目录会话移到回收站', exact: true }).click()
+    await page.getByRole('button', { name: '清空此目录', exact: true }).click()
     await expect(page.getByRole('dialog')).toContainText('2 条会话')
     await page.getByRole('button', { name: '取消', exact: true }).click()
     expect(await e2e.count(page, 'codex_move_sessions_to_trash_across_instances')).toBe(0)

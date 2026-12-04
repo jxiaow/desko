@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   abandonBatchDelete,
   batchDeleteEmailOf,
@@ -13,10 +13,13 @@ import {
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
 import { useEscapeClose } from '../../composables/useEscapeClose'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import AppIcon from '../shared/AppIcon.vue'
 
 const toast = useToastStore()
 const confirmStore = useConfirmStore()
+const dialog = ref<HTMLElement | null>(null)
+const { trapFocus } = useDialogFocus(dialog, { initialFocus: '.dialog-footer .btn-secondary' })
 /** 关掉是收窗不是收作业：终态才顺手把 jobId 与盘快照清掉 */
 useEscapeClose(() => void closeBatchDeleteDialog())
 
@@ -60,7 +63,10 @@ function onAbandon() {
 <template>
   <div v-if="job" class="dialog-overlay" @click.self="closeBatchDeleteDialog()">
     <div
+      ref="dialog"
       class="dialog batch-delete-dialog"
+      tabindex="-1"
+      @keydown.tab="trapFocus"
       :data-status="job.status"
       role="dialog"
       aria-modal="true"
@@ -126,7 +132,7 @@ function onAbandon() {
 <style scoped>
 /* 定高不随内容收：失败明细会一条条长出来，壳跟着涨就把进度条和底栏一起顶走 */
 .batch-delete-dialog {
-  width: 460px;
+  width: 440px;
   height: min(480px, 84vh);
 }
 .num { font-family: var(--font-mono); font-weight: 600; color: var(--text) }

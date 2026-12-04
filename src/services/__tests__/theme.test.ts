@@ -11,13 +11,12 @@ vi.mock('../api/fileshare', () => ({ fileshareApi: { setTheme: vi.fn().mockResol
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks() })
 afterEach(() => { document.documentElement.removeAttribute('data-theme'); vi.useRealTimers() })
 
-it.each(['', 'unknown'])('未保存或无效的氛围值 %s 使用带柔光的默认外观', async raw => {
+it.each(['', 'unknown'])('旧设置没有保存氛围或保存了无效值 %s 时，主题戳继续使用约定默认值', async raw => {
   vi.mocked(settingsApi.getSetting).mockImplementation(async key => key === 'background_atmosphere' ? raw : '')
 
   await initializeAppearance()
 
-  /* 缺省强调色改成朱砂（brick）；经典布局没有 brick 档，经 CLASSIC_ACCENT_MAP 落到 coral。 */
-  expect(appearance).toEqual({ theme: 'paper', accent: 'coral', backgroundAtmosphere: true })
+  expect(appearance).toEqual({ theme: 'paper', accent: 'ink', backgroundAtmosphere: true })
   expect(document.documentElement.dataset.atmosphere).toBe('on')
   expect(settingsApi.setSetting).not.toHaveBeenCalled()
 })
@@ -35,7 +34,7 @@ it.each([
 
   await initializeAppearance({ workspaceLayout: true })
   expect(appearance).toEqual({ theme: workspaceTheme, accent: workspaceAccent, backgroundAtmosphere: true })
-  expect(document.documentElement.dataset).toMatchObject({ theme: workspaceTheme, accent: workspaceAccent })
+  expect(document.documentElement.dataset).toMatchObject({ theme: workspaceTheme === 'ink' ? 'dark' : 'light', accent: workspaceAccent })
   expect(settingsApi.setSetting).not.toHaveBeenCalled()
 
   await initializeAppearance()
@@ -106,7 +105,7 @@ it.each([
 })
 
 it('外观四值去抖抄给局域网传输网页端，同值不重复发', async () => {
-  vi.mocked(settingsApi.getSetting).mockResolvedValue('')
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key => key === 'theme' ? 'paper' : '')
 
   await initializeAppearance({ workspaceLayout: true })
   await chooseAccent('teal')
@@ -127,14 +126,21 @@ it('外观四值去抖抄给局域网传输网页端，同值不重复发', asyn
 })
 
 it('主题戳上报失败不打扰换主题', async () => {
-  vi.mocked(settingsApi.getSetting).mockResolvedValue('')
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key => key === 'theme' ? 'paper' : '')
   vi.mocked(fileshareApi.setTheme).mockRejectedValue(new Error('服务没起'))
 
   await initializeAppearance({ workspaceLayout: true })
-  await vi.advanceTimersByTimeAsync(400)
   await chooseTheme('ink')
+  await vi.advanceTimersByTimeAsync(400)
 
-  expect(fileshareApi.setTheme).toHaveBeenCalled()
+  expect(fileshareApi.setTheme).toHaveBeenCalledWith('ink', 'dark', 'celadon', 'on')
   expect(appearance.theme).toBe('ink')
-  expect(document.documentElement.dataset.theme).toBe('ink')
+  expect(document.documentElement.dataset.theme).toBe('dark')
+})
+
+it.each([['', 'ink', 'teal'], ['paper', 'paper', 'celadon']] as const)('工作区底色设置 %s 默认使用 %s 和 %s', async (saved, theme, accent) => {
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key => key === 'theme' ? saved : '')
+  await initializeAppearance({ workspaceLayout: true })
+  expect(appearance).toMatchObject({ theme, accent })
+  expect(settingsApi.setSetting).not.toHaveBeenCalled()
 })

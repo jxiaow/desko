@@ -16,7 +16,7 @@ for (const width of [1040, 800]) {
     await expect(page.locator('.sess-row').first()).toBeVisible()
     const row = page.locator(`.sess-row[data-sid="${sessionId}"]`)
     await expect(row.locator('.sess-title')).toHaveText(sessionId)
-    await row.click()
+    if (await row.getAttribute('aria-expanded') !== 'true') await row.click()
     const value = page.locator('.sess-identity dd')
     await expect(value).toHaveText(sessionId)
     expect(await value.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)

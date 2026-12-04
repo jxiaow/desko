@@ -17,3 +17,4 @@ pub mod tunnel;
 pub mod note_export;
 pub mod hud;
 pub mod codex_bridge;
+pub mod window_material;

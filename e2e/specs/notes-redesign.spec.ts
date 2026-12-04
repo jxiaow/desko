@@ -1,0 +1,206 @@
+import { expect, test } from '@playwright/test'
+import { bootUnlocked, e2e } from '../helpers'
+import { webApp } from '../web-helpers'
+
+const notes = [
+  { title: '发布清单', pinned: true, content_html: '<h1>发布清单</h1><p>更新文档 #设计</p><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>检查排版</p></div></li></ul>' },
+  { title: '普通记录', content_html: '<p>普通正文 #发版</p>' },
+  { title: '旧记录', archived: true, content_html: '<p>旧记录正文</p>' },
+]
+
+for (const [width, height] of [[1040, 670], [800, 600]]) {
+  for (const color of ['light', 'dark'] as const) {
+    test(`笔记工作台 ${width}×${height} ${color}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height })
+      await page.emulateMedia({ colorScheme: color })
+      await bootUnlocked(page, { notes, settings: { theme: color === 'light' ? 'paper' : 'ink' } }, '/notes')
+      await expect(page.locator('html')).toHaveAttribute('data-theme', color)
+
+      await expect(page.locator('.notes-page > .rail')).toHaveCount(0)
+      const left = page.locator('.split-l')
+      const right = page.locator('.split-r')
+      await expect(left).toHaveCSS('width', width === 800 ? '220px' : '280px')
+      await expect(right.getByRole('heading', { name: '未选择笔记' })).toBeVisible()
+      await expect(page.locator('.workspace-head')).toHaveCSS('height', '44px')
+      await expect(page.locator('.notes-segments button').first()).toHaveCSS('cursor', 'pointer')
+      await page.keyboard.press('Control+k')
+      await expect(page.getByRole('textbox', { name: '搜索笔记', exact: true })).toBeFocused()
+      await left.getByRole('button', { name: /^标签筛选/ }).click()
+      const tags = page.locator('.tag-popover')
+      await expect(tags).toHaveCSS('width', '248px')
+      await expect(tags.getByRole('button', { name: /^全部/ })).toHaveAttribute('aria-pressed', 'true')
+      await tags.getByRole('textbox', { name: '搜索标签' }).fill('设计')
+      await tags.getByRole('button', { name: /^#设计/ }).click()
+      await expect(left.locator('.note-list-row')).toHaveCount(1)
+      await left.getByRole('button', { name: '清除', exact: true }).click()
+
+      const row = left.getByRole('button', { name: /^笔记：发布清单/ })
+      await row.press('Enter')
+      const preview = right.getByRole('region', { name: '预览笔记' })
+      await expect(preview.locator('.inline-note-tag')).toHaveText('#设计')
+      await preview.locator('.fs-view input').check()
+      await expect.poll(async () => (await e2e.snapshot(page)).notes.find((note: { title: string }) => note.title === '发布清单').content_html).toContain('data-checked="true"')
+      await preview.getByRole('button', { name: '复制正文' }).click()
+      await expect(preview.getByRole('button', { name: '复制正文' })).toHaveText('✓ 已复制')
+      await expect(preview.getByRole('button', { name: '复制正文' })).toHaveText('复制')
+      const fullAction = preview.getByRole('button', { name: '全屏', exact: true })
+      await fullAction.click()
+      await expect(page.locator('.stage > .note-immersive')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(fullAction).toBeFocused()
+      await preview.locator('.fs-view p').first().dblclick()
+      await expect(right.getByRole('textbox', { name: '笔记标题' })).toHaveValue('发布清单')
+      const editorBar = page.locator('.note-editor-bar')
+      await expect(editorBar).toHaveCSS('height', '36px')
+      await editorBar.getByRole('button', { name: '打开编辑命令' }).click()
+      const menu = page.locator('.slash-menu')
+      await expect(menu).toBeVisible()
+      expect((await menu.boundingBox())!.y + (await menu.boundingBox())!.height).toBeLessThanOrEqual((await editorBar.boundingBox())!.y)
+      await page.keyboard.press('Escape')
+      await right.getByRole('button', { name: '完成', exact: true }).click()
+
+      await row.click({ button: 'right' })
+      const context = page.locator('.ctx-menu')
+      await expect(context.getByRole('button', { name: '全屏查看' })).toBeVisible()
+      await expect(context).toHaveCSS('gap', '2px')
+      await expect(context).toHaveCSS('border-radius', '9px')
+      await expect(context.getByRole('button', { name: '导出为…' })).toHaveCSS('height', '28px')
+      await expect(context.getByRole('button', { name: '导出为…' })).toHaveCSS('cursor', 'pointer')
+      const rect = (await context.boundingBox())!
+      expect(rect.x).toBeGreaterThanOrEqual(8)
+      expect(rect.y).toBeGreaterThanOrEqual(8)
+      expect(rect.x + rect.width).toBeLessThanOrEqual(width - 8)
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height - 8)
+      await page.screenshot({ path: testInfo.outputPath('notes-context-menu.png') })
+      await page.keyboard.press('Escape')
+      await row.evaluate((el, viewport) => {
+        el.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, clientX: viewport.width - 1, clientY: viewport.height - 1,
+        }))
+      }, { width, height })
+      await expect.poll(() => context.evaluate(el => {
+        const bounds = el.getBoundingClientRect()
+        return [bounds.right, bounds.bottom]
+      })).toEqual([width - 8, height - 8])
+      await page.keyboard.press('Escape')
+
+      await page.locator('.stage-bar').getByRole('button', { name: '选择', exact: true }).click()
+      await left.getByRole('checkbox', { name: '选择笔记：发布清单' }).check()
+      await expect(page.locator('.batch-dock')).toContainText('已选 1 条')
+      await page.locator('.batch-dock').getByRole('button', { name: '完成', exact: true }).click()
+
+      await page.locator('.stage-bar').getByRole('button', { name: /^归档/ }).click()
+      await expect(page.locator('.note-archive-banner')).toContainText('共 1 条')
+      const search = page.getByRole('textbox', { name: '搜索笔记', exact: true })
+      await search.fill('没有匹配的归档')
+      await expect(left.locator('.note-list-row')).toHaveCount(0)
+      await page.getByRole('button', { name: '全部取消归档' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: '确定' }).last().click()
+      await expect(page.locator('.note-archive-banner')).toContainText('共 0 条')
+      await search.clear()
+
+      await page.locator('.stage-bar').getByRole('button', { name: '新建笔记', exact: true }).click()
+      await expect(left.locator('.note-draft-row')).toContainText('刚刚 · 未保存')
+      await expect(right.getByRole('textbox', { name: '笔记标题' })).toBeFocused()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await page.screenshot({ path: testInfo.outputPath('notes-draft.png') })
+      const draft = right.getByRole('region', { name: '新建笔记' })
+      const title = draft.getByRole('textbox', { name: '笔记标题' })
+      const rowDraft = left.locator('.note-draft-row')
+      await title.fill('仅有标题')
+      await expect(rowDraft.locator('strong')).toHaveText('仅有标题')
+      await title.clear()
+      await draft.locator('.ProseMirror').fill('保存后的正文')
+      await expect(rowDraft.locator('strong')).toHaveText('保存后的正文')
+      await title.fill('原地草稿')
+      await expect(rowDraft.locator('strong')).toHaveText('原地草稿')
+      await expect(rowDraft.locator('p')).toHaveText('保存后的正文')
+      await expect(rowDraft).toContainText('刚刚 · 未保存')
+      await page.screenshot({ path: testInfo.outputPath('notes-draft-live.png') })
+      await draft.getByRole('button', { name: '保存笔记' }).click()
+      await expect(right.getByRole('heading', { name: '原地草稿' })).toBeVisible()
+      await expect.poll(async () => (await e2e.snapshot(page)).notes.some((note: { content_html: string }) => note.content_html.includes('<h1>原地草稿</h1>'))).toBe(true)
+      await page.screenshot({ path: testInfo.outputPath('notes-preview.png') })
+    })
+  }
+}
+
+for (const [theme, appearance] of [['paper', 'light'], ['ink', 'dark']]) {
+  test(`390×844 ${appearance} 预览、编辑、新建和返回使用单一导航栏`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(value => localStorage.setItem('desko.web.theme', value), theme)
+    const web = await webApp(page, { notes })
+    await web.login()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', appearance)
+    const tabbar = page.getByRole('navigation', { name: '底部导航' })
+    const stageBar = page.locator('.workspace-head')
+    await expect(tabbar).toBeVisible()
+    await page.keyboard.press('Control+b')
+    await expect(page.getByRole('textbox', { name: '搜索标签' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await page.locator('.note-list-row').filter({ hasText: '发布清单' }).click()
+    await expect(tabbar).toBeHidden()
+    await expect(stageBar).toBeHidden()
+    const nav = page.locator('.note-surface-head')
+    await expect(nav).toHaveCSS('height', '48px')
+    await expect(nav.locator('button:visible')).toHaveCount(2)
+    await nav.getByRole('button', { name: '编辑', exact: true }).click()
+    await expect(nav.getByRole('button', { name: '完成', exact: true })).toBeVisible()
+    await nav.getByRole('button', { name: /返回/ }).click()
+    await expect(tabbar).toBeVisible()
+    await stageBar.getByRole('button', { name: '新建笔记' }).click()
+    await expect(nav.getByRole('button', { name: '保存笔记' })).toBeVisible()
+    await expect(nav.locator('button:visible')).toHaveCount(2)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+    await page.screenshot({ path: testInfo.outputPath('notes-mobile-draft.png') })
+    await nav.getByRole('button', { name: /返回/ }).click()
+    await expect(tabbar).toBeVisible()
+  })
+}
+
+test('加密笔记在画布原地解锁，错误口令和主密码恢复保持可用', async ({ page }, testInfo) => {
+  await bootUnlocked(page, {
+    notes: [{ title: '加密记录', content_html: '<h1>加密记录</h1><p>受保护的正文</p>', encrypted: true }],
+    notePassphrase: 'independent-note-passphrase',
+  }, '/notes')
+  await page.locator('.note-list-row').first().click()
+  const canvas = page.getByRole('region', { name: '解锁笔记' })
+  const password = canvas.getByLabel('笔记口令')
+  await expect(password).toBeFocused()
+  await expect(canvas.locator('.note-unlock-actions')).toHaveCSS('width', '300px')
+  await expect(password).toHaveCSS('height', '30px')
+  await expect(canvas.getByRole('button', { name: '忘记口令？用主密码恢复' })).toHaveCSS('height', '22px')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('受保护的正文')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('notes-inline-unlock.png') })
+  await page.locator('.notes-stage-tools').getByRole('button', { name: '解锁全部加密笔记' }).click()
+  const lockDialog = page.getByRole('dialog', { name: '解锁全部加密笔记' })
+  await expect(lockDialog).toHaveCSS('width', '440px')
+  await expect(lockDialog.locator('.dialog-header')).toHaveCSS('height', '48px')
+  await expect(lockDialog.locator('.dialog-footer').getByRole('button', { name: '用主密码恢复口令' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('notes-domain-unlock.png') })
+  await lockDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await password.fill('wrong')
+  await password.press('Enter')
+  await expect(canvas.getByRole('alert')).toBeVisible()
+  await canvas.getByRole('button', { name: '忘记口令？用主密码恢复' }).click()
+  await expect(page.getByRole('region', { name: '预览笔记' })).toContainText('受保护的正文')
+  await expect.poll(() => e2e.count(page, 'note_key_recover')).toBe(1)
+})
+
+test('旧加密笔记首次设置口令也在画布中完成', async ({ page }) => {
+  await bootUnlocked(page, {
+    notes: [{ title: '旧加密记录', content_html: '<p>旧加密正文</p>', encrypted: true }],
+  }, '/notes')
+  await page.locator('.note-list-row').click()
+  const canvas = page.getByRole('region', { name: '解锁笔记' })
+  const password = canvas.getByLabel('笔记口令', { exact: true })
+  await expect(password).toBeFocused()
+  await password.fill('legacy-note-passphrase')
+  const unlock = canvas.getByRole('button', { name: '设置并解锁' })
+  await expect(unlock).toBeDisabled()
+  await canvas.getByLabel('确认笔记口令').fill('legacy-note-passphrase')
+  await unlock.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '预览笔记' })).toContainText('旧加密正文')
+})

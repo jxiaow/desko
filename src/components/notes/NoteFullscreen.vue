@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isWebRuntime } from '../../services/runtime'
 import { openLinkFromClick } from '../../utils/openExternal'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import NoteEditor from './NoteEditor.vue'
 import NoteToolbar from './NoteToolbar.vue'
+import { useToastStore } from '../../stores/toast'
+import { toggleNoteTask } from '../../utils/toggleNoteTask'
 import NoteAttachments from './NoteAttachments.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
 import NoteScrollTop from './NoteScrollTop.vue'
@@ -12,13 +13,11 @@ import AppIcon from '../shared/AppIcon.vue'
 import { formatAbsTime, stripTagsFromHtml, htmlToText, wordCount } from '../../utils/format'
 import { noteDisplay, markNoteRhythm } from '../../utils/noteDisplay'
 import { sanitizeNoteHtml } from '../../utils/sanitizeNoteHtml'
-import { collectAttachmentNames, resolveAssetHtml, unreferencedAttachments, type SaveImage } from '../../services/attachmentSrc'
+import { attachmentSrc, collectAttachmentNames, openNoteAttachment, resolveAssetHtml, unreferencedAttachments, type SaveImage } from '../../services/attachmentSrc'
 import type { NoteExportFormat } from '../../utils/noteExport'
 import type { Note, Attachment } from '../../types'
 import { noteMeta, type NoteSaveState } from '../../stores/notes'
 import { useEscapeClose } from '../../composables/useEscapeClose'
-import { usePageActive } from '../../composables/usePageActive'
-import { useWorkspaceLayout, workspaceFsTarget } from '../layout/workspaceLayout'
 
 const props = withDefaults(defineProps<{
   /** null 表示这是一条还没发布的小记（从胶囊输入进入全屏） */
@@ -30,6 +29,10 @@ const props = withDefaults(defineProps<{
   mode?: 'edit' | 'view'
   /** 全屏书写面把剪贴板图片落盘的回调 */
   saveImage?: SaveImage
+  inline?: boolean
+  redesign?: boolean
+  publishing?: boolean
+  copied?: boolean
 }>(), {
   attachments: () => [],
   saveState: '',
@@ -39,6 +42,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   update: [html: string]
   close: []
+  back: []
+  done: []
   discard: []
   publish: []
   edit: []
@@ -48,32 +53,94 @@ const emit = defineEmits<{
   toggleArchive: []
   copy: []
   delete: []
-  export: [format: NoteExportFormat]
+  export: [format?: NoteExportFormat]
   encrypt: []
   relock: []
   removeLock: []
   removeAttachment: [attachmentId: string]
   tagClick: [tag: string]
+  fullscreen: []
 }>()
 
-const html = ref(props.initialHtml)
+// The title uses the existing first-heading representation so notes, drafts,
+// encryption and exports share the same document and storage format.
+const initialDocument = document.createElement('template')
+const separateTitle = props.redesign && props.mode === 'edit'
+if (separateTitle) initialDocument.innerHTML = sanitizeNoteHtml(props.initialHtml)
+const firstHeading = initialDocument.content.firstElementChild
+const hasHeading = separateTitle && noteDisplay(initialDocument.innerHTML).hideFirstBlock
+const originalTitle = hasHeading ? firstHeading?.textContent?.trim() ?? '' : ''
+const originalTitleHtml = hasHeading ? firstHeading?.outerHTML ?? '' : ''
+if (hasHeading) firstHeading?.remove()
+const title = ref(originalTitle)
+const html = ref(hasHeading ? initialDocument.innerHTML : props.initialHtml)
+const titleInput = ref<HTMLInputElement | null>(null)
+const commandButton = ref<HTMLButtonElement | null>(null)
+const editingHtml = computed(() => {
+  if (!props.redesign || !title.value.trim()) return html.value
+  if (title.value.trim() === originalTitle) return originalTitleHtml + html.value
+  const heading = document.createElement('h1')
+  heading.textContent = title.value.trim()
+  return heading.outerHTML + html.value
+})
 const editorRef = ref<InstanceType<typeof NoteEditor> | null>(null)
-const pageActive = usePageActive()
-const workspaceLayout = useWorkspaceLayout()
-const headerInTitlebar = computed(() => workspaceLayout && pageActive.value)
-const headerRef = ref<HTMLElement | null>(null)
+const compactWebQuery = isWebRuntime() && typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 760px)') : null
+const compactWeb = ref(compactWebQuery?.matches ?? false)
+const syncHeader = (event: MediaQueryListEvent) => { compactWeb.value = event.matches }
+onMounted(() => compactWebQuery?.addEventListener('change', syncHeader))
+onBeforeUnmount(() => compactWebQuery?.removeEventListener('change', syncHeader))
 const scrollRef = ref<HTMLElement | null>(null)
 
+const toast = useToastStore()
 const viewMode = computed(() => props.mode === 'view')
+const surfaceLabel = computed(() => {
+  const noun = props.redesign ? '笔记' : '小记'
+  if (viewMode.value) return props.inline ? `预览${noun}` : `全屏查看${noun}`
+  if (props.note) return props.inline ? `编辑${noun}` : `全屏编辑${noun}`
+  return props.redesign ? '新建笔记' : '写一条小记'
+})
 /** 查看态直接跟库里的正文走，不走编辑草稿的本地快照 */
 const contentHtml = computed(() =>
-  viewMode.value ? props.note?.content_html ?? '' : html.value)
-const displayHtml = computed(() => markNoteRhythm(resolveAssetHtml(stripTagsFromHtml(sanitizeNoteHtml(contentHtml.value)))))
+  viewMode.value ? props.note?.content_html ?? '' : editingHtml.value)
+const displayHtml = computed(() => markNoteRhythm(
+  resolveAssetHtml(stripTagsFromHtml(sanitizeNoteHtml(contentHtml.value))),
+  !isWebRuntime(),
+))
 const display = computed(() => noteDisplay(displayHtml.value))
 const noteTags = computed(() => noteMeta(contentHtml.value).tags)
 const edited = computed(() => !!props.note && props.note.updated_at - props.note.created_at > 60_000)
 
 const text = computed(() => htmlToText(contentHtml.value))
+function onReadClick(event: MouseEvent) {
+  const target = event.target
+  const attachment = target instanceof Element ? target.closest('[data-note-file][src]') : null
+  const src = attachment?.getAttribute('src')
+  if (src) {
+    openFile(src)
+    return
+  }
+  openLinkFromClick(event)
+}
+
+function openFile(src: string) {
+  void openNoteAttachment(src).catch(error => toast.showToast(String(error), 'error'))
+}
+
+function onReadKey(event: KeyboardEvent) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  const target = event.target
+  if (!(target instanceof HTMLElement) || !target.matches('[data-note-file][role="button"]')) return
+  event.preventDefault()
+  target.click()
+}
+
+function onTaskChange(event: Event) {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox' || !props.note) return
+  const boxes = Array.from((event.currentTarget as HTMLElement).querySelectorAll('input[type="checkbox"]'))
+  const updated = toggleNoteTask(props.note.content_html, boxes.indexOf(target))
+  if (updated !== null) emit('update', updated)
+}
 // 只有图的小记也算有内容：正文引用了附件就不空
 const empty = computed(() => !text.value.trim() && !collectAttachmentNames(contentHtml.value).length)
 const visibleAtts = computed(() => unreferencedAttachments(contentHtml.value, props.attachments))
@@ -81,11 +148,14 @@ const saveText = { '': '', saving: '保存中…', saved: '已保存' } as const
 
 const onUpdate = (value: string) => {
   html.value = value
-  emit('update', value)
+  emit('update', editingHtml.value)
 }
+
+watch(title, () => emit('update', editingHtml.value), { flush: 'sync' })
 
 const insertTag = () => editorRef.value?.insertText(' #')
 const insertImage = (src: string) => editorRef.value?.insertImage(src)
+const insertFile = (src: string, name: string) => editorRef.value?.insertFile(src, name)
 /** 全屏面既写已存的小记也写草稿，note 为空就是草稿 */
 const saveImageToSurface = async (source: File | string) =>
   (await props.saveImage?.(source, props.note?.id ?? null)) ?? null
@@ -94,17 +164,26 @@ const saveImageToSurface = async (source: File | string) =>
 const canUndo = computed(() => !!editorRef.value?.canUndo)
 const canRedo = computed(() => !!editorRef.value?.canRedo)
 
-defineExpose({ insertImage })
+const focusFullscreen = () => surfaceRef.value?.querySelector<HTMLButtonElement>('.note-make-full')?.focus({ preventScroll: true })
+
+defineExpose({ insertImage, insertFile, focusFullscreen })
 
 const onPrimary = () => {
-  if (props.note) emit('close')
-  else emit('publish')
+  if (props.note) {
+    if (props.redesign && !props.inline) emit('done')
+    else emit('close')
+  } else if (!empty.value && !props.publishing) emit('publish')
 }
 
-const startDrag = (e: MouseEvent) => {
-  if (isWebRuntime()) return
-  if ((e.target as HTMLElement).closest('button, input, a')) return
-  getCurrentWindow().startDragging().catch(() => {})
+function editOnDoubleClick(event: MouseEvent) {
+  if ((props.inline || props.redesign) && !(event.target as HTMLElement).closest('a, button, input, label, [data-note-file]')) emit('edit')
+}
+
+function onTitleEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (event.ctrlKey || event.metaKey) onPrimary()
+  else editorRef.value?.focusEnd()
 }
 
 // 和目录、确认框共用关闭栈：Escape 只关闭最上层。
@@ -112,15 +191,16 @@ useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 
 const surfaceRef = ref<HTMLElement | null>(null)
 onMounted(() => {
-  if (!surfaceRef.value?.contains(document.activeElement)) surfaceRef.value?.focus()
+  if (props.redesign && !props.note && props.inline) titleInput.value?.focus({ preventScroll: true })
+  else if (!viewMode.value && (props.inline || props.redesign)) editorRef.value?.focusEnd()
+  if (!surfaceRef.value?.contains(document.activeElement)) surfaceRef.value?.focus({ preventScroll: true })
 })
 
 function trapFocus(event: KeyboardEvent) {
-  if (event.defaultPrevented) return
-  const roots = headerInTitlebar.value ? [headerRef.value!, surfaceRef.value!] : [surfaceRef.value!]
-  const controls = roots.flatMap(root => Array.from(root.querySelectorAll<HTMLElement>(
+  if (props.inline || event.defaultPrevented) return
+  const controls = Array.from(surfaceRef.value?.querySelectorAll<HTMLElement>(
     'button, a[href], input, textarea, select, [tabindex], [contenteditable="true"]',
-  ))).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+  ) ?? []).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
   const at = controls.indexOf(document.activeElement as HTMLElement)
   event.preventDefault()
   if (!controls.length) surfaceRef.value?.focus()
@@ -132,20 +212,61 @@ function trapFocus(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section ref="surfaceRef" class="fs" role="dialog" aria-modal="true" tabindex="-1" :aria-owns="headerInTitlebar ? 'note-fullscreen-toolbar' : undefined" :aria-label="viewMode ? '全屏查看小记' : props.note ? '全屏编辑小记' : '写一条小记'" @keydown.tab="trapFocus">
-    <Teleport :to="workspaceFsTarget" :disabled="!headerInTitlebar" defer>
-    <header id="note-fullscreen-toolbar" ref="headerRef" class="fs-head" :class="{ 'workspace-fs-head': headerInTitlebar, 'fs-reading-head': viewMode }" @mousedown="startDrag" @keydown.tab.stop="trapFocus">
-      <button class="fs-exit" type="button" title="退出全屏 (Esc)" @click="emit('close')">
-        <AppIcon name="min" :size="13" />
-        <span>退出全屏</span>
+  <section ref="surfaceRef" class="fs" :class="{ 'fs-inline': props.inline, 'fs-mobile': compactWeb, 'note-surface': props.redesign, 'note-immersive': props.redesign && !props.inline }" :role="props.inline ? 'region' : 'dialog'" :aria-modal="props.inline ? undefined : 'true'" tabindex="-1" :aria-label="surfaceLabel" @keydown.tab="trapFocus">
+    <header v-if="props.redesign" class="fs-head note-surface-head">
+      <button class="fs-exit note-mobile-back" type="button" @click="emit('back')">‹ 返回</button>
+      <strong class="note-mobile-title">{{ props.note ? viewMode ? '笔记详情' : '编辑笔记' : '新建笔记' }}</strong>
+      <div class="inline-note-title inline-note-meta">
+        <time>{{ props.note ? formatAbsTime(props.note.created_at) : '刚刚' }}</time>
+        <button v-for="tag in noteTags" :key="tag" class="inline-note-tag" type="button"
+          :aria-label="`按 #${tag} 筛选`" @click="emit('tagClick', tag)">#{{ tag }}</button>
+        <span v-if="!viewMode" class="note-mode-mark">{{ props.note ? '编辑中' : '新建草稿' }}</span>
+      </div>
+      <button class="bar-btn primary" type="button" :disabled="!props.note && (empty || props.publishing)" @click="viewMode ? emit('edit') : onPrimary()">
+        {{ viewMode ? '编辑' : props.note ? '完成' : '保存笔记' }}
       </button>
-      <span v-if="!viewMode" class="save-hint" :class="props.saveState">
+      <div class="note-desktop-actions" :class="{ 'is-draft': !props.note }">
+        <button v-if="viewMode" class="bar-btn note-copy" type="button" title="复制正文" aria-label="复制正文"
+          :class="{ 'copy-confirmed': props.copied }" @click="emit('copy')">{{ props.copied ? '✓ 已复制' : '复制' }}</button>
+        <button v-if="props.note?.encrypted" class="bar-btn note-relock" type="button" title="重新锁定笔记" aria-label="重新锁定笔记" @click="emit('relock')">
+          <AppIcon name="lock" :size="13" />
+        </button>
+        <button v-if="!props.note" class="bar-btn" type="button" @click="emit('discard')">取消</button>
+        <button class="bar-btn note-make-full" type="button" :title="props.inline ? '全屏' : '退出全屏 (Esc)'" @click="emit('fullscreen')">{{ props.inline ? '全屏' : '退出全屏' }}</button>
+        <button v-if="viewMode && props.inline" class="bar-btn" type="button" aria-label="关闭预览" @click="emit('back')">✕</button>
+        <NoteMoreMenu v-if="!viewMode && props.note" variant="bar" :note="props.note" list-row
+          @toggle-pin="emit('togglePin')" @toggle-star="emit('toggleStar')" @toggle-archive="emit('toggleArchive')"
+          @export="emit('export', $event)" @encrypt="emit('encrypt')" @relock="emit('relock')"
+          @remove-lock="emit('removeLock')" @delete="emit('delete')" />
+      </div>
+    </header>
+    <header v-else class="fs-head" :class="{ 'fs-reading-head': viewMode }">
+      <button class="fs-exit" type="button" :title="props.inline ? '返回小记列表 (Esc)' : '退出全屏 (Esc)'" :aria-label="props.inline ? '返回' : compactWeb ? '返回' : '退出全屏'" @click="emit('close')">
+        <template v-if="props.inline && !compactWeb"><AppIcon name="x" :size="12" /></template>
+        <template v-else>
+          <span v-if="compactWeb" aria-hidden="true">‹</span>
+          <AppIcon v-else name="min" :size="13" />
+          <span>{{ compactWeb ? '返回' : '退出全屏' }}</span>
+        </template>
+      </button>
+      <strong v-if="compactWeb" class="inline-note-title">
+        {{ viewMode ? display.title || props.note?.title || '小记' : props.note ? '编辑小记' : '写一条小记' }}
+      </strong>
+      <div v-if="props.inline && !compactWeb" class="inline-note-title inline-note-meta">
+        <span v-if="props.note" :title="`创建于 ${formatAbsTime(props.note.created_at)}`">{{ formatAbsTime(props.note.created_at) }}</span>
+        <button v-for="tag in noteTags.slice(0, 2)" :key="tag" class="inline-note-tag" type="button" :aria-label="`按 #${tag} 筛选`" @click="emit('tagClick', tag)">#{{ tag }}</button>
+      </div>
+      <span v-if="!viewMode && !compactWeb && !props.inline" class="save-hint" :class="props.saveState">
         {{ saveText[props.saveState] || (props.note ? '自动保存' : '未保存') }}<template v-if="props.note"> · {{ wordCount(text) }} 字</template>
       </span>
 
       <!-- 小记级动作只有首栏这一个住址：读写两态同一组按钮，主按钮只换字 -->
+      <button v-if="props.inline && !compactWeb" class="bar-btn bar-icon note-make-full" type="button" title="全屏" aria-label="全屏" @click="emit('fullscreen')">
+        <span>全屏</span>
+      </button>
       <template v-if="props.note">
         <button
+          v-if="!compactWeb"
           class="bar-btn bar-icon"
           type="button"
           :class="{ on: props.note.pinned }"
@@ -155,10 +276,13 @@ function trapFocus(event: KeyboardEvent) {
         >
           <AppIcon :name="props.note.pinned ? 'unpin' : 'pin'" :size="13" />
         </button>
-        <button class="bar-btn bar-icon" type="button" title="复制正文" aria-label="复制正文" @click="emit('copy')">
-          <AppIcon name="copy" :size="13" />
+        <button v-if="!compactWeb" class="bar-btn bar-icon" type="button" title="复制正文" aria-label="复制正文" :class="{ 'copy-confirmed': props.copied }" @click="emit('copy')">
+          <template v-if="props.copied">✓ 已复制</template>
+          <span v-else-if="props.inline">复制</span>
+          <AppIcon v-else name="copy" :size="13" />
         </button>
         <NoteMoreMenu
+          v-if="!compactWeb"
           variant="bar"
           :note="props.note"
           @toggle-star="emit('toggleStar')"
@@ -169,7 +293,7 @@ function trapFocus(event: KeyboardEvent) {
           @remove-lock="emit('removeLock')"
           @delete="emit('delete')"
         />
-        <button v-if="viewMode" class="bar-btn primary" type="button" title="进入全屏编辑" aria-label="编辑" @click="emit('edit')">
+        <button v-if="viewMode" class="bar-btn primary" type="button" :title="props.inline ? '编辑小记' : '进入全屏编辑'" aria-label="编辑" @click="emit('edit')">
           <AppIcon name="edit" :size="13" /><span>编辑</span>
         </button>
         <button v-else class="bar-btn primary" type="button" title="完成编辑（自动保存）" aria-label="完成" @click="onPrimary">
@@ -178,7 +302,7 @@ function trapFocus(event: KeyboardEvent) {
       </template>
       <!-- 新小记还没有可操作的小记对象：首栏只放提交，底栏只放写作工具 -->
       <template v-else-if="!viewMode">
-        <button v-if="!empty" class="bar-btn" type="button" title="放弃这条小记" aria-label="放弃" @click="emit('discard')">
+        <button v-if="!empty && !compactWeb" class="bar-btn" type="button" title="放弃这条小记" aria-label="放弃" @click="emit('discard')">
           <AppIcon name="x" :size="13" /><span>放弃</span>
         </button>
         <button class="bar-btn primary" type="button" title="保存这条小记" aria-label="保存" :disabled="empty" @click="onPrimary">
@@ -186,13 +310,13 @@ function trapFocus(event: KeyboardEvent) {
         </button>
       </template>
     </header>
-    </Teleport>
 
     <div ref="scrollRef" class="fs-scroll">
       <div class="fs-inner" :class="viewMode ? 'fs-doc' : 'fs-col'">
-        <h1 v-if="viewMode && display.title" class="fs-title">{{ display.title }}</h1>
+        <h2 v-if="viewMode && display.title && props.inline && (props.redesign || !compactWeb)" class="inline-doc-title">{{ display.title }}</h2>
+        <h1 v-else-if="viewMode && display.title && !props.inline" class="fs-title">{{ display.title }}</h1>
         <!-- 元信息只在阅读态占一行；书写面第一行直接是正文，元信息并进底栏 -->
-        <div v-if="viewMode" class="fs-meta">
+        <div v-if="viewMode && (compactWeb || (!props.inline && !props.redesign))" class="fs-meta">
           <span>{{ props.note ? `创建于 ${formatAbsTime(props.note.created_at)}` : '新小记' }}</span>
           <template v-if="edited && props.note">
             <span class="dotsep"></span>
@@ -200,26 +324,61 @@ function trapFocus(event: KeyboardEvent) {
           </template>
           <span class="dotsep"></span>
           <span>{{ wordCount(text) }} 字</span>
+          <div v-if="compactWeb && props.note" class="fs-mobile-more">
+            <NoteMoreMenu
+              variant="bar"
+              :note="props.note"
+              :surface-actions="props.inline ? 'preview' : 'fullscreen'"
+              :copied="props.copied"
+              @view="emit('fullscreen')"
+              @copy="emit('copy')"
+              @toggle-pin="emit('togglePin')"
+              @toggle-star="emit('toggleStar')"
+              @toggle-archive="emit('toggleArchive')"
+              @export="emit('export', $event)"
+              @encrypt="emit('encrypt')"
+              @relock="emit('relock')"
+              @remove-lock="emit('removeLock')"
+              @delete="emit('delete')"
+            />
+          </div>
         </div>
 
-        <div v-if="viewMode" class="fs-view note-doc" :class="{ promoted: display.hideFirstBlock }" v-html="displayHtml" @click="openLinkFromClick" />
-        <NoteEditor
-          v-else
-          ref="editorRef"
-          variant="full"
-          :initial-content="html"
-          :save-image="saveImageToSurface"
-          :placeholder="props.note ? '' : '此刻的想法…'"
-          @update="onUpdate"
-          @submit="onPrimary"
-          @escape="emit('close')"
-        />
+        <div v-if="viewMode" class="fs-view note-doc" :class="{ promoted: display.hideFirstBlock }" v-html="displayHtml" @click="onReadClick" @keydown="onReadKey" @change="onTaskChange" @dblclick="editOnDoubleClick" />
+        <template v-else>
+          <input v-if="props.redesign" ref="titleInput" class="note-title-input" type="text" v-model="title"
+            placeholder="输入笔记标题..." aria-label="笔记标题"
+            @keydown.enter="onTitleEnter" />
+          <NoteEditor
+            ref="editorRef"
+            variant="full"
+            :tab-indents="!props.inline"
+            :focus-on-create="!(props.redesign && !props.note && props.inline)"
+            :default-image-width="props.inline ? '30%' : undefined"
+            :initial-content="html"
+            :save-image="saveImageToSurface"
+            :placeholder="props.redesign ? '开始写作，输入 / 唤起命令菜单，支持 Markdown、待办与粘贴图片...' : props.note ? '' : '此刻的想法…'"
+            @update="onUpdate"
+            @submit="onPrimary"
+            @escape="emit('close')"
+          />
+        </template>
 
-        <div v-if="viewMode && noteTags.length" class="fs-tags">
-          <button v-for="tag in noteTags" :key="tag" class="tag-pill" type="button" :title="`按 #${tag} 筛选`" @click="emit('tagClick', tag)">#{{ tag }}</button>
-        </div>
-        <div v-if="visibleAtts.length" class="fs-atts">
-          <NoteAttachments :attachments="visibleAtts" @remove="emit('removeAttachment', $event)" />
+        <template v-if="props.redesign">
+          <div v-for="attachment in visibleAtts" :key="attachment.id" class="note-file-block note-doc">
+            <img v-if="attachment.mime_type.startsWith('image/')" :src="attachmentSrc(attachment.file_path)" :alt="attachment.file_name" />
+            <button v-else-if="!isWebRuntime()" type="button" class="note-legacy-file" @click="openFile(attachmentSrc(attachment.file_path))">
+              <AppIcon name="clip" :size="13" />{{ attachment.file_name }}
+            </button>
+            <span v-else>{{ attachment.file_name }}</span>
+            <button v-if="!viewMode" type="button" class="note-legacy-remove" aria-label="删除附件" @click="emit('removeAttachment', attachment.id)">
+              <AppIcon name="x" :size="12" />
+            </button>
+          </div>
+        </template>
+        <NoteAttachments v-else-if="visibleAtts.length" class="note-doc-attachments" :attachments="visibleAtts" @remove="emit('removeAttachment', $event)" />
+        <div v-if="viewMode && (props.redesign ? compactWeb && noteTags.length : props.inline && !compactWeb ? noteTags.length > 2 : noteTags.length)" class="fs-tags">
+          <button v-for="tag in props.inline && !compactWeb ? noteTags.slice(2) : noteTags" :key="tag" class="tag-pill" type="button" :title="`按 #${tag} 筛选`" @click="emit('tagClick', tag)">#{{ tag }}</button>
         </div>
       </div>
     </div>
@@ -227,14 +386,18 @@ function trapFocus(event: KeyboardEvent) {
     <div v-if="!viewMode" class="fs-scroll-actions">
       <NoteScrollTop :target="scrollRef" />
     </div>
-    <footer v-if="!viewMode" class="fs-foot">
+    <footer v-if="!viewMode" class="fs-foot" :class="{ 'note-editor-bar': props.redesign }">
       <div class="fs-foot-inner">
         <NoteToolbar
+          :dense="props.inline && !props.redesign"
+          :writing-bar="props.redesign"
           :note="props.note"
           :save-state="props.saveState"
           :show-fullscreen="false"
           :show-state-actions="false"
           :show-primary="false"
+          :cancel-label="compactWeb && !props.note && !empty ? '放弃' : ''"
+          @cancel="emit('discard')"
           show-history
           :can-undo="canUndo"
           :can-redo="canRedo"
@@ -243,8 +406,14 @@ function trapFocus(event: KeyboardEvent) {
           @undo="editorRef?.undo()"
           @redo="editorRef?.redo()"
         >
+          <template #commands>
+            <button ref="commandButton" class="eb fs-command" type="button" aria-label="打开编辑命令" @mousedown.prevent @click="editorRef?.openCommands(props.redesign ? commandButton : undefined)">/ 命令</button>
+          </template>
           <template #hint>
-            <span
+            <span v-if="props.redesign || props.inline || compactWeb" class="fs-save-status" :class="props.saveState">
+              {{ props.redesign && props.saveState === 'saved' ? '已自动保存' : saveText[props.saveState] || (props.note ? '自动保存' : props.redesign ? '草稿' : '未保存') }} · {{ wordCount(text) }} 字
+            </span>
+            <span v-else
               class="fs-hint"
               :title="`完整快捷语法：# / ## / ### 空格 标题\n- 或 + 空格 无序列表 · 1. 空格 有序列表\n&gt; 空格 引用 · \`\`\` 空格 代码块\n[] 或 [x] 空格 任务 · --- 分割线\n**粗** *斜* ~~删~~ \`码\``"
             ><span class="kbd">/</span> 命令 · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span></span>
@@ -256,6 +425,60 @@ function trapFocus(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+.fs.fs-inline { position: static; z-index: auto; flex: 1; min-width: 0; min-height: 0; }
+.fs-inline:not(.note-surface) .fs-head { min-height: 44px; padding: 14px 28px 0; gap: 5px; }
+.fs-inline:not(.fs-mobile, .note-surface) .fs-exit { order: 6; margin: 0; min-width: 25px; justify-content: center; }
+.fs-inline:not(.fs-mobile, .note-surface) .fs-head :is(.bar-btn, .fs-exit) { height: 24px; min-height: 24px; }
+.fs-inline:not(.fs-mobile, .note-surface) .fs-head .bar-btn.primary { order: 1; }
+.fs-inline:not(.fs-mobile, .note-surface) :is(.note-make-full, .fs-head [aria-label="复制正文"]) {
+  width: auto; padding-inline: 8px; border: 1px solid var(--border); background: var(--surface);
+}
+.fs-inline:not(.fs-mobile, .note-surface) .fs-head [aria-label="复制正文"] { order: 2; }
+.fs-inline:not(.fs-mobile, .note-surface) .note-make-full { order: 3; }
+.fs-inline:not(.fs-mobile, .note-surface) .fs-head :is([aria-label="置顶"], [aria-label="取消置顶"], [aria-label="更多操作"]) { order: 4; }
+.inline-note-meta { display: flex; gap: 7px; align-items: center; font: 11px var(--font-mono); color: var(--text-muted); }
+.inline-note-tag { padding: 2px 5px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--text-brand); font: inherit; cursor: pointer; white-space: nowrap; }
+.fs-inline:not(.fs-mobile, .note-surface) .fs-scroll { padding-inline: 21px; }
+.fs-inline:not(.fs-mobile, .note-surface) .fs-inner { padding-block-start: 16px; }
+.fs-inline .fs-doc .fs-view { font-size: 14px; line-height: 1.8; }
+.fs-inline:not(.note-surface) .inline-doc-title { margin-bottom: 16px; font-size: 20px; }
+.fs-inline .fs-head button { white-space: nowrap; }
+.fs-inline:not(.note-surface) .fs-head .bar-btn.primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
+.inline-doc-title {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.inline-note-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-inline .fs-col, .fs-inline .fs-doc { width: 100%; max-width: 100%; padding-inline: 0; }
+.fs-inline .fs-foot { min-height: 36px; height: 36px; padding: 0 16px; border: 0; }
+.fs-head .copy-confirmed { width: auto; padding-inline: 5px; white-space: nowrap; }
+.note-doc-attachments { margin-block: 8px; }
+.fs-inline .fs-foot-inner { max-width: none; }
+.fs-inline .fs-scroll-actions { bottom: 44px; }
+.fs-command { white-space: nowrap; }
+.fs-mobile .fs-head {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) minmax(0, 2fr) minmax(60px, 1fr);
+  gap: 4px;
+  padding-inline: 14px;
+}
+.fs-mobile .inline-note-title { text-align: center; }
+.fs-mobile .fs-head .fs-exit,
+.fs-mobile .fs-head .bar-btn.primary { background: transparent; border-color: transparent; color: var(--text-brand); padding-inline: 0; }
+.fs-mobile .fs-head .bar-btn.primary { justify-self: end; }
+.fs-mobile .fs-head .bar-btn.primary svg { display: none; }
+.fs-save-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted); }
+@media (max-width: 760px) {
+  .fs-inline .fs-head { padding-inline: 10px; gap: 4px; }
+  .fs-inline .fs-head .save-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
 .fs {
   position: absolute;
   inset: 0;
@@ -265,7 +488,7 @@ function trapFocus(event: KeyboardEvent) {
   /* 阅读与书写共用一条列宽：窗口只改左右留白，不改行长 */
   --note-measure: 680px;
   /* 阅读与书写都落在纯净稿纸上 */
-  background: var(--panel-bg);
+  background: var(--stage-bg, var(--panel-bg));
 }
 .fs-col {
   width: 100%;
@@ -274,18 +497,14 @@ function trapFocus(event: KeyboardEvent) {
   margin: 0 auto;
   padding-inline: 0;
 }
-/* 非工作区布局保留页内操作行。 */
 .fs-head {
-  min-height: 56px;
+  min-height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 12px var(--workspace-gutter, var(--space-5));
+  padding: 6px var(--workspace-gutter, var(--space-5));
 }
-/* 工作区操作仍在标题栏，统一保持标准 34px 标题栏高度 */
-.workspace-fs-head { flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0; }
-.workspace-fs-head :deep(button), .workspace-fs-head .save-hint { pointer-events: auto; }
 .fs-head :deep(button) { line-height: 1; }
 .fs-head :deep(button > svg) { display: block; flex-shrink: 0; }
 .fs-head button > span { display: block; line-height: 1; }
@@ -303,7 +522,7 @@ function trapFocus(event: KeyboardEvent) {
   font-size: var(--text-xs);
   cursor: pointer;
   box-shadow: none;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
   font-family: inherit;
   flex-shrink: 0;
 }
@@ -348,7 +567,6 @@ function trapFocus(event: KeyboardEvent) {
   margin: 0 auto;
 }
 
-.fs-atts { margin-top: var(--space-5); }
 .fs-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-4); }
 .tag-pill {
   height: 20px;
@@ -365,12 +583,10 @@ function trapFocus(event: KeyboardEvent) {
 }
 .tag-pill:hover { background: var(--accent-soft); color: var(--accent); }
 
-/* 只读正文与书写面共用 global.css 的 .note-doc：预览和编辑只有一套排版，
-   这里只剩两处只读专属：首屏把已提升为标题的首块藏掉、勾选框不接操作 */
+/* 阅读态首段已提升为标题时，正文从下一段开始。 */
 .fs-view.promoted :deep(> :first-child) { display: none; }
 .fs-view.promoted :deep(> :first-child + *) { margin-top: 0; }
-/* 只读层里的勾选框不接操作，别让人点了以为改了状态 */
-.fs-view :deep(input[type='checkbox']) { pointer-events: none; }
+.fs-mobile-more { margin-inline-start: auto; }
 
 /* 底栏不铺色、不画顶线：书写面上只允许纸这一种底色，按钮自身的面与描边负责读出边界 */
 .fs-foot {
@@ -380,7 +596,7 @@ function trapFocus(event: KeyboardEvent) {
   scrollbar-gutter: stable both-edges;
   padding: 10px var(--workspace-gutter, var(--space-5)) 16px;
   border-top: 1px solid var(--border);
-  background: var(--panel-bg);
+  background: var(--stage-bg, var(--panel-bg));
 }
 /* 工具列与正文同宽同中线：按钮左缘就是正文左缘 */
 .fs-foot-inner {
@@ -396,7 +612,7 @@ function trapFocus(event: KeyboardEvent) {
   height: 28px;
   border-radius: 6px;
   color: var(--text-secondary);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 .fs-foot :deep(.ib):hover {
   background: var(--hover);
@@ -422,7 +638,7 @@ function trapFocus(event: KeyboardEvent) {
   color: var(--text-secondary);
   cursor: pointer;
   box-shadow: none;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 .fs-head .bar-btn:hover:not(:disabled) {
   background: rgba(0, 0, 0, 0.05);
@@ -445,12 +661,11 @@ function trapFocus(event: KeyboardEvent) {
 .fs-head .bar-btn.primary {
   height: 26px;
   margin-left: 4px;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
+  background: var(--btn-primary-bg, var(--accent));
+  border-color: transparent;
+  color: var(--btn-primary-text, var(--accent-on));
   font-weight: 500;
   padding: 0 10px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 .fs-head .bar-btn.on {
   background: var(--accent-soft);
@@ -463,20 +678,13 @@ function trapFocus(event: KeyboardEvent) {
   color: var(--accent);
 }
 .fs-head .bar-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.05);
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--bg-workspace-primary-hover, var(--accent-hover));
+  color: var(--btn-primary-text, var(--accent-on));
 }
 .fs-head .bar-btn.primary:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   box-shadow: none;
-}
-/* 窄屏首栏放不下状态字时：
-   读写两态都让状态让位给动作，退出钮吃掉省下的 auto 外边距 */
-@container workspace-toolbar (max-width: 520px) {
-  .workspace-fs-head .save-hint { display: none; }
-  .workspace-fs-head .fs-exit { margin-right: auto; }
 }
 @media (max-width: 640px) {
   .fs-head { gap: var(--space-1); }
@@ -489,5 +697,79 @@ function trapFocus(event: KeyboardEvent) {
   color: var(--text-muted);
   white-space: nowrap;
   padding: 0 var(--space-1);
+}
+
+.note-surface { --notes-gutter: 28px; --note-measure: none; --note-mono: Consolas, 'JetBrains Mono', var(--font-ui); }
+.note-surface.note-immersive { --notes-gutter: 56px; }
+.note-surface .note-surface-head {
+  min-height: 42px;
+  padding: 14px var(--notes-gutter) 0;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.note-immersive .note-surface-head { padding-top: 20px; }
+.note-surface .inline-note-meta { font-family: var(--note-mono); flex: 1 1 120px; overflow: auto; scrollbar-width: none; }
+.note-surface .inline-note-meta > * { flex: none; }
+.note-mode-mark { color: var(--warn); font-family: var(--font-ui, inherit); }
+.note-surface .note-mobile-back, .note-surface .note-mobile-title { display: none; }
+.note-desktop-actions { display: flex; align-items: center; gap: 5px; }
+.note-surface .note-surface-head:has(.is-draft) > .primary { order: 1; }
+.note-surface .note-surface-head :is(.bar-btn, .note-make-full) { order: 0; height: 24px; min-height: 24px; margin: 0; white-space: nowrap; }
+.note-surface .fs-save-status { font-family: var(--note-mono); }
+.note-surface .note-desktop-actions .bar-btn {
+  padding: 0 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+}
+.note-surface .note-desktop-actions .note-copy.copy-confirmed { color: var(--ok); background: var(--accent-soft); }
+.note-surface .fs-scroll { padding-inline: var(--notes-gutter); scrollbar-gutter: auto; }
+.note-surface .fs-inner { max-width: none; padding-block: 6px 14px; }
+.note-surface .fs-doc { min-height: 100%; display: flex; flex-direction: column; }
+.note-surface .fs-doc .fs-view { flex: 1; font-size: 14px; line-height: 1.85; }
+.note-surface .fs-doc :is(.fs-title, .inline-doc-title), .note-title-input {
+  font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.02em;
+}
+.note-surface .fs-doc :is(.fs-title, .inline-doc-title) { margin: 0 0 10px; }
+.note-title-input {
+  display: block; width: 100%; padding: 0; margin: 0 0 8px;
+  border: 0; border-radius: 0; background: transparent; color: var(--text-1); box-shadow: none;
+}
+.note-file-block { display: flex; align-items: flex-start; gap: 6px; margin-block: 8px; }
+.note-file-block img { display: block; max-width: min(100%, 360px); height: auto; }
+.note-legacy-file, .note-legacy-remove { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+.note-title-input::placeholder { color: var(--text-3); }
+.note-surface .fs-col { min-height: 100%; display: flex; flex-direction: column; }
+.note-surface .fs-col :deep(.note-editor) { flex: 1; display: flex; flex-direction: column; }
+.note-surface .fs-col :deep(.note-editor > div:has(> .ProseMirror)) { flex: 1; display: flex; flex-direction: column; }
+.note-surface .fs-col :deep(.ProseMirror) {
+  flex: 1; min-height: 120px; padding: 0; font-size: 14px; line-height: 1.85;
+}
+.note-surface .note-editor-bar {
+  box-sizing: border-box; flex: 0 0 36px; height: 36px; min-height: 36px;
+  padding: 0 var(--notes-gutter); border: 0; scrollbar-gutter: auto;
+}
+.note-surface .note-editor-bar :deep(.note-toolbar) { gap: 2px; }
+.note-surface .note-editor-bar :deep(.eb) {
+  height: 22px; min-height: 22px; padding: 0 7px; border: 0; border-radius: 5px;
+  background: transparent; box-shadow: none; font-size: 12px; white-space: nowrap;
+}
+.note-surface .note-editor-bar :deep(.eb:hover:not(:disabled)) { background: var(--hover-bg); color: var(--text-1); }
+.note-surface .fs-scroll-actions { bottom: 42px; }
+@media (max-width: 760px) {
+  .note-surface, .note-surface.note-immersive { --notes-gutter: 14px; }
+  .note-surface .note-surface-head {
+    display: grid;
+    grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) minmax(72px, 1fr);
+    height: 48px; min-height: 48px; padding: 0 14px; border-bottom: 1px solid var(--border);
+  }
+  .note-surface .note-surface-head :is(.inline-note-meta, .note-desktop-actions) { display: none; }
+  .note-surface .note-mobile-back, .note-surface .note-mobile-title { display: block; white-space: nowrap; }
+  .note-surface .note-mobile-back { padding: 0; color: var(--accent); text-align: left; }
+  .note-surface .note-mobile-title { text-align: center; font-size: 14px; }
+  .note-surface .note-surface-head .bar-btn.primary {
+    justify-self: end; min-height: 32px; padding: 0; color: var(--accent); background: transparent;
+  }
+  .note-surface .fs-inner { padding-top: 14px; }
+  .note-surface .fs-meta { margin-bottom: 8px; }
+  .note-surface .note-editor-bar :deep(.eb) { padding-inline: 4px; }
+  .note-surface .note-editor-bar :deep(.eb:has(svg) > span) { display: none; }
 }
 </style>

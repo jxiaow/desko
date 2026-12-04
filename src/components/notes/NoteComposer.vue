@@ -24,8 +24,9 @@ const saveImageToDraft = async (source: File | string) => (await props.saveImage
 
 const focus = () => editorRef.value?.focusEnd()
 const insertImage = (src: string) => editorRef.value?.insertImage(src)
+const insertFile = (src: string, name: string) => editorRef.value?.insertFile(src, name)
 
-defineExpose({ focus, insertImage })
+defineExpose({ focus, insertImage, insertFile })
 
 /** 放弃草稿：清空正文（父层 draftHtml 随之落空）。本就没落库，无需回退。 */
 const discard = () => {
@@ -41,7 +42,7 @@ const discard = () => {
       variant="composer"
       :initial-content="props.html"
       :save-image="saveImageToDraft"
-      placeholder="记一条…"
+      placeholder="记一条念头、摘录或代码片段…"
       @update="emit('update', $event)"
       @submit="emit('publish')"
     />
@@ -73,39 +74,39 @@ const discard = () => {
   position: relative;
   background: var(--bg-card, #ffffff);
   border: 1px solid var(--border-card);
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: var(--shadow-card-rest);
   container-type: inline-size;
   container-name: slip;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-  margin-top: 4px;
-  margin-bottom: 12px;
+  transition: border-color 150ms, box-shadow 150ms;
+  margin-top: 0;
+  margin-bottom: 16px;
 }
 .composer:hover {
   border-color: var(--card-line-hover);
 }
-/* 焦点态：纤细 1px 微边框，无外散粗环 */
 .composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-card));
+  box-shadow: var(--shadow-card-hover), 0 0 0 2.5px var(--accent-soft);
 }
 
-/* 工具栏不画分隔线：书写面本身就是一张卡，卡里再切一刀会把它读成两个控件。 */
 .composer-bar {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 4px 12px 6px;
-  border-top: 0;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--border-subtle);
 }
-.composer-hint { font-size: var(--text-xs); color: var(--text-faint); margin-left: var(--space-1); }
-/* 快捷键提示只是提示，不是键帽收藏：去掉立体底与加粗下边框，留字即可。
-   书写卡里已经有三个实底控件（图片 / 全屏 / 保存），再叠两枚键帽就变工具箱。 */
+.composer-hint { font-size: 12px; color: var(--text-faint); margin-left: var(--space-1); display: inline-flex; align-items: center; gap: 4px; }
 .composer-hint .kbd {
-  padding: 0;
-  border: 0;
-  background: none;
-  line-height: inherit;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  box-shadow: 0 1px 0 var(--border-subtle);
   color: var(--text-muted);
 }
 

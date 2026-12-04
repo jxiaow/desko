@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { listen } from '../../services/events'
 import { writeClipboardText } from '../../utils/clipboard'
@@ -26,6 +26,7 @@ import {
   loadRecycled,
   loadTrash,
   loadUsage,
+  getUsageWeekBuckets,
   recycledAccounts,
   recycledBusy,
   recycledLoaded,
@@ -50,6 +51,7 @@ import {
   loadWslAssignment,
   wslAssignment,
   acquireQuotaTicker,
+  quotaTrendSamples,
   releaseQuotaTicker,
   codexAccountsViewRequests,
   syncDeleteTicker,
@@ -62,6 +64,8 @@ import OptionSelect from '../shared/OptionSelect.vue'
 import {
   filterCodexAccounts,
   codexNeedsAttention,
+  codexQuotaRemaining,
+  codexSubscriptionEnd,
   codexSubscriptionExpired,
   type CodexAccountAuthFilter,
   type CodexAccountStatusFilter,
@@ -86,6 +90,7 @@ import { usePageActive } from '../../composables/usePageActive'
 import { usePageAutoRefresh } from '../../composables/usePageAutoRefresh'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import { codexPlan } from '../../utils/codexPlan'
+import { codexCredits, codexQuotaTrendReadings } from '../../utils/codexQuota'
 import { usagePosterData, type UsagePosterData } from '../../utils/codexUsagePoster'
 
 const CodexUsageShareDialog = defineAsyncComponent(() => import('./CodexUsageShareDialog.vue'))
@@ -102,7 +107,8 @@ const showUsageShare = computed(() => !!usageReport.value && !usageHistoryEmpty.
 const canShareUsage = computed(() => showUsageShare.value && usageUpdatedAt.value != null && usageReportRange.value === usageRange.value)
 function shareUsage() {
   if (!canShareUsage.value) return
-  poster.value = usagePosterData(usageReport.value!, usageReportRange.value, usageUpdatedAt.value!)
+  const updatedAt = usageUpdatedAt.value!
+  poster.value = usagePosterData(usageReport.value!, usageReportRange.value, updatedAt, getUsageWeekBuckets(updatedAt))
 }
 watch(pageActive, active => { if (!active) poster.value = null })
 const locateSessionId = ref('')
@@ -148,19 +154,93 @@ const accountStatus = ref<CodexAccountStatusFilter>('all')
 const accountTag = ref('')
 const accountSort = ref<CodexAccountSort>('default')
 const showAccountFilters = computed(() => accounts.value.length > 1)
-const showSessionFilters = computed(() => sessionTotalCount.value > 1)
 /** 空用量不摆统计窗口；已经换了档或有错要复核时留着。 */
 const showUsageRanges = computed(() => !usageHistoryEmpty.value && (!!usageReport.value?.totals.fileCount || !!usageError.value || usageRange.value !== 'today'))
-/** 会话搜索、账号搜索与用量时间切换都住在页头这一排，页头不再有第二排。 */
 const visibleAccounts = computed(() => filterCodexAccounts(accounts.value, {
   query: accountQuery.value, auth: accountAuth.value, status: accountStatus.value,
   tag: accountTag.value, sort: accountSort.value,
 }))
+const previewAccountId = ref<string | null>(null)
+const previewAccount = computed(() => {
+  const options = visibleAccounts.value
+  return options.find(account => account.id === previewAccountId.value)
+    ?? options.find(account => account.id === currentId.value)
+    ?? options[0]
+})
+const previewReading = computed(() => {
+  if (!previewAccount.value) return null
+  const readings = codexQuotaTrendReadings(previewAccount.value)
+  return readings.find(reading => reading.key === 'hourly:5 小时额度') ?? readings[0] ?? null
+})
+const quotaGradientId = useId()
+const previewSamples = computed(() =>
+  quotaTrendSamples.value.get(previewAccount.value?.id ?? '')?.get(previewReading.value?.key ?? '') ?? [],
+)
+const trendHasHistory = computed(() => previewSamples.value.length > 1)
+const quotaY = (remaining: number) => 31 - .28 * remaining
+const quotaTrend = computed(() => {
+  if (!trendHasHistory.value) return ''
+  const samples = previewSamples.value
+  const times = samples.map(sample => sample.updatedAt)
+  const hasRealTime = times.every((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts))
+  const minTs = hasRealTime ? Math.min(...times) : 0
+  const span = hasRealTime ? Math.max(...times) - minTs : 0
+  return samples
+    .map((sample, i) => {
+      const x = span > 0 && sample.updatedAt !== null
+        ? ((sample.updatedAt - minTs) / span) * 148
+        : i * 148 / (samples.length - 1)
+      return `${x.toFixed(1)},${quotaY(sample.remaining)}`
+    })
+    .join(' ')
+})
+const quotaTrendLabel = computed(() => {
+  const reading = previewReading.value
+  if (!reading) return ''
+  if (!trendHasHistory.value) return `${reading.label} ${reading.percentage}% · 首次读数，等待后续刷新`
+  const start = previewSamples.value[0].remaining
+  return `近期 ${reading.label}趋势：${start}% → ${reading.percentage}%`
+})
+const previewTone = computed(() => {
+  const remaining = previewReading.value?.percentage ?? (previewAccount.value ? codexQuotaRemaining(previewAccount.value) : null)
+  if (previewAccount.value?.requires_reauth || remaining === 0) return 'low'
+  return remaining !== null && remaining <= 20 ? 'mid' : ''
+})
+const quotaNow = ref(Date.now())
+let quotaClock: ReturnType<typeof setInterval> | undefined
+watch(() => view.value === 'accounts' && pageActive.value, active => {
+  clearInterval(quotaClock)
+  if (active) {
+    quotaNow.value = Date.now()
+    quotaClock = setInterval(() => { quotaNow.value = Date.now() }, 1000)
+  }
+}, { immediate: true })
+onUnmounted(() => clearInterval(quotaClock))
+watch(currentId, () => { previewAccountId.value = null })
 const accountTags = computed(() => [...new Set(accounts.value.flatMap(a => a.tags ?? []))].sort())
 const tagOptions = computed(() => [
   { value: '', label: '全部标签' }, ...accountTags.value.map(tag => ({ value: tag, label: `#${tag}` })),
 ])
+const sortOptions: { value: CodexAccountSort; label: string; short: string }[] = [
+  { value: 'default', label: '默认排序', short: '默认' },
+  { value: 'quota', label: '可用配额优先', short: '可用配额' },
+  { value: 'recent', label: '最近使用优先', short: '最近使用' },
+  { value: 'name', label: '按名称排序', short: '名称' },
+]
+const sortLabel = computed(() => sortOptions.find(option => option.value === accountSort.value)?.short ?? '默认')
+const accountFiltersAnchor = ref<HTMLElement | null>(null)
+function closeAccountFiltersMenu(restoreFocus = false) {
+  if (restoreFocus) accountFiltersAnchor.value?.focus()
+  accountFiltersAnchor.value = null
+}
 const attentionCount = computed(() => accounts.value.filter(codexNeedsAttention).length)
+const lowQuotaCount = computed(() => accounts.value.filter(a => {
+  const rem = codexQuotaRemaining(a)
+  return rem !== null && rem <= 20
+}).length)
+const expiredCount = computed(() => accounts.value.filter(a => codexSubscriptionExpired(a)).length)
+const showDesktopQuickBar = computed(() => workspaceLayout && showAccountFilters.value)
+watch([view, showDesktopQuickBar, pageActive], () => closeAccountFiltersMenu())
 const accountFiltersActive = computed(() => !!accountQuery.value || accountAuth.value !== 'all' || accountStatus.value !== 'all' || !!accountTag.value)
 /** V：此刻排在账号列表里的 id。批量钮的范围就是它；K 只用于披露。 */
 const visibleAccountIds = computed(() => visibleAccounts.value.map(a => a.id))
@@ -187,19 +267,15 @@ function clearAccountFilters() {
 
 // 删到只剩一条时清掉隐藏的条件，避免剩余数据被挡住。
 watch(showAccountFilters, show => { if (!show) clearAccountFilters() })
-watch(showSessionFilters, show => { if (!show) sessionQuery.value = '' })
+watch(sessionTotalCount, (count, previous) => {
+  if (count <= 1 && previous > count) sessionQuery.value = ''
+})
 
-const initial = (a: CodexAccount) => (a.account_name || a.email || '?').trim().charAt(0).toUpperCase()
-const picked = (id: string) => selected.value.has(id)
-
-/** 订阅到期字段两种形状都会出现：ISO 串，或 unix 秒的字符串 */
-function parseWhen(raw?: string | null): number | null {
-  const v = (raw || '').trim()
-  if (!v) return null
-  if (/^\d+$/.test(v)) return Number(v) * 1000
-  const t = Date.parse(v)
-  return Number.isFinite(t) ? t : null
+const initial = (a: CodexAccount) => {
+  const words = a.email.split('@')[0].split(/[._+-]+/).filter(Boolean)
+  return (words.length > 1 ? words.slice(0, 2).map(word => word[0]).join('') : words[0]?.slice(0, 2) || '?').toUpperCase()
 }
+const picked = (id: string) => selected.value.has(id)
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const clockOf = (ms: number) => {
@@ -209,6 +285,26 @@ const clockOf = (ms: number) => {
 const dateTimeOf = (ms: number) => {
   const d = new Date(ms)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function recentAccountUse(seconds: number) {
+  if (seconds <= 0) return '—'
+  const ms = seconds * 1000
+  const elapsed = quotaNow.value - ms
+  if (elapsed < 0) return clockOf(ms)
+  const minutes = Math.floor(elapsed / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const days = (calendarDay(quotaNow.value) - calendarDay(ms)) / 86_400_000
+  if (days === 0) return `${Math.floor(minutes / 60)} 小时前`
+  if (days === 1) return `昨天 ${clockOf(ms).slice(-5)}`
+  return days <= 7 ? `${days} 天前` : clockOf(ms)
+}
+
+const quotaUpdatedLabel = (seconds: number | null | undefined) => {
+  if (!seconds) return '—'
+  const ms = seconds * 1000
+  return calendarDay(ms) === calendarDay(quotaNow.value) ? clockOf(ms).slice(-5) : clockOf(ms)
 }
 
 const shortId = (v?: string | null) => {
@@ -249,27 +345,47 @@ function decodeAuthProvider(idToken?: string | null): string {
 const loginWith = (a: CodexAccount) =>
   a.auth_mode === 'apikey' ? 'API Key' : decodeAuthProvider(a.tokens?.id_token) || 'OAuth'
 
-const expiryAt = (a: CodexAccount) => (a.auth_mode === 'apikey' ? null : parseWhen(a.subscription_active_until))
-const expiryText = (a: CodexAccount) => {
-  const at = expiryAt(a)
-  if (!at) return ''
-  return at <= Date.now() ? '订阅已过期' : `有效期至 ${dateTimeOf(at)}`
+const calendarDay = (ms: number) => {
+  const date = new Date(ms)
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
 }
-const expiryBad = codexSubscriptionExpired
+const expiryByAccount = computed(() => {
+  const today = calendarDay(quotaNow.value)
+  const entries = accounts.value.flatMap(account => {
+    const at = codexSubscriptionEnd(account)
+    if (at === null) return []
+    const days = Math.abs(calendarDay(at) - today) / 86_400_000
+    const date = clockOf(at).slice(0, 5)
+    const expired = at <= quotaNow.value
+    const past = days ? `已过期 ${days} 天` : '已过期'
+    const row = expired ? past : `${date} · 剩 ${days} 天`
+    const hero = expired ? `${row}（${date}）` : `${date} 到期 · 剩 ${days} 天`
+    const title = expired ? `订阅已过期 · ${dateTimeOf(at)}` : `有效期至 ${dateTimeOf(at)}（剩 ${days} 天）`
+    return [[account.id, { row, hero, title, at: new Date(at).toISOString(), tone: expired ? 'expired' : days <= 7 ? 'expiring' : '' }] as const]
+  })
+  return new Map(entries)
+})
+const previewExpiry = computed(() => previewAccount.value && expiryByAccount.value.get(previewAccount.value.id))
+const accountRows = computed(() => visibleAccounts.value.map(account => ({
+  account,
+  expiry: expiryByAccount.value.get(account.id),
+})))
 
-const updatedText = (a: CodexAccount) =>
-  a.usage_updated_at ? `额度更新 ${clockOf(a.usage_updated_at * 1000)}` : ''
+const previewCredits = computed(() => {
+  const credits = previewAccount.value && codexCredits(previewAccount.value)
+  if (!credits) return { label: '—' }
+  if (credits.unlimited) return { label: '不限额' }
+  const format = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+  const balance = credits.remaining === null ? '—' : format(credits.remaining)
+  const label = credits.total === null ? balance : `${balance} / ${format(credits.total)}`
+  const details = [credits.percentage !== null ? `剩余 ${credits.percentage}%` : '',
+    credits.resetTime ? `重置 ${dateTimeOf(credits.resetTime * 1000)}` : ''].filter(Boolean)
+  return { label, title: details.length ? details.join(' · ') : undefined }
+})
 
 /** 后端 pending 常量只有这一种取值，仍按不区分大小写读，免得上游换写法就漏 */
 const pendingAuth = (a: CodexAccount) =>
   (a.authorization_status || '').trim().toLowerCase() === 'pending'
-
-/** last_used 与 created_at 都是 unix 秒；0 表示字段没落地过，宁可不显示也别摆 1970 */
-function lastUsedText(a: CodexAccount): string {
-  if (a.last_used > 0) return `上次使用 ${clockOf(a.last_used * 1000)}`
-  if (a.created_at > 0) return `添加于 ${clockOf(a.created_at * 1000)}`
-  return ''
-}
 
 function toggleSelect(id: string) {
   const s = new Set(selected.value)
@@ -292,26 +408,27 @@ function openMenu(el: HTMLElement, a: CodexAccount) {
   menuAccount.value = a
 }
 
-function closeMenu() {
+function closeMenu(restoreFocus = false) {
+  if (restoreFocus) menuAnchor.value?.focus({ preventScroll: true })
   menuAnchor.value = null
   menuAccount.value = null
 }
 
-/** 行点击只在批量态有意义；非批量态点行不做核心动作，避免误触切号 */
 function onRowClick(a: CodexAccount) {
   if (isBatchMode.value) toggleSelect(a.id)
+  else previewAccountId.value = a.id
 }
 
 const switchAccount = shallowRef<CodexAccount | null>(null)
 const wslAccount = shallowRef<CodexAccount | null>(null)
-const hasWslTargets = !isWebRuntime()
+const hasWslTargets = computed(() => !isWebRuntime() && Boolean(wslAssignment.value?.targets.length))
 const wslCurrentId = computed(() => wslAssignment.value?.consistent ? wslAssignment.value.current?.id : null)
 function doSwitch(account: CodexAccount) {
   if (!busyId.value) switchAccount.value = account
 }
 function useInWsl(account: CodexAccount) {
   if (!busyId.value) wslAccount.value = account
-  closeMenu()
+  closeMenu(true)
 }
 
 async function copyEmail(a: CodexAccount) {
@@ -333,7 +450,19 @@ function exportJson(ids: string[]) {
     async () => {
       if (!active) return
       try {
-        const filename = 'codex-accounts.json'
+        let filename = 'codex-accounts.json'
+        if (selectedIds.length === 1) {
+          const [id] = selectedIds
+          const account = accounts.value.find(account => account.id === id)
+          const email = account?.email.trim()
+          const label = email || account?.account_name?.trim() || id
+          const duplicateEmail = email && accounts.value.some(other =>
+            other.id !== id && other.email.trim().toLowerCase() === email.toLowerCase())
+          const suffix = duplicateEmail ? `-${id.slice(-8)}` : ''
+          const safeLabel = label.replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f]/g, '-')
+          const name = [...safeLabel].slice(0, 56).join('').replace(/[. ]+$/, '')
+          filename = `codex-account-${name || id}${suffix}.json`
+        }
         const web = isWebRuntime()
         const path = web ? null : await (await import('@tauri-apps/plugin-dialog')).save({
           defaultPath: filename,
@@ -499,19 +628,9 @@ watchEffect(() => {
 
 <template>
   <div class="content-inner codex-content">
-    <div v-if="!loaded" class="rcard-list" aria-hidden="true">
-      <div class="rcard rcard-row acc-sk" v-for="n in 3" :key="n">
-        <span class="skeleton-block"></span>
-        <span class="skeleton-line w40"></span>
-      </div>
-    </div>
-
-    <template v-else>
-      <!-- 页头只有一排：视图页签在左，当前视图的搜索与页级动作在右，全部压在 32px 同一条等高线上。
-           账号搜索曾经靠 flex: 1 1 100% 单独占第二排——那一排只剩一个 200px 的输入框、
-           右边全空，页头白多出 38px。现在它与会话搜索一样收进动作带，页头回到 56px。 -->
-      <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
-      <nav class="cx-tabs" :class="{ 'cx-header-tabs': workspaceLayout }" aria-label="Codex 视图">
+    <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
+      <span v-if="!workspaceLayout" class="stage-title">Codex</span>
+      <nav class="cx-tabs seg" :class="{ 'cx-header-tabs': workspaceLayout }" aria-label="Codex 视图">
         <button class="cx-tab" :class="{ active: view === 'accounts' }" :aria-pressed="view === 'accounts'" type="button" @click="view = 'accounts'">
           账号
         </button>
@@ -525,47 +644,48 @@ watchEffect(() => {
           回收站
         </button>
       </nav>
-      </Teleport>
+    </Teleport>
 
-      <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
-      <div v-if="view !== 'accounts' || accounts.length || accountsError" class="cx-band-controls">
-        <div v-if="view === 'accounts' && showAccountFilters" id="codex-view-filters" class="search-box acc-search-box">
+    <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
+      <div class="cx-band-controls bar-r">
+        <div v-if="view === 'accounts'" id="codex-view-filters" class="search-box acc-search-box">
           <span class="search-icon"><AppIcon name="search" :size="15" /></span>
           <input v-model="accountQuery" type="text" placeholder="搜索邮箱、名称、标签…" aria-label="搜索 Codex 账号" />
           <button v-if="accountQuery" class="search-clear" type="button" aria-label="清除账号搜索" @click="accountQuery = ''"><AppIcon name="x" :size="13" /></button>
         </div>
 
         <div v-if="view === 'accounts'" class="page-actions">
-          <button v-if="accounts.length" class="btn-secondary bar-btn cx-compact-action" type="button" title="刷新配额" aria-label="刷新配额" @click="refreshQuotas(accounts.map((a) => a.id))">
-            <AppIcon name="refresh" :size="16" />
+          <button class="btn-secondary bar-btn cx-compact-action" :disabled="!visibleAccounts.length && !isBatchMode" type="button" :title="isBatchMode ? '退出选择' : '选择'" :aria-label="isBatchMode ? '退出选择' : '选择'" @click="togglePick">
+            <span class="cx-action-label">{{ isBatchMode ? '完成' : '选择' }}</span>
+          </button>
+          <button class="btn-secondary bar-btn cx-compact-action" :disabled="!accounts.length || accountsBusy" type="button" title="刷新配额" aria-label="刷新配额" @click="refreshQuotas(accounts.map((a) => a.id))">
             <span class="cx-action-label">刷新配额</span>
           </button>
-          <button v-if="visibleAccounts.length || isBatchMode" class="btn-secondary bar-btn cx-compact-action" type="button" :title="isBatchMode ? '退出选择' : '选择'" :aria-label="isBatchMode ? '退出选择' : '选择'" @click="togglePick">
-            <AppIcon :name="isBatchMode ? 'check' : 'checkall'" :size="16" />
-            <span class="cx-action-label">{{ isBatchMode ? '退出选择' : '选择' }}</span>
-          </button>
-          <CreateAction class="add-btn" label="添加账号" @click="openAddAuth" />
+          <CreateAction class="add-btn" label="添加账号" :disabled="!loaded" @click="openAddAuth" />
         </div>
 
         <template v-else-if="view === 'sessions'">
-          <div v-if="showSessionFilters" class="search-box session-search-box">
-            <div class="session-search-mode seg" role="group" aria-label="会话搜索范围">
-              <button class="seg-btn" :class="{ on: sessionSearchMode === 'title' }" type="button" :aria-pressed="sessionSearchMode === 'title'" @click="sessionSearchMode = 'title'">标题</button>
-              <button class="seg-btn" :class="{ on: sessionSearchMode === 'content' }" type="button" :aria-pressed="sessionSearchMode === 'content'" @click="sessionSearchMode = 'content'">正文</button>
+          <div class="session-search-group">
+            <div class="search-box session-search-box">
+              <span class="search-icon">
+                <AppIcon name="search" :size="13" />
+              </span>
+              <input
+                v-model="sessionQuery"
+                type="text"
+                :placeholder="sessionSearchMode === 'title' ? '搜索会话标题…' : '搜索会话正文…'"
+                :aria-label="sessionSearchMode === 'title' ? '搜索会话标题' : '搜索会话正文'"
+                @keydown.esc="sessionQuery ? sessionQuery = '' : undefined"
+              />
+              <button v-if="sessionQuery" class="search-clear" type="button" title="清除搜索" @click="sessionQuery = ''">
+                <AppIcon name="x" :size="13" />
+              </button>
+              <button class="session-search-mode chip" type="button"
+                :aria-label="sessionSearchMode === 'title' ? '当前按标题搜索，切换至正文' : '当前按正文搜索，切换至标题'" title="切换搜索范围：标题 / 正文"
+                @click="sessionSearchMode = sessionSearchMode === 'title' ? 'content' : 'title'">
+                {{ sessionSearchMode === 'title' ? '标题' : '正文' }}
+              </button>
             </div>
-            <span class="search-icon">
-              <AppIcon name="search" :size="13" />
-            </span>
-            <input
-              v-model="sessionQuery"
-              type="text"
-              :placeholder="sessionSearchMode === 'title' ? '搜索会话标题…' : '搜索会话正文…'"
-              :aria-label="sessionSearchMode === 'title' ? '搜索会话标题' : '搜索会话正文'"
-              @keydown.esc="sessionQuery ? sessionQuery = '' : undefined"
-            />
-            <button v-if="sessionQuery" class="search-clear" type="button" title="清除搜索" @click="sessionQuery = ''">
-              <AppIcon name="x" :size="13" />
-            </button>
           </div>
         <div class="page-actions">
           <button class="btn-secondary bar-btn cx-refresh" type="button" aria-label="刷新" title="每 30 秒自动刷新" :disabled="sessionsBusy" @click="reloadSessions()">
@@ -575,10 +695,39 @@ watchEffect(() => {
         </div>
         </template>
 
-        <!-- 统计窗口只有四颗切换件，与页签同排；不为它单独起第二排。 -->
         <template v-else-if="view === 'usage'">
-          <nav v-if="showUsageRanges" class="usage-ranges seg" aria-label="统计窗口" :style="{ '--range-index': USAGE_RANGES.findIndex(option => option.key === usageRange) }">
-            <span class="usage-range-thumb" aria-hidden="true" />
+          <div class="page-actions usage-actions">
+            <button class="btn-secondary bar-btn cx-refresh" type="button" aria-label="重新统计" title="每 30 秒自动刷新" :disabled="usageBusy" @click="loadUsage()">
+              <AppIcon name="refresh" :size="13" />
+              <span class="cx-action-label">重新统计</span>
+            </button>
+            <button class="btn-primary bar-btn" type="button" title="分享图片" aria-label="分享" :disabled="!canShareUsage" @click="shareUsage">
+              <AppIcon name="image" :size="13" /><span class="cx-action-label">分享图片</span>
+            </button>
+          </div>
+        </template>
+
+        <div v-else class="page-actions">
+          <button class="btn-secondary bar-btn cx-refresh" type="button" aria-label="刷新" :disabled="trashBusy || recycledBusy" @click="reloadTrashBin">
+            <AppIcon name="refresh" :size="13" />
+            <span class="cx-action-label">刷新</span>
+          </button>
+        </div>
+      </div>
+    </Teleport>
+
+    <div v-if="!loaded" class="rcard-list" aria-hidden="true">
+      <div class="rcard rcard-row acc-sk" v-for="n in 3" :key="n">
+        <span class="skeleton-block"></span>
+        <span class="skeleton-line w40"></span>
+      </div>
+    </div>
+
+    <template v-else>
+      <CodexSessionsPanel v-if="view === 'sessions'" :locate-session-id="locateSessionId" @located="locateSessionId = ''" />
+      <CodexUsagePanel v-else-if="view === 'usage'" @open-session="openUsageSession">
+        <template #ranges>
+          <nav v-if="showUsageRanges" class="usage-ranges seg" aria-label="统计窗口">
             <button
               v-for="option in USAGE_RANGES"
               :key="option.key"
@@ -591,28 +740,8 @@ watchEffect(() => {
               {{ option.label }}
             </button>
           </nav>
-          <div class="page-actions usage-actions">
-            <button v-if="showUsageShare" class="btn-secondary bar-btn" type="button" title="分享" aria-label="分享" :disabled="!canShareUsage" @click="shareUsage">
-              <AppIcon name="image" :size="13" /><span class="cx-action-label">分享</span>
-            </button>
-            <button class="btn-secondary bar-btn cx-refresh" type="button" aria-label="重新统计" title="每 30 秒自动刷新" :disabled="usageBusy" @click="loadUsage()">
-              <AppIcon name="refresh" :size="13" />
-              <span class="cx-action-label">重新统计</span>
-            </button>
-          </div>
         </template>
-
-        <div v-else class="page-actions">
-          <button class="btn-secondary bar-btn cx-refresh" type="button" :disabled="trashBusy || recycledBusy" @click="reloadTrashBin">
-            <AppIcon name="refresh" :size="13" />
-            刷新
-          </button>
-        </div>
-      </div>
-      </Teleport>
-
-      <CodexSessionsPanel v-if="view === 'sessions'" :locate-session-id="locateSessionId" @located="locateSessionId = ''" />
-      <CodexUsagePanel v-else-if="view === 'usage'" @open-session="openUsageSession" />
+      </CodexUsagePanel>
       <CodexTrashPanel v-else-if="view === 'trash'" />
 
       <p v-if="view === 'accounts' && switchStep" class="switch-line">
@@ -620,8 +749,52 @@ watchEffect(() => {
         {{ switchStep }}
       </p>
 
-      <div v-if="view === 'accounts' && accounts.length && ((!workspaceLayout && showAccountFilters) || accountFiltersActive || attentionCount)" class="account-filters" :class="{ 'account-summary-only': workspaceLayout }">
-        <template v-if="!workspaceLayout && showAccountFilters">
+      <div v-if="view === 'accounts' && accounts.length && ((!workspaceLayout && showAccountFilters) || showDesktopQuickBar || (!workspaceLayout && (accountFiltersActive || attentionCount)))" class="account-filters" :class="{ 'cx-quick-bar': workspaceLayout }">
+        <template v-if="showDesktopQuickBar">
+          <div class="cx-quick-pills" role="group" aria-label="快捷筛选">
+            <button type="button" class="cx-pill" :aria-pressed="accountStatus === 'all'" :class="{ on: accountStatus === 'all' }" @click="accountStatus = 'all'">
+              全部 <span class="cx-pill-num">{{ accounts.length }}</span>
+            </button>
+            <button type="button" :aria-pressed="accountStatus === 'attention'" class="cx-pill" :class="{ on: accountStatus === 'attention' }" @click="accountStatus = accountStatus === 'attention' ? 'all' : 'attention'">
+              需处理 <span class="cx-pill-num">{{ attentionCount }}</span>
+            </button>
+            <button type="button" :aria-pressed="accountStatus === 'low'" class="cx-pill" :class="{ on: accountStatus === 'low' }" @click="accountStatus = accountStatus === 'low' ? 'all' : 'low'">
+              低配额 <span class="cx-pill-num">{{ lowQuotaCount }}</span>
+            </button>
+            <button type="button" :aria-pressed="accountStatus === 'expired'" class="cx-pill" :class="{ on: accountStatus === 'expired' }" @click="accountStatus = accountStatus === 'expired' ? 'all' : 'expired'">
+              已过期 <span class="cx-pill-num">{{ expiredCount }}</span>
+            </button>
+            <button v-if="accountFiltersActive" type="button" class="filter-reset" @click="clearAccountFilters">清除筛选</button>
+          </div>
+          <span v-if="accountFiltersActive" class="cx-filter-count" role="status">{{ visibleAccounts.length }} / {{ accounts.length }} 个账号</span>
+          <button class="cx-pill cx-quick-sort" type="button" aria-label="账号排序" aria-haspopup="menu"
+            :aria-expanded="!!accountFiltersAnchor" :title="accountTag ? `标签 #${accountTag}` : '排序与标签筛选'"
+            @click="accountFiltersAnchor = accountFiltersAnchor ? null : $event.currentTarget as HTMLElement">
+            排序：{{ sortLabel }}<AppIcon name="chevDown" :size="10" />
+          </button>
+          <PopoverMenu v-if="accountFiltersAnchor" :anchor="accountFiltersAnchor" :width="200" panel-class="codex-account-filters-menu"
+            aria-label="账号排序与标签" @close="closeAccountFiltersMenu(true)">
+            <div role="group" aria-label="排序">
+              <button v-for="option in sortOptions" :key="option.value" class="pop-item cx-sort-option" type="button"
+                role="menuitemradio" :aria-checked="accountSort === option.value"
+                @click="accountSort = option.value; closeAccountFiltersMenu(true)">
+                <span>{{ option.label }}</span><AppIcon v-if="accountSort === option.value" name="check" :size="12" />
+              </button>
+            </div>
+            <template v-if="accountTags.length">
+              <span class="pop-sep"></span>
+              <div role="group" aria-label="账号标签">
+                <div class="cx-filter-menu-heading" aria-hidden="true">标签筛选</div>
+                <button v-for="option in tagOptions" :key="option.value" class="pop-item cx-sort-option" type="button"
+                  role="menuitemradio" :aria-checked="accountTag === option.value" :title="option.label"
+                  @click="accountTag = option.value; closeAccountFiltersMenu(true)">
+                  <span>{{ option.label }}</span><AppIcon v-if="accountTag === option.value" name="check" :size="12" />
+                </button>
+              </div>
+            </template>
+          </PopoverMenu>
+        </template>
+        <template v-else-if="!workspaceLayout && showAccountFilters">
           <OptionSelect :model-value="accountAuth" aria-label="账号类型" :options="[
             { value: 'all', label: '全部类型' }, { value: 'oauth', label: 'OAuth' }, { value: 'apikey', label: 'API Key' },
           ]" @update:model-value="accountAuth = String($event) as CodexAccountAuthFilter" />
@@ -630,12 +803,9 @@ watchEffect(() => {
             { value: 'low', label: '低配额 ≤20%' }, { value: 'expired', label: '订阅已过期' },
           ]" @update:model-value="accountStatus = String($event) as CodexAccountStatusFilter" />
           <OptionSelect v-if="accountTags.length" :model-value="accountTag" aria-label="账号标签" :options="tagOptions" @update:model-value="accountTag = String($event)" />
-          <OptionSelect :model-value="accountSort" aria-label="账号排序" :options="[
-            { value: 'default', label: '默认排序' }, { value: 'quota', label: '可用配额优先' },
-            { value: 'recent', label: '最近使用优先' }, { value: 'name', label: '按名称排序' },
-          ]" @update:model-value="accountSort = String($event) as CodexAccountSort" />
+          <OptionSelect :model-value="accountSort" aria-label="账号排序" :options="sortOptions" @update:model-value="accountSort = String($event) as CodexAccountSort" />
         </template>
-        <p v-if="accountFiltersActive || attentionCount" class="account-summary">
+        <p v-if="!workspaceLayout && (accountFiltersActive || attentionCount)" class="account-summary">
           <span v-if="accountFiltersActive">{{ visibleAccounts.length }} / {{ accounts.length }} 个账号</span>
           <span v-if="attentionCount">{{ accountFiltersActive ? '· ' : '' }}{{ attentionCount }} 个需处理</span>
           <button v-if="accountFiltersActive" type="button" class="filter-reset" @click="clearAccountFilters">清除筛选</button>
@@ -659,78 +829,125 @@ watchEffect(() => {
         <button class="action-btn" type="button" @click="clearAccountFilters">清除筛选</button>
       </div>
 
-      <div v-else-if="view === 'accounts'" class="rcard-list">
-        <div
-          v-for="a in visibleAccounts"
-          :key="a.id"
-          class="rcard rcard-row acc-row"
-          :class="{ picked: picked(a.id) }"
-          :data-email="a.email"
-          @click="onRowClick(a)"
-        >
-          <button v-if="isBatchMode" class="pick-box" :class="{ on: picked(a.id) }" type="button" :aria-label="`选择 ${a.account_name || a.email}`" :aria-pressed="picked(a.id)" @click.stop="toggleSelect(a.id)">
-            <AppIcon v-if="picked(a.id)" name="check" :size="12" />
-          </button>
-          <span class="grid-slot acc-ico" :class="{ on: a.id === currentId }">{{ initial(a) }}</span>
-
-          <div class="acc-main">
-            <div class="acc-l1">
-              <span class="mail" :title="[a.account_name, a.email].filter(Boolean).join('\n')">{{ a.account_name || a.email }}</span>
-              <span class="acc-badges">
-                <span v-if="a.id === currentId" class="badge own">当前</span>
-                <span v-if="a.id === wslCurrentId" class="badge wsl"><AppIcon name="terminal" :size="11" />WSL 使用中</span>
-                <span v-if="a.requires_reauth" class="badge warn" :title="a.reauth_reason || undefined">需重新登录</span>
-                <span v-else-if="pendingAuth(a)" class="badge warn" :title="`授权状态：${a.authorization_status}`">待授权</span>
-                <CodexPlanBadge :account="a" />
-              </span>
+      <template v-else-if="view === 'accounts'">
+        <section v-if="previewAccount" class="cx-account-hero hero-deck" aria-label="实时额度仪表">
+          <div class="hero-top">
+            <div class="cx-hero-identity">
+              <div class="cx-hero-status" :class="previewTone">
+                {{ previewAccount.id === currentId ? '当前激活账号' : '预览账号' }}{{ previewAccount.id === wslCurrentId ? ' · WSL 使用中' : '' }}{{ previewAccount.requires_reauth ? ' · 需重新登录' : '' }}
+              </div>
+              <h2 :title="previewAccount.email">{{ previewAccount.email || previewAccount.account_name }}</h2>
+              <div class="cx-hero-description">
+                <CodexPlanBadge :account="previewAccount" />
+                <span v-if="previewAccount.account_note || (previewAccount.account_name && previewAccount.account_name !== previewAccount.email)" class="cx-hero-note">
+                  {{ previewAccount.account_note || previewAccount.account_name }}
+                </span>
+                <span v-for="tag in previewAccount.tags" :key="tag" class="chip cx-hero-tag" :title="tag">#{{ tag }}</span>
+              </div>
             </div>
-
-            <p v-if="a.account_name && a.account_name !== a.email" class="acc-email" :title="a.email">{{ a.email }}</p>
-            <div class="acc-l2">
-              <span v-if="a.auth_mode !== 'apikey'" class="acc-fact"><span class="fact-label">工作区：</span><span :title="a.organization_id || undefined">{{ teamName(a) }}</span></span>
-              <span v-if="a.auth_mode === 'apikey' && a.api_provider_name" class="acc-fact"><span class="fact-label">供应商：</span><span :title="a.api_provider_name">{{ a.api_provider_name }}</span></span>
-              <span class="acc-fact"><span class="fact-label">登录方式：</span><span>{{ loginWith(a) }}</span></span>
-              <span v-if="a.auth_mode === 'apikey' && a.api_base_url" class="acc-endpoint">
-                <span class="fact-label">Base URL：</span><b class="mono" :title="a.api_base_url">{{ a.api_base_url }}</b>
-              </span>
-              <span v-if="expiryText(a)" class="acc-fact acc-expiry" :class="{ bad: expiryBad(a) }"><span class="fact-label">订阅：</span><span>{{ expiryText(a) }}</span></span>
+            <CodexQuotaPanel :account="previewAccount" :now="quotaNow" class="cx-hero-quota" hero />
+            <div v-if="previewReading !== null" class="cx-hero-reading" :class="previewTone">
+              <span class="mono">{{ previewReading.percentage }}<small>%</small></span>
+              <span class="cx-trend-label">{{ previewReading.label }}<template v-if="!trendHasHistory"> · 首次读数</template></span>
+              <svg class="cx-quota-trend" viewBox="0 0 148 34" role="img" :aria-label="quotaTrendLabel">
+                <title>{{ quotaTrendLabel }}</title>
+                <template v-if="trendHasHistory">
+                  <defs>
+                    <linearGradient :id="quotaGradientId" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stop-color="currentColor" stop-opacity=".28" />
+                      <stop offset="100%" stop-color="currentColor" stop-opacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <polygon :points="`0,34 ${quotaTrend} 148,34`" :fill="`url(#${quotaGradientId})`" />
+                  <polyline :points="quotaTrend" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round" />
+                </template>
+                <circle v-else cx="145" :cy="quotaY(previewReading.percentage)" r="2.5" fill="currentColor" />
+              </svg>
+            </div>
+            <div v-else class="cx-hero-reading">
+              <span class="mono">—</span>
+              <span class="cx-trend-label">暂无额度趋势</span>
             </div>
           </div>
-
-          <CodexQuotaPanel :account="a" />
-
-          <div class="acc-l3">
-            <span v-if="lastUsedText(a)">{{ lastUsedText(a) }}</span>
-            <span v-if="updatedText(a)">{{ updatedText(a) }}</span>
-            <span v-if="a.tags?.length" class="acc-tags" :title="a.tags.join(' / ')">标签：{{ a.tags.join(' / ') }}</span>
+          <div class="hero-meta">
+            <span>Credits <b class="mono" :title="previewCredits.title">{{ previewCredits.label }}</b></span>
+            <span>工作区 <b :title="previewAccount.api_base_url || previewAccount.organization_id || undefined">{{ previewAccount.auth_mode === 'apikey' ? (previewAccount.api_provider_name || 'API 供应商') : teamName(previewAccount) }}</b></span>
+            <span>登录 <b>{{ loginWith(previewAccount) }}</b></span>
+            <span>订阅 <time v-if="previewExpiry" class="acc-preview-expiry acc-subscription-time" :class="previewExpiry.tone" :title="previewExpiry.title" :datetime="previewExpiry.at">{{ previewExpiry.hero }}</time><b v-else>—</b></span>
+            <span>上次使用 <b class="mono" :title="previewAccount.last_used > 0 ? dateTimeOf(previewAccount.last_used * 1000) : undefined">{{ recentAccountUse(previewAccount.last_used) }}</b></span>
+            <span class="hero-updated">额度更新 <b class="mono" :title="previewAccount.usage_updated_at ? dateTimeOf(previewAccount.usage_updated_at * 1000) : undefined">{{ quotaUpdatedLabel(previewAccount.usage_updated_at) }}</b></span>
           </div>
+        </section>
+        <div class="rcard-list cx-account-list">
+          <div class="cx-account-head" aria-hidden="true">
+            <span>账号</span><span>订阅 / 到期</span><span>5H 额度</span><span>7D 额度</span><span>操作</span>
+          </div>
+          <div
+            v-for="{ account: a, expiry } in accountRows"
+            :key="a.id"
+            class="acc-row"
+            :class="{ picked: picked(a.id), 'is-current': a.id === currentId, 'is-previewed': a.id === previewAccount?.id }"
+            :data-email="a.email"
+            @click="onRowClick(a)"
+          >
+            <div class="acc-main">
+              <div class="acc-row-mark">
+                <button v-if="isBatchMode" class="pick-box" :class="{ on: picked(a.id) }" type="button" :aria-label="`选择 ${a.account_name || a.email}`" :aria-pressed="picked(a.id)" @click.stop="toggleSelect(a.id)">
+                  <AppIcon v-if="picked(a.id)" name="check" :size="12" />
+                </button>
+                <span v-else class="grid-slot acc-ico avatar" :class="{ on: a.id === currentId }">{{ initial(a) }}</span>
+              </div>
+              <div class="acc-row-copy">
+                <div class="acc-l1">
+                  <button v-if="!isBatchMode" class="mail acc-preview" type="button" :aria-pressed="a.id === previewAccount?.id" :title="[a.account_name, a.email].filter(Boolean).join('\n')" @click.stop="onRowClick(a)">{{ a.email || a.account_name }}</button>
+                  <span v-else class="mail" :title="[a.account_name, a.email].filter(Boolean).join('\n')">{{ a.email || a.account_name }}</span>
+                  <span class="acc-badges">
+                    <span v-if="a.id === currentId" class="badge chip own">当前</span>
+                    <span v-if="a.id === wslCurrentId" class="badge chip wsl" title="WSL 使用中">WSL</span>
+                    <span v-if="a.requires_reauth" class="badge chip reauth warn" :title="a.reauth_reason || undefined">需重登</span>
+                    <span v-else-if="pendingAuth(a)" class="badge chip warn" :title="`授权状态：${a.authorization_status}`">待授权</span>
+                  </span>
+                </div>
 
-          <span class="acc-acts">
-            <span v-if="!isBatchMode && switchingId === a.id" class="switch-row-status">正在处理…</span>
-            <button
-              v-else-if="!isBatchMode"
-              class="action-btn primary"
-              type="button"
-              :disabled="!!busyId"
-              @click.stop="doSwitch(a)"
-            >
-              {{ a.id === currentId ? '重新应用' : '切换' }}
-            </button>
-            <button class="ib acc-more" type="button" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event.currentTarget as HTMLElement, a)">
-              <AppIcon name="dots" :size="15" />
-            </button>
-          </span>
+                <p v-if="a.account_note" class="acc-email" :title="a.account_note">{{ a.account_note }}</p>
+              </div>
+            </div>
+            <div class="acc-plan">
+              <CodexPlanBadge :account="a" />
+              <time v-if="expiry" class="acc-subscription-time" :class="expiry.tone" :datetime="expiry.at" :title="expiry.title">{{ expiry.row }}</time>
+            </div>
+            <CodexQuotaPanel :account="a" :now="quotaNow" compact />
+
+            <span class="acc-acts">
+              <span v-if="!isBatchMode && switchingId === a.id" class="switch-row-status">正在处理…</span>
+              <button
+                v-else-if="!isBatchMode"
+                class="action-btn"
+                :class="{ primary: a.id !== currentId }"
+                type="button"
+                :disabled="!!busyId"
+                :aria-label="a.id === currentId ? '重新应用' : '切换'"
+                @click.stop="doSwitch(a)"
+              >
+                {{ a.id === currentId ? '重用' : '切换' }}
+              </button>
+              <button class="ib acc-more" type="button" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event.currentTarget as HTMLElement, a)">
+                <AppIcon name="dots" :size="15" />
+              </button>
+            </span>
+          </div>
         </div>
-      </div>
+      </template>
 
-      <PopoverMenu v-if="view === 'accounts' && menuAccount" :anchor="menuAnchor" :width="176" @close="closeMenu">
+      <PopoverMenu v-if="view === 'accounts' && menuAccount" :anchor="menuAnchor" :width="184" panel-class="codex-account-menu" @close="closeMenu">
         <button class="pop-item" type="button" @click="runOn(menuAccount!.id, () => codexApi.refreshQuota(menuAccount!.id), '配额已刷新'); closeMenu()">
           <AppIcon name="refresh" :size="14" />刷新配额
         </button>
         <button class="pop-item" type="button" @click="runOn(menuAccount!.id, () => refreshDetail(menuAccount!), '信息已刷新'); closeMenu()">
           <AppIcon name="user" :size="14" />{{ refreshDetailLabel(menuAccount!) }}
         </button>
-        <button v-if="menuAccount.auth_mode !== 'apikey'" class="pop-item" type="button" @click="askRefreshTokens(menuAccount!); closeMenu()">
+        <button v-if="menuAccount.auth_mode !== 'apikey'" class="pop-item" type="button" @click="askRefreshTokens(menuAccount!); closeMenu(true)">
           <AppIcon name="shield" :size="14" />强制刷新令牌
         </button>
         <button v-if="hasWslTargets" class="pop-item" type="button" :disabled="!!busyId || menuAccount.auth_mode === 'apikey'" @click="useInWsl(menuAccount!)">
@@ -740,7 +957,7 @@ watchEffect(() => {
           v-if="menuAccount.auth_mode !== 'apikey'"
           class="pop-item"
           type="button"
-          @click="openReauth(menuAccount!); closeMenu()"
+          @click="openReauth(menuAccount!); closeMenu(true)"
         >
           <AppIcon name="user" :size="14" />重新登录
         </button>
@@ -748,22 +965,22 @@ watchEffect(() => {
           v-if="(menuAccount.quota?.reset_credits_available ?? 0) > 0"
           class="pop-item"
           type="button"
-          @click="askResetCredit(menuAccount!); closeMenu()"
+          @click="askResetCredit(menuAccount!); closeMenu(true)"
         >
           <AppIcon name="undo" :size="14" />重置 5 小时额度
         </button>
         <span class="pop-sep"></span>
-        <button class="pop-item" type="button" @click="editAccount = menuAccount; closeMenu()">
+        <button class="pop-item" type="button" @click="editAccount = menuAccount; closeMenu(true)">
           <AppIcon name="edit" :size="14" />{{ menuAccount.auth_mode === 'apikey' ? '账号与密钥' : '名称与备注' }}
         </button>
-        <button class="pop-item" type="button" @click="copyEmail(menuAccount!); closeMenu()">
+        <button class="pop-item" type="button" @click="copyEmail(menuAccount!); closeMenu(true)">
           <AppIcon name="copy" :size="14" />复制邮箱
         </button>
-        <button class="pop-item" type="button" @click="exportJson([menuAccount!.id]); closeMenu()">
+        <button class="pop-item" type="button" @click="exportJson([menuAccount!.id]); closeMenu(true)">
           <AppIcon name="download" :size="14" />导出 JSON
         </button>
         <span class="pop-sep"></span>
-        <button class="pop-item danger" type="button" @click="askDelete(menuAccount!); closeMenu()">
+        <button class="pop-item danger" type="button" @click="askDelete(menuAccount!); closeMenu(true)">
           <AppIcon name="trash" :size="14" />删除
         </button>
         <p v-if="hasWslTargets && menuAccount.auth_mode === 'apikey'" class="pop-note">API Key 账号不支持用于 WSL。</p>
@@ -810,152 +1027,95 @@ watchEffect(() => {
 </template>
 
 <style scoped>
-.badge.wsl { display: inline-flex; align-items: center; gap: 3px; color: var(--text-secondary); border: 1px solid var(--border); background: transparent; }
+.badge.wsl { display: inline-flex; align-items: center; gap: 4px; line-height: 1; color: var(--text-secondary); border: 0; background: var(--fill); }
 .switch-row-status { color: var(--text-muted); font-size: var(--text-xs); }
 .pop-note { padding: 8px; margin: 4px 0 0; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
 .pop-item:disabled { opacity: 1; color: var(--text-muted); cursor: default; }
 
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: normal; }
+.mono { font-family: "Cascadia Code", "JetBrains Mono", Consolas, var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: normal; }
 
 .account-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.account-filters.cx-quick-bar { justify-content: space-between; margin: 0 0 14px; gap: 6px; }
+.cx-quick-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.cx-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 5px;
+  background: var(--chip-bg); color: var(--text-2);
+  font: inherit; font-size: 11px; font-weight: 400; cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+.cx-pill:hover { color: var(--text); background: var(--hover-chrome); }
+.cx-pill.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.cx-pill-num { font-variant-numeric: tabular-nums; opacity: 0.78; font-weight: 400; }
+.cx-filter-count { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.cx-quick-sort { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.cx-quick-sort svg { flex: none; }
+:global(.codex-account-filters-menu) { max-height: calc(100dvh - 16px); overflow-y: auto; }
+.cx-sort-option { justify-content: space-between; }
+.cx-sort-option[aria-checked="true"] { color: var(--accent); }
+.cx-sort-option span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-sort-option svg { flex: none; }
+.cx-filter-menu-heading { padding: 4px 8px; font-size: 11px; color: var(--text-3); }
 .account-summary { flex-basis: 100%; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-muted); }
-.filter-reset { margin-left: auto; border: none; background: transparent; color: var(--accent); cursor: pointer; font: inherit; }
+.filter-reset { margin-left: 4px; border: none; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--text-xs); }
 .account-filters :deep(.opt-trigger) { min-width: 100px; max-width: 160px; background: var(--bg-canvas-input); border: none; border-radius: var(--radius-ib); }
 .account-filters :deep(.opt-value) { min-width: 0; white-space: nowrap; }
-.session-search-mode, .usage-ranges { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
-.usage-ranges { position:relative; display:grid; grid-template-columns:repeat(4,1fr); gap:0; margin-left:8px; padding:2px; border-radius:var(--radius-sm); background:var(--fill); isolation:isolate; }
-.usage-range-thumb { position:absolute; z-index:-1; top:2px; bottom:2px; left:2px; width:calc((100% - 4px) / 4); border-radius:var(--radius-sm); background:var(--hover-chrome); transform:translateX(calc(var(--range-index) * 100%)); transition:transform 180ms cubic-bezier(.2,.7,.2,1); }
-/* 工具栏不在 .dialog 内，需显式使用与弹窗分段选择一致的样式。 */
-.session-search-mode > button, .usage-ranges > button {
+.cx-tabs.seg { display: inline-flex; margin-inline-end: 6px; pointer-events: auto; }
+.cx-tabs .cx-tab {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font: 11.5px var(--font-ui);
+  cursor: pointer;
+}
+.cx-tabs .cx-tab:hover { color: var(--text); background: var(--hover-bg); }
+.cx-tabs .cx-tab.active { background: var(--surface-2); color: var(--text); box-shadow: var(--rim); font-weight: 600; }
+.cx-band-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-inline-start: auto; min-width: 0; }
+#workspace-page-toolbar > .cx-band-controls { flex: 1 1 auto; }
+:global(#workspace-page-toolbar:has(> .cx-header-tabs) > .workspace-page-identity) { margin-inline-end: 10px; }
+:global(#workspace-page-toolbar:has(> .cx-header-tabs) .workspace-page-count) { display: none; }
+#workspace-page-toolbar .cx-band-controls .search-box { flex: 1 1 150px; width: auto; min-width: 116px; max-width: 220px; height: 26px; margin: 0; }
+#workspace-page-toolbar .cx-band-controls > .acc-search-box { flex: 0 1 176px; max-width: 176px; border-radius: 6px; background: var(--input-bg); }
+.session-search-group { display: flex; flex: 1 1 180px; justify-content: flex-end; min-width: 140px; max-width: 280px; }
+.cx-band-controls .page-actions { gap: 6px; margin: 0; }
+.cx-band-controls :is(.bar-btn, .create-action) { height: 26px; min-height: 26px; padding-inline: 10px; font-size: 12px; }
+.cx-band-controls .bar-btn > svg { display: none; }
+.cx-band-controls .session-search-mode {
   display: inline-flex;
   align-items: center;
-  height: 30px;
-  padding: 0 11px;
+  justify-content: center;
+  height: 19px;
+  padding: 0 7px;
+  margin-inline-end: -2px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: var(--text-sm);
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: 11px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
-  transition: background var(--transition), color var(--transition);
 }
-.session-search-mode > button:hover:not(.on), .usage-ranges > button:hover:not(.on) { color: var(--text-secondary); }
-.session-search-mode > button.on, .usage-ranges > button.on { background: var(--hover-chrome); color: var(--text); font-weight: 600; }
-.usage-ranges > button { justify-content:center; min-width:60px; padding:0 8px; font-size:var(--text-xs); }
-/* 切换件原先住在 56px 的筛选行，30＋2×2 的 34px 身高没问题；搬进 32px 的页头第一排
-   就上下各戳出 1px。收到 28 档，与页签、动作钮落在同一条等高线上。 */
-.cx-band-controls .usage-ranges > button { height: 28px; }
-.usage-ranges > button.on { background:transparent; font-weight:500; }
-@media (prefers-reduced-motion: reduce) { .usage-range-thumb { transition:none; } }
-/* 搜索框随工具栏伸缩，桌面使用共享上限，浏览器保留原有宽度。控制带行与页栏同族，一起认领。 */
-:is(.page-bar, .cx-band-controls) .search-box { flex: 1; min-width: 140px; max-width: var(--page-search-max, 320px); }
-
-/* 页内第二档的切换件：照收藏页分类 tab 的下划线档，去掉滑块——页级换档不是滑动语义 */
-.cx-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  padding: 2px 0;
-  margin-right: var(--space-2);
+.cx-band-controls .session-search-mode:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
 }
-/* 页头只有一排：视图页签在左，搜索与页级动作在右（.cx-band-controls）。 */
-.cx-band-controls { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; }
-.account-filters.cx-tabs-filters { flex: 0 0 auto; max-width: 100%; margin: 0; padding: 0; }
-/* 页级动作收成图标只发生在页头真的放不下的时候。
-   判据必须是 workspace-toolbar（页头自身宽度）：曾经写的是 codex-controls，
-   而动作带挂 `container-type: inline-size` 后自身宽度算成 0，条件恒成立——
-   「刷新配额 / 选择」在任何窗口都只剩一颗 16px 图标，读起来像两个脏点。 */
-@container workspace-toolbar (max-width: 740px) {
-  /* 图标态要吃掉 .bar-btn 的左右 padding，否则 28px 里只剩 12px 给 16px 图标 */
-  .cx-compact-action { width: 28px; height: 28px; padding: 0; justify-content: center; }
-  .cx-compact-action .cx-action-label { display: none; }
-  #workspace-page-toolbar .page-actions { gap: 4px; }
-  #workspace-page-toolbar .create-action { padding-inline: 8px; gap: 4px; }
-}
-/* 用量页动作按钮组：默认保持正常全标签按钮；极窄窗口（<320px）才折叠文字 */
-.usage-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.cx-tabs, .cx-tab, .cx-band-controls :is(.bar-btn, .create-action, .chip), .cx-pill, .acc-badges > span, .acc-acts > button {
+  white-space: nowrap;
   flex-shrink: 0;
 }
-.usage-actions .bar-btn {
-  height: 26px;
-  padding: 0 10px;
-  font-size: 11.5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-/* 用量页的窗口切换件比账号页动作组窄，页头更紧才折叠。
-   同样按页头宽度判，别再挂到 codex-controls 上（那是 0 宽容器）。 */
-@container workspace-toolbar (max-width: 560px) {
-  .usage-actions .bar-btn { padding: 0 7px; min-width: 28px; justify-content: center; }
-  .usage-actions .cx-action-label { display: none; }
-}
-.account-summary-only { margin-bottom: var(--space-2); }
-.cx-tab {
-  position: relative;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 10px;
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-tag);
-  font-family: inherit;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 1.5;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.cx-tab:hover { color: var(--text-secondary); background: var(--hover-chrome); }
-.cx-tab.active { color: var(--text); font-weight: 600; }
-.cx-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-}
-
-/* 页头只有一排：搜索与动作同住 .cx-band-controls，靠右端收拢。
-   搜索定宽、不参与伸缩——让它撑满会把动作钮推到边缘、搜索框一个人落在中间。 */
-#workspace-page-toolbar .cx-band-controls > .acc-search-box { flex: 0 0 auto; width: 220px; min-width: 0; max-width: none; margin-right: 0; }
-/* 900 窗侧栏展开后页头只剩 610：220 的搜索会把右缘动作组推到页签上，降一档收回去。 */
-@container workspace-toolbar (max-width: 660px) {
-  #workspace-page-toolbar .cx-band-controls > .acc-search-box { width: 170px; }
-}
-#workspace-page-toolbar:has(.cx-header-tabs) > .cx-band-controls:has(.page-actions) { flex: 0 0 auto; margin-left: auto; }
-#workspace-page-toolbar:has(.cx-header-tabs) > .cx-band-controls .page-actions { flex: 0 0 auto; }
-.cx-band-controls > .usage-ranges { margin-left: 0; }
-
-/* 页签统一点击区域与字距，保留下划线选中态，与顶栏的 32px 控件同高。 */
-#workspace-page-toolbar > .cx-header-tabs { height: 100%; gap: 4px; padding: 0; margin: 0 16px 0 0; pointer-events: none; }
-.cx-header-tabs .cx-tab { height: 32px; padding: 0 12px; border-radius: var(--radius-ib); font-size: var(--text-sm); pointer-events: auto; }
-.cx-header-tabs .cx-tab:hover:not(.active) { background: var(--hover-chrome); }
-.cx-header-tabs .cx-tab.active { font-weight: 600; }
-.cx-header-tabs .cx-tab.active::after { left: 12px; right: 12px; }
-.cx-view-count { max-width: 100px; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-xs); }
-/* 动作带不要再挂 container-type：inline-size 会让自身宽度算成 0，
-   以它为判据的容器查询（原 codex-controls）条件恒成立，动作钮永远折叠成图标。
-   页头宽度已经由 .workspace-page-toolbar 的 workspace-toolbar 容器提供。 */
-/* 800px 窗口里顶栏只剩 440 左右，五个视图页签按常规字距会把新建入口挤出右缘。 */
-@container workspace-toolbar (max-width: 520px) {
-  #workspace-page-toolbar > .cx-header-tabs { gap: 2px; margin-right: 8px; }
-  .cx-header-tabs .cx-tab { padding: 0 8px; }
-  .cx-header-tabs .cx-tab.active::after { left: 8px; right: 8px; }
-}
-@container workspace-toolbar (max-width: 880px) {
-  .cx-view-count { display: none; }
+:global(.codex-account-menu) { max-height: calc(100dvh - 16px); overflow-y: auto; }
+@media (max-width: 760px) {
+    :global(.app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs)) { padding-block: 1px 3px; }
+  :global(.app-root.web-runtime #workspace-page-toolbar > .cx-header-tabs) { margin-inline-start: auto; margin-inline-end: 0; }
+  #workspace-page-toolbar > .cx-band-controls { justify-content: flex-end; }
+  #workspace-page-toolbar .cx-band-controls:has(.acc-search-box) { justify-content: flex-start; }
+  #workspace-page-toolbar .cx-band-controls :is(.search-box, .bar-btn, .create-action) { height: 32px; border-radius: 8px; }
+  #workspace-page-toolbar .cx-band-controls > .acc-search-box { flex: 1 1 150px; min-width: 150px; max-width: none; border-radius: 8px; }
 }
 
 /* 切号进度：只在切的那几秒出现，一行字，不遮罩整页 */
@@ -968,100 +1128,208 @@ watchEffect(() => {
   color: var(--accent);
 }
 
-/* 身份、周期额度各占一列；使用记录与标签在独立页脚。
-   高度跟着内容走：138 是旧排版（三行事实 + 松标题）的高度，收紧后 128 已经不挤。 */
-.acc-row {
+/* 表头和每条账号使用同一组列宽。 */
+.codex-content > .rcard-list { margin-top: 0; }
+.cx-account-list {
+  --account-columns: minmax(0, 1.75fr) minmax(0, 1fr) repeat(2, minmax(0, .85fr)) 112px;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+.cx-account-head, .cx-account-list .acc-row {
   display: grid;
-  grid-template-columns: 34px minmax(0, .85fr) minmax(0, 1.15fr) 78px;
-  align-items: start;
-  gap: var(--space-3);
-  min-height: 128px;
-  padding: 14px 16px;
-  cursor: default;
+  grid-template-columns: var(--account-columns);
+  align-items: center;
+  column-gap: 12px;
+  padding-inline: 16px;
 }
-.acc-row:has(.pick-box) { grid-template-columns: 18px 34px minmax(0, .85fr) minmax(0, 1.15fr) 78px; }
-.rcard.acc-sk { min-height: 128px }
-.acc-row.picked { background: var(--fill) }
-
+.cx-account-head {
+  min-height: 32px;
+  background: var(--head-bg);
+  border-radius: 9px 9px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+}
+.cx-account-head > :last-child { text-align: right; }
+.codex-content .cx-account-list .acc-row {
+  min-height: 46px;
+  padding-block: 7px;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+.cx-account-list .acc-row:last-child { border-radius: 0 0 9px 9px; }
+.codex-content .cx-account-list .acc-row:hover { background: var(--hover-bg); }
+.codex-content .cx-account-list .acc-row:is(.picked, .is-previewed) { background: var(--selected-bg); }
+.cx-account-list .acc-acts :is(.action-btn, .acc-more) {
+  min-height: 22px;
+  height: 22px;
+  padding-inline: 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+.cx-account-list .acc-acts :is(.action-btn, .acc-more):hover {
+  border-color: var(--border-hi);
+  color: var(--text);
+}
+.rcard.acc-sk { min-height: 54px; }
+.acc-row-mark { align-self: center; }
+.acc-ico { width: 30px; height: 30px; border-radius: 8px; background: var(--chip-bg); border: 1px solid var(--border); line-height: 1; }
 .pick-box {
-  width: 18px; height: 18px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-  border: 1px solid var(--border-strong, var(--border));
-  border-radius: 5px; color: var(--accent-on);
-  background: transparent; cursor: pointer;
-  margin-top: 8px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-hi, var(--border));
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent-on);
+  cursor: pointer;
 }
-.pick-box.on { background: var(--accent); border-color: var(--accent) }
+.pick-box.on { background: var(--accent); border-color: var(--accent); }
+.acc-main { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0; }
+.acc-row-copy, .acc-plan, .acc-quota { min-width: 0; }
+.cx-account-list .acc-quota { grid-column: 3 / span 2; }
+.acc-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.acc-subscription-time {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: 10.5px "Cascadia Code", "JetBrains Mono", Consolas, var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acc-subscription-time.expiring { color: var(--warn); }
+.acc-subscription-time.expired { color: var(--danger); }
+.acc-preview { display: inline; padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; text-align: left; }
+.acc-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.acc-ico { margin-top: 2px; }
-/* 当前账号的档面走淡染，不铺实心 accent：左边已经有「当前」胸章，实心块是第二份重复信号，
-   而且它和收藏卡的身份档（同一张 34px 中性淡染片）在同一屏里是两张脸。 */
-.acc-ico.on { background: var(--accent-soft); color: var(--text-brand) }
-.acc-main { min-width: 0 }
-.acc-quota { grid-column: 3 / -1; grid-row: 1; }
-.acc-row:has(.pick-box) .acc-quota { grid-column: 4 / -1; }
+.cx-account-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin-bottom: 14px;
+  padding: 16px 20px 13px;
+  border: 1px solid var(--accent-border);
+  border-radius: 11px;
+  box-shadow: var(--rim);
+  background: var(--hero-bg);
+}
+.hero-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 148px; align-items: center; gap: 20px; }
+.hero-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+.hero-meta > span { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
+.hero-meta b { color: var(--text-2); font-weight: 500; overflow-wrap: anywhere; }
+.hero-meta .hero-updated { margin-inline-start: auto; }
+.cx-hero-identity, .cx-hero-quota { min-width: 0; }
+.cx-hero-tag { max-width: 100%; height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; font-size: 11px; }
+.acc-plan :deep(.tier), .cx-hero-description :deep(.tier) { height: 20px; padding: 0 8px; font-size: 11px; letter-spacing: 0; white-space: nowrap; flex-shrink: 0; }
+.cx-hero-quota { border: 0; padding: 0; }
+.cx-hero-quota :deep(.quota-windows) { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.cx-hero-quota :deep(.q) { gap: 4px; }
+.cx-hero-quota :deep(.q-bar) { height: 5px; }
+.cx-hero-quota :deep(.q-num) { font-family: var(--font-mono); font-size: 12px; }
+.cx-hero-quota :deep(.q-meta) { font-size: 11px; }
+.cx-hero-status { flex-wrap: wrap; display: inline-flex; align-items: center; gap: 6px; margin-bottom: 5px; color: var(--ok); font-size: 11px; font-weight: 600; }
+.cx-hero-status.low, .cx-hero-reading.low { color: var(--danger); }
+.cx-hero-status.mid, .cx-hero-reading.mid { color: var(--warn); }
+.cx-hero-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+.cx-hero-identity h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.cx-hero-description { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 4px; color: var(--text-2); font-size: 12px; }
+.cx-hero-note { overflow-wrap: anywhere; }
+.cx-hero-reading { display: grid; gap: 6px; justify-items: end; color: var(--ok); white-space: nowrap; }
+.cx-hero-reading .mono { color: var(--text-1); font-size: 26px; font-weight: 700; line-height: 1; }
+.cx-trend-label { max-width: 148px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--text-3); }
+.cx-quota-trend { display: block; width: 148px; height: 34px; }
+.cx-hero-reading small { color: var(--text-2); font-size: 13px; }
+@media (max-width: 830px) {
+  .hero-top { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-width: 760px) {
+  .cx-quick-pills { gap: 4px; }
+  .cx-pill { padding-inline: 6px; border-radius: 5px; }
+  .cx-account-hero { padding: 14px; gap: 12px; }
+  :global(.app-root.web-runtime .cx-account-head) { display: none; }
+  :global(.app-root.web-runtime .codex-content .cx-account-list .acc-row) {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'identity identity' 'quota quota' 'plan actions';
+    gap: 7px 6px;
+    padding: 12px 14px;
+  }
+  :global(.app-root.web-runtime .cx-account-list .acc-main) { grid-area: identity; padding-inline-end: 48px; }
+  :global(.app-root.web-runtime .cx-account-list .acc-quota) { grid-area: quota; }
+  :global(.app-root.web-runtime .cx-account-list .acc-plan) { grid-area: plan; flex-direction: row; align-items: center; gap: 6px; }
+  :global(.app-root.web-runtime .cx-account-list .acc-acts) { grid-area: actions; }
+  :global(.app-root.web-runtime .cx-account-list .acc-row)::before {
+    content: '';
+    grid-column: 1 / -1;
+    grid-row: 3;
+    border-top: 1px solid var(--border);
+    align-self: start;
+  }
+  :global(.app-root.web-runtime .cx-account-list :is(.acc-acts, .acc-plan)) { padding-top: 6px; }
+  :global(.app-root.web-runtime .cx-account-list .acc-acts :is(.action-btn, .acc-more)) { height: 26px; }
+}
 
-/* 邮箱独立成行；属性与时间使用间距分隔，换行后不留悬空分隔点。 */
-.acc-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; min-width: 0 }
+/* 行内保留身份与状态，较长的档案信息随预览切换。 */
+.acc-l1 { display: flex; align-items: center; gap: 4px 6px; min-width: 0; }
+@media (max-width: 760px) {
+  :global(.app-root.web-runtime .acc-main .acc-row-copy) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 5px; }
+  :global(.app-root.web-runtime .acc-main .acc-l1) { display: contents; }
+  :global(.app-root.web-runtime .acc-main .acc-l1 .mail) { flex: 0 1 100%; }
+  :global(.app-root.web-runtime .acc-main .acc-email) { order: 1; min-width: 0; margin: 0; }
+  :global(.app-root.web-runtime .acc-main .acc-badges) { order: 2; }
+  :global(.app-root.web-runtime .acc-main .acc-badges > .badge) {
+    height: auto; padding: 0; border: 0; background: none; color: var(--text-3); font-weight: 400;
+  }
+  :global(.app-root.web-runtime .acc-main .acc-row-copy:has(.acc-email) .acc-badges:not(:empty))::before { content: '·'; color: var(--text-3); }
+}
 .acc-l1 .mail {
   min-width: 0; max-width: 100%;
-  font-size: var(--text-md); font-weight: var(--weight-card-title); color: var(--text);
+  font-size: 13px; font-weight: 500; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.acc-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.acc-badges { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; }
+.acc-badges .reauth { background: var(--danger-bg); color: var(--danger); }
 .acc-badges:empty { display: none; }
+.acc-badges > .badge { height: 18px; padding-inline: 6px; font-size: 10px; }
 .acc-email {
-  margin: 3px 0 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.acc-l2 { display: grid; gap: 4px; margin-top: 9px; min-width: 0; font-size: var(--text-xs); line-height: 1.5; color: var(--text-secondary); }
-/* 标签列 74px：容得下最长的「Base URL：」，又不把值推到列末才起笔。 */
-.acc-fact, .acc-endpoint { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 3px; min-width: 0; }
-.acc-fact > span, .acc-fact b, .acc-endpoint b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fact-label { color: var(--text-muted); }
-.acc-l2 b { font-weight: 400; }
-.acc-expiry.bad, .acc-expiry.bad .fact-label { color: var(--warning); }
-.acc-expiry > span:last-child { overflow: visible; white-space: normal; }
-.acc-l3 { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; padding-top: 9px; border-top: 1px solid var(--border); font-size: var(--text-xs); line-height: 1.5; color: var(--text-muted); }
-.acc-l3 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-tags { margin-left: auto; max-width: 45%; }
-.acc-row:has(.pick-box) .acc-l3 { grid-column: 3 / -1; }
-
-/* 行尾动作：不给 .grid-acts（那是条目卡的 hover 才显影的一档），这里必须常显 */
-.acc-acts { grid-column: 4; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 28px; }
-.acc-row:has(.pick-box) .acc-acts { grid-column: 5; }
+/* 行尾动作：与头像、身份区同居中轴线；更多按钮与 action-btn 共用 --workspace-button-height 严格等高 */
+.acc-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; align-self: center; }
+.acc-acts .action-btn,
+.acc-acts .acc-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.acc-acts .acc-more {
+  width: var(--workspace-button-height, 30px);
+  height: var(--workspace-button-height, 30px);
+  padding: 0;
+}
 
 /* 作业进行中那一条：读的是计数不是动作，所以吃 accent 而不是 danger（删除已经发生了） */
 .dock-btn.job { color: var(--accent) }
 
-@media (max-width: 850px) {
-  .page-bar { flex-wrap: wrap; }
-  .acc-row { grid-template-columns: 34px minmax(0, 1fr) 78px; row-gap: 12px; }
-  .acc-main { grid-column: 2; }
-  .acc-l2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 20px; }
-  .acc-expiry, .acc-endpoint { grid-column: 1 / -1; }
-  .acc-acts { grid-column: 3; grid-row: 1; }
-  .acc-quota { grid-column: 2 / -1; grid-row: 2; }
-  .acc-l3 { grid-row: 3; }
-  .acc-tags { max-width: 100%; margin-left: 0; }
-  .acc-row:has(.pick-box) { grid-template-columns: 18px 34px minmax(0, 1fr) 78px; }
-  .acc-row:has(.pick-box) .acc-main { grid-column: 3; }
-  .acc-row:has(.pick-box) .acc-acts { grid-column: 4; }
-  .acc-row:has(.pick-box) .acc-quota { grid-column: 3 / -1; }
-}
-
-.codex-content > .rcard-list { margin-top: 0; }
-#workspace-page-toolbar .cx-band-controls > .session-search-box {
-  flex: 0 1 310px;
-  width: 310px;
-  min-width: 220px;
-  max-width: 340px;
-  margin-right: 0;
-  height: 28px;
-}
 </style>

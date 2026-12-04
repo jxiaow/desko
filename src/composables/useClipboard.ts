@@ -11,32 +11,34 @@ export function useClipboard() {
   const toastStore = useToastStore()
   const passwordStore = usePasswordStore()
 
-  const copyToClipboard = async (text: string, label: string) => {
+  const copyToClipboard = async (text: string, label?: string) => {
     try {
       await writeClipboardText(text)
       // 用户已把新内容复制进剪贴板，撤销待执行的密码清除定时器，
       // 否则 30 秒后会误删这次复制的内容（定时器无法区分当前剪贴板归属）。
       clearClipboardTimer()
-      toastStore.showToast(`${label}已复制`)
+      if (label) toastStore.showToast(`${label}已复制`)
+      return true
     } catch {
       toastStore.showToast('复制失败', 'error')
+      return false
     }
   }
 
   /** 富文本复制：先连 HTML 一起写，粘到富文本目标时链接和格式能保住；写不进就退回纯文本 */
-  const copyRichToClipboard = async (html: string, text: string, label: string) => {
+  const copyRichToClipboard = async (html: string, text: string, label?: string) => {
     try {
       await navigator.clipboard.write([new ClipboardItem({
         'text/html': new Blob([html], { type: 'text/html' }),
         'text/plain': new Blob([text], { type: 'text/plain' }),
       })])
       clearClipboardTimer()
-      toastStore.showToast(`${label}已复制`)
-      return
+      if (label) toastStore.showToast(`${label}已复制`)
+      return true
     } catch {
       // 环境不支持 ClipboardItem（无焦点/无用户激活）时走 writeText
     }
-    await copyToClipboard(text, label)
+    return copyToClipboard(text, label)
   }
 
   const copyPassword = async (id: string) => {
@@ -58,8 +60,10 @@ export function useClipboard() {
       } else {
         toastStore.showToast('密码已复制，请使用后手动清除剪贴板')
       }
+      return true
     } catch {
       toastStore.showToast('复制失败', 'error')
+      return false
     }
   }
 

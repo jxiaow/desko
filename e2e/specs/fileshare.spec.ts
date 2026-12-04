@@ -40,7 +40,7 @@ test.describe('局域网文件传输', () => {
     await expect(page.getByText('暂无传输记录', { exact: true })).toBeVisible()
     await expect(page.locator('.panel-meta, #lan-target, .send-file')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '启动服务', exact: true })).toBeVisible()
-    await expect(page.getByRole('textbox', { name: '要发送的文字' })).toBeVisible()
+    await expect(page.locator('.send-panel')).toBeHidden()
     await page.getByRole('button', { name: '添加共享目录', exact: true }).click()
     const dialog = page.locator('.settings-dialog')
     await expect(visiblePane(dialog).locator('.fs-dir-empty')).toBeVisible()
@@ -86,12 +86,12 @@ test.describe('局域网文件传输', () => {
     await dialog.locator('.dialog-close').click()
     await expect(page.locator('a.nav-item[href="/fileshare"]')).toHaveCount(1)
     await page.locator('a.nav-item[href="/fileshare"]').click()
-    await expect(page.locator('.chat-head .chip')).toContainText('已停止')
+    await expect(page.locator('.connection-panel')).toHaveCount(0)
     await expect(page.locator('.head-addr')).toHaveCount(0)
     await expect(page.locator('a.nav-item[href="/fileshare"] .nav-live')).toHaveCount(0)
-    await page.locator('.service-toggle').click()
+    await page.getByRole('button', { name: '启动服务', exact: true }).click()
     await expectToast(page, '服务已启动')
-    await expect(page.locator('.chat-head .chip')).toContainText('监听中')
+    await expect(page.locator('.connection-address')).toContainText('监听中')
     await expect(page.getByRole('button', { name: '发送文件', exact: true })).toBeEnabled()
     await expect(page.locator('a.nav-item[href="/fileshare"] .nav-live')).toBeVisible()
   })
@@ -103,29 +103,34 @@ test.describe('局域网文件传输', () => {
     })
     await page.locator('a.nav-item[href="/fileshare"]').click()
     await expect(page.locator('.transfer-workspace')).toBeVisible()
-    await expect(page.locator('.chat-head .chip')).toContainText('已停止')
-    await page.locator('.service-toggle').click()
+    await expect(page.locator('.connection-panel')).toHaveCount(0)
+    await page.getByRole('button', { name: '启动服务', exact: true }).click()
     await expectToast(page, '被占用')
-    await expect(page.locator('.chat-head .chip')).toContainText('已停止')
+    await expect(page.locator('.connection-panel')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '启动服务', exact: true })).toBeVisible()
-    // 停止后输入条上的「文件」按钮跟着不可点（拖入也不再收）
-    await expect(page.getByRole('button', { name: '发送文件', exact: true })).toBeDisabled()
+    await expect(page.locator('.start-guide')).toBeVisible()
+    await expect(page.locator('.send-panel')).toBeHidden()
   })
 
   test('管理页渲染运行状态与地址', async ({ page }) => {
     await gotoFileshare(page)
-    await expect(page.locator('.chat-head .chip')).toContainText('监听中')
+    await expect(page.locator('.connection-address')).toContainText('监听中')
     // 地址就摆在卡头，点一下即复制；同网段/本机两种地址在二维码浮层里
-    await expect(page.locator('.head-addr .banner-url')).toHaveText('http://10.0.0.9:8000')
+    await expect(page.locator('.connection-address .banner-url')).toHaveText('http://10.0.0.9:8000')
+    const copy = page.getByRole('button', { name: '复制地址', exact: true })
+    await copy.click()
+    await expect(page.locator('.head-addr')).toHaveText('✓ 已复制')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('http://10.0.0.9:8000')
+    await expect(page.locator('.head-addr')).toHaveText('复制地址')
     await page.locator('.qr-btn').click()
-    await expect(page.locator('.banner-title')).toHaveText('同网段设备可访问')
+    await expect(page.locator('.banner-title')).toHaveText('同局域网手机扫码打开独立传输网页')
     await expect(page.locator('.local-address')).toContainText('http://127.0.0.1:8000')
     await expect(page.locator('.connection-qr')).toBeVisible()
     await page.screenshot({ path: '.tmp/fileshare-implementation/qr-pop.png' })
     await page.keyboard.press('Escape')
     await expect(page.locator('.qr-pop')).toHaveCount(0)
-    await expect(page.locator('.service-toggle')).toHaveText('停止服务')
-    await expect(page.locator('.manage-btn')).toHaveAttribute('aria-label', '共享设置')
+    await expect(page.locator('.service-toggle')).toHaveText('停止')
+    await expect(page.getByRole('button', { name: '共享设置', exact: true })).toBeVisible()
     await expect(page.locator('#lan-target')).toContainText('shared')
     expect(await dirPath(page)).toBe('C:\\desko-e2e\\shared')
   })
@@ -148,7 +153,7 @@ test.describe('局域网文件传输', () => {
       })
       expect(jsQR(new Uint8ClampedArray(pixels), 296, 296)?.data).toBe('http://10.0.0.9:8012')
       await page.locator('.service-toggle').click()
-      await expect(page.locator('.chat-head .chip')).toContainText('已停止')
+      await expect(page.locator('.connection-panel')).toHaveCount(0)
       await expect(page.locator('.qr-pop')).toHaveCount(0)
     })
   }
@@ -291,7 +296,7 @@ test.describe('局域网文件传输', () => {
 
   test('仅本机开关：即时保存并收起局域网地址', async ({ page }) => {
     await gotoFileshare(page)
-    await expect(page.locator('.head-addr .banner-url')).toHaveText('http://10.0.0.9:8000')
+    await expect(page.locator('.connection-address .banner-url')).toHaveText('http://10.0.0.9:8000')
     const dialog = await openSettings(page, 'fileshare')
     await visiblePane(dialog)
       .locator('.setting-item', { hasText: '仅本机访问' })
@@ -301,21 +306,27 @@ test.describe('局域网文件传输', () => {
     const snap = await e2e.snapshot(page)
     expect(snap.fileshare.localOnly).toBe(true)
     await dialog.locator('.dialog-close').click()
-    await expect(page.locator('.head-addr .banner-url')).toHaveText('http://127.0.0.1:8000')
+    await expect(page.locator('.connection-address .banner-url')).toHaveText('http://127.0.0.1:8000')
     // 其他设备连不上了：提示条说清楚，二维码也没有可扫的地址
     await expect(page.locator('.chat-warn')).toContainText('仅本机可访问，其他设备连不上')
     await expect(page.locator('.qr-btn')).toBeDisabled()
   })
 
-  test('停止服务按钮：状态条变已停止', async ({ page }) => {
+  test('停止服务按钮：收起连接条并保留暂存入口', async ({ page }) => {
     await gotoFileshare(page)
     await page.locator('.service-toggle').click()
     await expectToast(page, '已停止监听')
-    await expect(page.locator('.chat-head .chip')).toContainText('已停止')
+    await expect(page.locator('.connection-panel')).toHaveCount(0)
     await expect(page.locator('a.nav-item[href="/fileshare"] .nav-live')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '启动服务', exact: true })).toBeVisible()
-    // 停止后输入条上的「文件」按钮跟着不可点（拖入也不再收）
+    await expect(page.locator('.start-guide')).toBeVisible()
+    await expect(page.locator('.send-panel')).toBeHidden()
+    await page.getByRole('button', { name: '暂存文字', exact: true }).click()
+    await expect(page.locator('.send-panel')).toBeVisible()
     await expect(page.getByRole('button', { name: '发送文件', exact: true })).toBeDisabled()
+    await page.locator('#lan-message').fill('停服期间暂存的内容')
+    await page.locator('#lan-message').press('Control+Enter')
+    await expect(page.locator('.msg .mtext')).toHaveText('停服期间暂存的内容')
   })
 
   test('拖入落盘：文件作为消息进流，服务停了记录也还在', async ({ page }) => {
@@ -331,7 +342,7 @@ test.describe('局域网文件传输', () => {
     await expect(page.getByRole('button', { name: '启动服务', exact: true })).toBeVisible()
     // 服务停了：发文件不可用，但已经发出去的记录照常读得出来
     await expect(page.locator('.msg[data-kind="file"]')).toHaveCount(2)
-    await page.locator('.service-toggle').click()
+    await page.getByRole('button', { name: '启动服务', exact: true }).click()
     await expect(page.getByRole('button', { name: '发送文件', exact: true })).toBeEnabled()
     await expect(page.locator('.msg[data-kind="file"]')).toHaveCount(2)
   })
@@ -350,7 +361,7 @@ test.describe('局域网文件传输', () => {
       settings: { fileshare_enabled: 'true' },
       fileshare: { shareDirs: ['C:\\desko-e2e\\shared'] },
     })
-    await expect(page.getByRole('button', { name: '发送文件', exact: true })).toBeDisabled()
+    await expect(page.locator('.send-panel')).toBeHidden()
     await drop(page, ['D:\\tmp\\photo.jpg'])
     await expectToast(page, '先启动服务')
     expect(await e2e.count(page, 'fileshare_import_files')).toBe(0)
@@ -368,16 +379,14 @@ test.describe('局域网文件传输', () => {
     await expect(page.locator('.fs-drop-hint')).toHaveCount(0)
   })
 
-  test('停止态只展示连接操作，配置在共享设置中可查看', async ({ page }) => {
+  test('停止态从底部启动服务，配置在共享设置中可查看', async ({ page }) => {
     await gotoFileshare(page, {
       settings: { fileshare_enabled: 'true' },
       fileshare: { port: 8123, localOnly: true, hasPassword: true, shareDirs: ['C:\\desko-e2e\\shared'] },
     })
-    const connection = page.locator('.connection-panel')
-    await expect(connection.getByRole('status')).toHaveText('已停止')
-    await expect(connection.getByRole('button', { name: '启动服务', exact: true })).toBeVisible()
-    await expect(connection.getByRole('button', { name: '二维码', exact: true })).toHaveCount(0)
-    await expect(connection).not.toContainText(/访问范围|访问口令|8123|同网段设备/)
+    await expect(page.locator('.connection-panel')).toHaveCount(0)
+    await expect(page.locator('.start-guide').getByRole('status')).toContainText('局域网传输服务未启动')
+    await expect(page.locator('.start-guide').getByRole('button', { name: '启动服务', exact: true })).toBeVisible()
     await expect(page.locator('#lan-target')).toContainText('shared')
     const dialog = await openSettings(page, 'fileshare')
     const pane = visiblePane(dialog)
@@ -448,7 +457,7 @@ test.describe('局域网消息流', () => {
     await expect(me).toHaveCount(1)
     await expect(peer.locator('.mtext')).toHaveText('网页发来的一段\n第二行也在')
     // 文件消息：扩展名小方块 + 名字 + 大小
-    await expect(me.locator('.mic')).toHaveText('PDF')
+    await expect(me.locator('.mic')).toHaveAttribute('title', 'PDF')
     await expect(me.locator('.mname')).toHaveText('报告.pdf')
     await expect(me.locator('.msize')).toHaveText('2.4 MB')
     // 换行是内容的一部分

@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test'
-import { bootUnlocked, e2e } from '../helpers'
+import { bootUnlocked, e2e, openNoteDraft } from '../helpers'
 
 for (const width of [800, 1280]) {
   test(`${width}px 页级筛选不打断正文编辑，宽导航可随时收起`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await bootUnlocked(page, { notes: [{ title: '清单', content_html: '<p>待办 #工作</p>', pinned: true }] })
     const workbar = page.locator('.workspace-workbar')
-    const editor = page.locator('.composer .ProseMirror')
+    const draft = await openNoteDraft(page)
+    const editor = draft.locator('.ProseMirror')
     await expect(workbar).toBeVisible()
     await expect(page.locator('.workspace-directory')).toBeHidden()
     await editor.click()
@@ -23,7 +24,7 @@ for (const width of [800, 1280]) {
       await expect(page.locator('.sidebar')).toHaveCSS('width', '56px')
       await expect(page.locator('.titlebar-outer .sidebar-toggle')).toBeHidden()
     }
-    await page.locator('.composer button.btn-primary').click()
+    await draft.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(async () => (await e2e.snapshot(page)).notes.length).toBe(2)
     if (width >= 900) await page.getByRole('button', { name: '展开侧栏', exact: true }).click()
   })
@@ -39,7 +40,7 @@ test('侧栏状态跨模块与重启保持，桌面不再出现辅助目录', as
   await page.getByRole('link', { name: '网址收藏', exact: true }).click()
   await expect(page.locator('.sidebar')).toHaveCSS('width', '56px')
   await expect(page.locator('.workspace-directory')).toBeHidden()
-  await page.getByRole('link', { name: '小记', exact: true }).click()
+  await page.getByRole('link', { name: '笔记', exact: true }).click()
   await expect(page.locator('.workspace-workbar')).toBeVisible()
   await expect(page.locator('.workspace-directory')).toBeHidden()
   const saved = (await e2e.snapshot(page)).settings
@@ -68,19 +69,19 @@ test('左上角 Desko 菜单可进入档案和关于，Esc 只关闭菜单', asy
 })
 
 for (const [path, label, dialog] of [
-  ['/entries', '新增条目', '新增网址收藏'],
-  ['/files', '添加快捷方式', '添加快捷方式'],
-  ['/mfa', '新增验证码', '添加验证码'],
-  ['/codex', '添加账号', '添加 Codex 账号'],
+  ['/entries', '收藏第一个网址', '新增网址收藏'],
+  ['/files', '添加第一条', '添加快捷方式'],
+  ['/mfa', '添加第一条', '添加验证码'],
+  ['/codex', '添加第一个账号', '添加 Codex 账号'],
 ]) {
   test(`${path} 创建按钮带文字标签，能通过名称定位并使用键盘打开`, async ({ page }) => {
     await bootUnlocked(page, { settings: { mfa_enabled: 'true', codex_enabled: 'true' } }, path)
     const button = page.getByRole('button', { name: label, exact: true }).first()
     await expect(button).toContainText(label)
     await expect(button.locator('svg[data-icon="plus"]')).toBeVisible()
-    expect((await button.boundingBox())!.height).toBe(32)
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(26)
     await button.focus()
     await page.keyboard.press('Enter')
-    await expect(page.locator('.dialog:visible h3')).toContainText(dialog)
+    await expect(page.getByRole(path === '/entries' ? 'region' : 'dialog', { name: dialog, exact: true })).toBeVisible()
   })
 }

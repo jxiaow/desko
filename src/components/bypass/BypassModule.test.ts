@@ -4,7 +4,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import BypassModule from './BypassModule.vue'
 import { bypassApi, type ApplyOutcome, type ApplyPlan, type BypassTarget, type ProbeReport } from '../../services/api/bypass'
 import { useToastStore } from '../../stores/toast'
-import { useConfirmStore } from '../../stores/confirm'
 
 vi.mock('../../services/api/bypass', async (original) => {
   const actual = await original<typeof import('../../services/api/bypass')>()
@@ -54,7 +53,7 @@ const openHeroMenu = async () => {
 const heroItem = (text: string) => wrapper.findAll('.pop-item').find((b) => b.text().includes(text))!
 const startProbe = async () => {
   await wrapper.get('.probe-box input').setValue('internal.example.com')
-  await button('开始探测').trigger('click')
+  await wrapper.get('.bp-probe form').trigger('submit')
   await flushPromises()
 }
 const openPlan = async () => {
@@ -107,8 +106,8 @@ describe('网络选路交互', () => {
     expect(wrapper.findAll('.bp-card')).toHaveLength(1)
     expect(wrapper.findAll('.chip')).toHaveLength(1)
     expect(chip('ok.example.com').find('.dot').exists()).toBe(true)
-    expect(wrapper.get('.hero .big').text()).toContain('1')
-    expect(wrapper.get('.hero .big').text()).toContain('2 直连可用')
+    expect(wrapper.get('.stage-count').text()).toBe('已配置直连 0 条')
+    expect(wrapper.get('.stage-status').text()).toContain('待配置 1 项')
     expect(card('internal.example.com').find('.badge.warn').text()).toBe('需配置 hosts')
   })
 
@@ -120,7 +119,7 @@ describe('网络选路交互', () => {
       target({ id: 'c', host: 'wlan.example.com', input: 'wlan.example.com', interfaceName: 'WLAN' }),
       target({ id: 'd', host: '10.20.0.0/16', input: '10.20.0.0/16', kind: 'cidr', interfaceName: '' }),
     ])
-    const sub = wrapper.get('.hero .sub').text()
+    const sub = wrapper.get('.stage-status').attributes('title')
     expect(sub).toContain('出口：以太网 2')
     expect(sub).toContain('WLAN 1')
     expect(sub).toContain('按网段路由 1')
@@ -132,8 +131,8 @@ describe('网络选路交互', () => {
       managedHosts: 0, hostsError: 'hosts 中的直连管理区标记不完整', total: 1, pending: 1, stale: 0,
     })
     await boot([target()])
-    expect(wrapper.get('.hero .sub').text()).toContain('无法读取本功能管理的 hosts 记录')
-    expect(wrapper.get('.hero .sub').classes()).toContain('bad')
+    expect(wrapper.get('.stage-status').attributes('title')).toContain('无法读取本功能管理的 hosts 记录')
+    expect(wrapper.get('.stage-status').classes()).toContain('bad')
   })
 
   it('筛选只收 chip，异常卡常驻可见', async () => {
@@ -152,7 +151,7 @@ describe('网络选路交互', () => {
     expect(card('internal.example.com')).toBeDefined()
   })
 
-  it('chip 开详情弹窗：badge 说过的不再念一遍，facts 与改原文都在', async () => {
+  it('chip 展开详情：badge 说过的不再念一遍，facts 与改原文都在', async () => {
     await boot([target({ id: 'b', host: 'ok.example.com', input: 'ok.example.com', verdict: 'directOk', note: '直连已可用', address: '203.0.113.9' })])
     await chip('ok.example.com').trigger('click')
     const dialog = wrapper.get('.detail-dialog')
@@ -165,7 +164,7 @@ describe('网络选路交互', () => {
     expect(wrapper.find('.detail-dialog').exists()).toBe(false)
   })
 
-  it('详情弹窗里重新探测：弹窗让位给结论，不叠两层', async () => {
+  it('直连详情里重新探测，收起详情并显示结论', async () => {
     await boot([target({ id: 'b', host: 'ok.example.com', input: 'ok.example.com', verdict: 'directOk' })])
     await chip('ok.example.com').trigger('click')
     await button('重新探测').trigger('click')
@@ -195,7 +194,7 @@ describe('网络选路交互', () => {
     await flushPromises()
     expect(bypassApi.plan).toHaveBeenCalledWith([], [])
     expect(bypassApi.apply).not.toHaveBeenCalled()
-    expect(wrapper.find('.concl-dialog').exists()).toBe(false)
+    expect(wrapper.find('.concl-dialog').exists()).toBe(true)
     expect(wrapper.find('[aria-label="配置确认"]').exists()).toBe(true)
   })
 
@@ -229,7 +228,7 @@ describe('网络选路交互', () => {
     await chip('ok.example.com').trigger('click')
     await button('移出清单').trigger('click')
     expect(wrapper.find('.detail-dialog').exists()).toBe(false)
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(bypassApi.remove).toHaveBeenCalledWith('b')
   })
@@ -238,10 +237,10 @@ describe('网络选路交互', () => {
     await boot([target({ verdict: 'directOk', applyState: 'applied', applyBatch: 'b1' })])
     await chip('internal.example.com').trigger('click')
     await button('移出清单').trigger('click')
-    expect(useConfirmStore().confirmDialog.message).toContain('未被其他清单项共用')
+    expect(wrapper.get('.bp-confirm').text()).toContain('未被其他清单项共用')
     const removing = deferred<boolean>()
     vi.mocked(bypassApi.remove).mockReturnValueOnce(removing.promise)
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="status"]').text()).toContain('管理员授权')
     expect(wrapper.findAll('.chip')).toHaveLength(1)
@@ -259,12 +258,32 @@ describe('网络选路交互', () => {
     await button('移出清单').trigger('click')
     if (result === false) vi.mocked(bypassApi.remove).mockResolvedValueOnce(false)
     else vi.mocked(bypassApi.remove).mockRejectedValueOnce(result)
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(wrapper.findAll('.chip')).toHaveLength(1)
     expect(useToastStore().toast.message).toContain(result === false ? '已取消授权' : result)
     await chip('internal.example.com').trigger('click')
     expect(button('移出清单').attributes('disabled')).toBeUndefined()
+  })
+
+  it('批量清理取消授权时停止，重新读取已清理和剩余目标', async () => {
+    const rows = [
+      target({ id: 'a', host: 'stale.example.com', stale: true }),
+      target({ id: 'b', host: 'unreachable.example.com', verdict: 'unreachable' }),
+      target({ id: 'c', host: 'last.example.com', stale: true }),
+      target({ id: 'd', host: 'healthy.example.com', verdict: 'directOk' }),
+    ]
+    await boot(rows)
+    vi.mocked(bypassApi.remove).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    vi.mocked(bypassApi.list).mockResolvedValue(rows.slice(1))
+    await button('清理失效规则').trigger('click')
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(bypassApi.remove).mock.calls).toEqual([['a'], ['b']])
+    expect(card('stale.example.com')).toBeUndefined()
+    expect(card('unreachable.example.com')).toBeDefined()
+    expect(card('last.example.com')).toBeDefined()
+    expect(chip('healthy.example.com')).toBeDefined()
   })
 
   it('配置后移出清单再添加同一目标，直连可用仍能更换出口并只配置新条目', async () => {
@@ -274,7 +293,7 @@ describe('网络选路交互', () => {
     await chip(old.host).trigger('click')
     await button('移出清单').trigger('click')
     vi.mocked(bypassApi.list).mockResolvedValue([])
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(bypassApi.remove).toHaveBeenCalledWith('old')
     expect(wrapper.findAll('.chip')).toHaveLength(0)
@@ -284,16 +303,16 @@ describe('网络选路交互', () => {
     await startProbe()
     const added = target({ id: 'new', verdict: 'directOk' })
     vi.mocked(bypassApi.list).mockResolvedValue([added])
-    await button('加入清单').trigger('click')
+    await button('加入直连清单').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.hero .btn-primary').exists()).toBe(false)
+    expect(wrapper.find('.stage-bar .btn-primary').exists()).toBe(false)
 
     const row = { id: 'new', label: added.host, action: '持久路由', blocked: '', routeOptions: [option] }
     vi.mocked(bypassApi.plan).mockResolvedValue({ planKey: 'new-plan', rows: [row], ready: 1, blocked: 0 })
     await button('更换直连出口').trigger('click')
     await flushPromises()
     expect(bypassApi.plan).toHaveBeenLastCalledWith([], [], 'new')
-    expect(wrapper.find('.concl-dialog').exists()).toBe(false)
+    expect(wrapper.find('.concl-dialog').exists()).toBe(true)
     await wrapper.get('.plan-route select').setValue('16|26.0.48.1')
     await flushPromises()
     const overrides = [{ id: 'new', interfaceIndex: 16, gateway: '26.0.48.1' }]
@@ -311,7 +330,7 @@ describe('网络选路交互', () => {
     await button('更换直连出口').trigger('click')
     await flushPromises()
     expect(bypassApi.plan).toHaveBeenLastCalledWith([], [], 'ready')
-    expect(wrapper.find('.detail-dialog').exists()).toBe(false)
+    expect(wrapper.find('.detail-dialog').exists()).toBe(true)
     await button('取消').trigger('click')
     await openPlan()
     expect(bypassApi.plan).toHaveBeenLastCalledWith([], [])
@@ -335,11 +354,11 @@ describe('网络选路交互', () => {
     expect(bypassApi.save).not.toHaveBeenCalled()
     const saving = deferred<ProbeReport>()
     vi.mocked(bypassApi.save).mockReturnValue(saving.promise)
-    await button('加入清单').trigger('click')
+    await button('加入直连清单').trigger('click')
     await wrapper.get('.dialog-close').trigger('click')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(wrapper.find('.concl-dialog').exists()).toBe(true)
-    expect(button('加入清单').attributes('disabled')).toBeDefined()
+    expect(button('加入直连清单').attributes('disabled')).toBeDefined()
     saving.resolve(report())
     await flushPromises()
     expect(bypassApi.save).toHaveBeenCalledTimes(1)
@@ -359,14 +378,14 @@ describe('网络选路交互', () => {
     vi.mocked(bypassApi.save).mockRejectedValue('探测结果已过期或不存在，请重新探测后再加入清单')
     await boot()
     await startProbe()
-    await button('加入清单').trigger('click')
+    await button('加入直连清单').trigger('click')
     await flushPromises()
     expect(bypassApi.probe).toHaveBeenCalledTimes(1)
     expect(wrapper.get('.probe-box input').element).toHaveProperty('value', 'internal.example.com')
     expect(wrapper.findAll('.bp-card')).toHaveLength(0)
     expect(useToastStore().toast.message).toContain('请重新探测')
     await wrapper.get('.dialog-close').trigger('click')
-    await button('开始探测').trigger('click')
+    await wrapper.get('.bp-probe form').trigger('submit')
     await flushPromises()
     expect(bypassApi.probe).toHaveBeenCalledTimes(2)
   })
@@ -384,7 +403,7 @@ describe('网络选路交互', () => {
     vi.mocked(bypassApi.probe).mockResolvedValue(report({ verdict: 'unreachable' }))
     await boot()
     await startProbe()
-    expect(button('加入清单').attributes('disabled')).toBeDefined()
+    expect(button('加入直连清单').attributes('disabled')).toBeDefined()
     expect(bypassApi.save).not.toHaveBeenCalled()
   })
 
@@ -462,7 +481,7 @@ describe('网络选路交互', () => {
     await boot()
     await openHeroMenu()
     await heroItem('撤销上次配置')!.trigger('click')
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(bypassApi.revert).toHaveBeenCalledWith('b1')
   })
@@ -473,7 +492,7 @@ describe('网络选路交互', () => {
     await boot([target({ applyState: 'applied', applyBatch: 'b1' })])
     await openHeroMenu()
     await heroItem('撤销上次配置')!.trigger('click')
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(useToastStore().toast.message).toContain('撤销未完成')
     expect(bypassApi.recheck).not.toHaveBeenCalled()
@@ -486,7 +505,7 @@ describe('网络选路交互', () => {
     await boot([target({ applyBatch: 'b1' }), target({ id: 'b', host: 'older.example.com', applyBatch: '' })])
     await openHeroMenu()
     await heroItem('撤销上次配置')!.trigger('click')
-    useConfirmStore().handleConfirm()
+    await wrapper.get('.bp-confirm .btn-danger').trigger('click')
     await flushPromises()
     expect(vi.mocked(bypassApi.recheck).mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
   })
@@ -511,7 +530,7 @@ describe('网络选路交互', () => {
     const checking = deferred<ProbeReport>()
     vi.mocked(bypassApi.recheck).mockReturnValue(checking.promise)
     await boot([target(), target({ id: 'b', host: 'other.example.com' })])
-    await button('检查全部').trigger('click')
+    await button('刷新路由').trigger('click')
     expect(wrapper.get('.card-acts button[title="重新探测"]').attributes('disabled')).toBeDefined()
     await button('停止检查 0/2').trigger('click')
     checking.resolve(report())
@@ -557,7 +576,7 @@ describe('网络选路交互', () => {
     expect(dialog.get('.plan-action').text()).toContain('10.20.0.1/32')
     expect(dialog.get('.plan-cdn-hint').text()).toContain('仍需通过直连出口检查')
     const help = dialog.get('[aria-label="直连出口处理指引"]').text()
-    for (const text of ['未找到可用出口', 'Win + R', 'ncpa.cpl', '内网 VPN', '代理客户端', 'DIRECT', '检查全部', '配置直连']) {
+    for (const text of ['未找到可用出口', 'Win + R', 'ncpa.cpl', '内网 VPN', '代理客户端', 'DIRECT', '刷新路由', '配置直连']) {
       expect(help).toContain(text)
     }
     expect(dialog.find('.footer-hints').exists()).toBe(false)
@@ -624,7 +643,7 @@ describe('网络选路交互', () => {
     const checking = deferred<ProbeReport>()
     vi.mocked(bypassApi.recheck).mockReturnValue(checking.promise)
     await boot([target(), target({ id: 'b', host: 'other.example.com' })])
-    await button('检查全部').trigger('click')
+    await button('刷新路由').trigger('click')
     wrapper.unmount()
     expect(bypassApi.cancelProbe).toHaveBeenCalledWith(vi.mocked(bypassApi.recheck).mock.calls[0][1])
     checking.resolve(report())

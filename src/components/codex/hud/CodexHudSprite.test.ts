@@ -24,6 +24,17 @@ const mountExpanded = (skin: CodexHudSkin, patch: Partial<CodexHudState> = {}) =
   mount(CodexHudSprite, { props: { state: state({ skin, ...patch }), expanded: true } })
 
 describe('挂件三皮肤', () => {
+  it('锁定时以打盹和解锁状态替换额度与用量读数', () => {
+    const expanded = mountExpanded('bunny', { locked: true, placeholder: '应用已锁定' })
+    expect(expanded.get('.sprite').classes()).not.toContain('empty')
+    expect(expanded.get('.hud-locked').text()).toBe('Desko 已锁定')
+    expect(expanded.find('.char .sleep').exists()).toBe(true)
+    expect(expanded.find('.hud-quota-track').exists()).toBe(false)
+    expect(expanded.find('.hud-row2').exists()).toBe(false)
+    const compact = mountSkin('bunny', { locked: true, primary: null, placeholder: '暂无账号' })
+    expect(compact.get('.hud-compact-reading').text()).toBe('已锁定')
+  })
+
   it('兔子用双耳画额度，右耳的次额度比左耳浅', () => {
     const wrapper = mountSkin('bunny')
     expect(wrapper.findAll('.ear')).toHaveLength(2)
@@ -134,13 +145,13 @@ describe('挂件三皮肤', () => {
 })
 
 describe('挂件状态', () => {
-  it('默认收起：只画角色，额度签点击后才出现', () => {
+  it('默认收起：胶囊显示角色与主额度', () => {
     const wrapper = mountSkin('bunny')
     expect(wrapper.get('.sprite').classes()).not.toContain('expanded')
     expect(wrapper.find('.tag').exists()).toBe(false)
     expect(wrapper.find('.hud-row1').exists()).toBe(false)
     expect(wrapper.find('.char').exists()).toBe(true)
-    expect(wrapper.text()).toBe('')
+    expect(wrapper.get('.hud-compact-reading').text()).toBe('68%')
   })
 
   it('展开后签显示主次额度与用量汇总，不写「今日」', () => {
@@ -151,7 +162,7 @@ describe('挂件状态', () => {
     expect(wrapper.get('.est').text()).toBe('≈$12.34')
     expect(wrapper.find('.prompt').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('今日')
-    expect(wrapper.text()).not.toContain('Codex')
+    expect(wrapper.get('.hud-card-heading').text()).toContain('Codex')
   })
 
   it('低额度只换主载体与提示符，次额度照常显示', () => {

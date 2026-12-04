@@ -72,7 +72,7 @@ describe('会话分组与重要操作生命周期', () => {
     await wrapper.get('.token-error button').trigger('click')
     await flushPromises()
     expect(wrapper.find('.token-error').exists()).toBe(false)
-    expect(wrapper.get('.hero-num').text()).toBe('0')
+    expect(wrapper.get('.hero-num').text()).toBe('0 Token')
     expect(wrapper.get('.sess-no-usage').text()).toContain('没有 Token 记录')
     wrapper.unmount()
   })
@@ -150,7 +150,6 @@ describe('会话分组与重要操作生命周期', () => {
     sessionDirectoryFilter.value = session.cwd
     await wrapper.vm.$nextTick()
     await wrapper.get('.directory-menu-button').trigger('click')
-    await wrapper.get('.directory-trash').trigger('click')
     await flushPromises()
     expect(useConfirmStore().confirmDialog.message).toContain('2 条')
     expect(codexApi.moveToTrash).not.toHaveBeenCalled()

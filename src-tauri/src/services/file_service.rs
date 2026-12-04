@@ -8,6 +8,7 @@ pub fn create_file_shortcut(db: &Database, input: CreateFileShortcutInput) -> Re
         name: input.name,
         path: input.path,
         shortcut_type: input.shortcut_type,
+        notes: input.notes,
         created_at: now,
     };
 

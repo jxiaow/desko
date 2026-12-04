@@ -10,11 +10,14 @@ import { errText } from '../../services/api/backup'
 import { refreshAccounts } from '../../services/codexState'
 import { useToastStore } from '../../stores/toast'
 import { useEscapeClose } from '../../composables/useEscapeClose'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import AppIcon from '../shared/AppIcon.vue'
 
 const props = defineProps<{ account: CodexAccount }>()
 const emit = defineEmits<{ close: [] }>()
 const toastStore = useToastStore()
+const dialog = ref<HTMLElement | null>(null)
+const { trapFocus } = useDialogFocus(dialog, { initialFocus: '.dialog-footer .btn-secondary' })
 useEscapeClose(close)
 let active = true
 onUnmounted(() => { active = false })
@@ -98,7 +101,7 @@ async function consume() {
 
 <template>
   <div class="dialog-overlay" @click.self="close">
-    <div class="dialog reset-credit-dialog" role="dialog" aria-modal="true" aria-label="重置 5 小时额度">
+    <div ref="dialog" class="dialog reset-credit-dialog" role="dialog" aria-modal="true" aria-label="重置 5 小时额度" :aria-busy="busy" tabindex="-1" @keydown.tab="trapFocus">
       <div class="dialog-header">
         <h3>重置 5 小时额度</h3>
         <button class="dialog-close" type="button" title="关闭" :disabled="busy" @click="close">

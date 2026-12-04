@@ -6,18 +6,18 @@ import { errText } from '../../services/api/backup'
 import { useConfirmStore } from '../../stores/confirm'
 import { useToastStore } from '../../stores/toast'
 import AppIcon from '../shared/AppIcon.vue'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { writeClipboardText } from '../../utils/clipboard'
-import PopoverMenu from '../shared/PopoverMenu.vue'
-
+import { openExternal } from '../../utils/openExternal'
 const props = defineProps<{
   services: TunnelServiceRow[]
   /** 本机有隧道才谈得上挂服务：没有就只读着空表，不给「应用」出口 */
   hasTunnel: boolean
+  tunnelAlive?: boolean
   busy: boolean
 }>()
 const emit = defineEmits<{
   refresh: []
-  add: []
   edit: [TunnelServiceRow]
 }>()
 
@@ -25,38 +25,22 @@ const toastStore = useToastStore()
 const confirmStore = useConfirmStore()
 
 const acting = ref(false)
+const applying = ref(false)
 const actionError = ref('')
-const menuFor = ref<TunnelServiceRow | null>(null)
-const menuAnchor = ref<HTMLElement | null>(null)
+defineExpose({ acting })
 
 const unrouted = computed(() => props.services.filter((s) => !s.routed))
 const dead = computed(() => props.services.filter((s) => !s.listening))
 const needsPassword = computed(() => props.services.filter((s) => s.preset === 'fileshare' && !s.hasPublicPassword))
 
-function serviceState(row: TunnelServiceRow) {
-  if (!row.routed) return '待应用'
-  if (!row.listening) return '端口未监听'
-  if (row.preset === 'fileshare' && !row.hasPublicPassword) return '待设置口令'
-  return '已就绪'
+function openHost(row: TunnelServiceRow) {
+  void openExternal(`https://${row.hostname}`)
+    .catch(() => toastStore.showToast('无法打开浏览器，请尝试复制地址', 'error'))
 }
 
 function serviceHint(row: TunnelServiceRow) {
-  if (!row.routed) return '域名待应用'
-  if (!row.listening) return '目标端口未监听'
-  if (row.preset === 'fileshare' && !row.hasPublicPassword) return '公网未设口令'
-  if (row.preset === 'fileshare') return row.publicReadOnly ? '口令保护 · 只读' : '口令保护 · 公网可上传'
-  return '访问权限由原服务管理'
-}
-
-function openMenu(row: TunnelServiceRow, ev: Event) {
-  menuFor.value = row
-  menuAnchor.value = ev.currentTarget as HTMLElement
-}
-
-/** 弹窗压在菜单上面留着一张开着的菜单，关掉才算这一格做完 */
-function openEditor(row: TunnelServiceRow) {
-  menuFor.value = null
-  emit('edit', row)
+  if (row.preset === 'fileshare' && row.hasPublicPassword) return row.publicReadOnly ? '口令保护 · 只读' : '口令保护 · 公网可上传'
+  return ''
 }
 
 async function run<T>(fn: () => Promise<T>, done: (value: T) => string) {
@@ -76,17 +60,20 @@ async function run<T>(fn: () => Promise<T>, done: (value: T) => string) {
 }
 
 function apply() {
-  void run(() => tunnelApi.apply(), (p) => p.message)
+  if (acting.value || props.busy || !props.hasTunnel) return
+  applying.value = true
+  void run(tunnelApi.apply, (p) => p.message).finally(() => { applying.value = false })
 }
+
+const { copied, showCopied } = useCopyFeedback()
 
 function copyHost(row: TunnelServiceRow) {
   void writeClipboardText(`https://${row.hostname}`)
-    .then(() => toastStore.showToast(`已复制 https://${row.hostname}`))
+    .then(() => showCopied(row.id))
     .catch(() => toastStore.showToast('复制失败', 'error'))
 }
 
 function remove(row: TunnelServiceRow) {
-  menuFor.value = null
   // 删本地这条不会收回公网记录：这句话必须说，否则用户以为地址一起没了
   confirmStore.showConfirm(
     '移除服务',
@@ -97,161 +84,164 @@ function remove(row: TunnelServiceRow) {
 </script>
 
 <template>
-  <section class="tn-card services">
-    <div class="tn-head">
-      <div class="section-heading">
-        <h2>公网服务 <span v-if="services.length" class="head-cnt service-summary">{{ services.length }} 项服务<span v-if="unrouted.length" class="unrouted-count"> · {{ unrouted.length }} 条未应用</span></span></h2>
-        <p v-if="services.length">将本机 HTTP 服务连接到公网，随隧道统一起停。</p>
-      </div>
-      <button v-if="services.length" class="btn-secondary head-btn" type="button" :disabled="busy || acting" @click="emit('add')">
-        <AppIcon name="plus" :size="12" />
-        添加服务
-      </button>
-    </div>
+  <section class="tn-card panel services">
+    <header class="tn-head">
+      <h2>本地服务映射（{{ services.length }}）</h2>
+      <span v-if="unrouted.length" class="unrouted-count">{{ unrouted.length }} 条未应用</span>
+      <button v-if="services.length && !unrouted.length" class="btn-secondary row-btn reapply" type="button"
+        :disabled="busy || acting || !hasTunnel" @click="apply">{{ applying ? '同步中…' : '重新同步配置' }}</button>
+      <button v-else-if="unrouted.length > 1" class="btn-secondary row-btn reapply" type="button"
+        :disabled="busy || acting || !hasTunnel" @click="apply">{{ applying ? '应用中…' : '立即应用全部' }}</button>
+    </header>
 
-    <div v-if="!services.length" class="services-empty">
-      <h3>添加第一个公网服务</h3>
-      <p>为本机端口分配一个域名，即可通过 HTTPS 访问。</p>
-      <button class="tn-add btn-secondary" type="button" :disabled="busy || acting" @click="emit('add')">
-        <AppIcon name="plus" :size="15" />
-        添加服务
-      </button>
-      <span v-if="!hasTunnel" class="empty-hint">可以先保存服务，完成接入准备后再应用。</span>
-    </div>
+    <p v-if="!services.length" class="services-empty">
+      {{ hasTunnel ? '添加映射，为本机端口分配公网地址。' : '可以先保存映射，完成接入配置后再应用。' }}
+    </p>
 
-    <div v-if="services.length" class="service-columns" aria-hidden="true">
-      <span>服务</span><span>公网地址 / 本机目标</span><span>配置状态</span><span></span>
-    </div>
-    <div v-for="s in services" :key="s.id" class="tn-row svc-row">
+    <div v-for="s in services" :key="s.id" class="tunnel-flow">
       <div class="svc-identity">
         <span class="svc-name" :title="s.label">{{ s.label }}</span>
-        <span class="svc-kind">{{ s.preset === 'fileshare' ? 'Desko 服务' : '本机 HTTP 服务' }}</span>
-      </div>
-      <div class="svc-route">
-        <span class="svc-host" :title="`https://${s.hostname}`">{{ s.hostname }}</span>
-        <span class="svc-target"><AppIcon name="arrowRight" :size="13" /><span>127.0.0.1:{{ s.port }}</span></span>
-      </div>
-      <div class="svc-status">
-        <span class="service-state" :class="{ attention: !s.routed || !s.listening || (s.preset === 'fileshare' && !s.hasPublicPassword) }">
-          <span class="state-dot" aria-hidden="true"></span>{{ serviceState(s) }}
+        <span class="service-state" :class="{ attention: !s.routed }">
+          <span class="state-dot" aria-hidden="true"></span>{{ s.routed ? '已登记' : '待应用' }}
         </span>
-        <span v-if="serviceHint(s) !== '公网未设口令'" class="svc-hint">{{ serviceHint(s) }}</span>
-        <button v-if="s.preset === 'fileshare' && !s.hasPublicPassword" class="policy-action" type="button" :disabled="busy || acting" @click="openEditor(s)">公网未设口令 · 设置</button>
-        <span v-if="!s.routed && !s.listening" class="svc-hint">目标端口未监听</span>
+        <span v-if="!s.listening" class="svc-hint attention">目标端口未监听</span>
+        <span v-else-if="s.routed && tunnelAlive === false" class="svc-hint">随隧道停止</span>
+        <button v-if="s.preset === 'fileshare' && !s.hasPublicPassword" class="policy-action" type="button" :disabled="busy || acting" @click="emit('edit', s)">公网未设口令 · 设置</button>
+        <span v-else-if="serviceHint(s)" class="svc-hint">{{ serviceHint(s) }}</span>
       </div>
+      <span class="node-pill mono local-node" :title="`127.0.0.1:${s.port}`">127.0.0.1:{{ s.port }}</span>
+      <span class="link-wire" :class="{ warn: !s.routed }" aria-hidden="true"></span>
+      <button class="node-pill mono public-node" :class="{ registered: s.routed, 'copy-confirmed': copied === s.id }"
+        type="button" :title="`复制 https://${s.hostname}`" :aria-label="`复制 https://${s.hostname}`" @click="copyHost(s)">
+        <span class="host-address">https://{{ s.hostname }}</span>
+        <span v-if="copied === s.id" class="copy-feedback" role="status">✓ 已复制</span>
+      </button>
       <div class="acts">
-        <button class="ib" type="button" title="复制公网地址" :aria-label="`复制 ${s.label} 的公网地址`" @click="copyHost(s)">
-          <AppIcon name="copy" :size="15" />
+        <button v-if="!s.routed" class="btn-secondary row-btn apply-btn" type="button"
+          :disabled="busy || acting || !hasTunnel" :title="hasTunnel ? '同步所有待应用映射到 Cloudflare' : '请先完成隧道接入'"
+          @click="apply">{{ applying ? '应用中…' : unrouted.length > 1 ? '应用全部' : '立即应用' }}</button>
+        <button class="ib" type="button" title="打开公网地址" :aria-label="`打开 ${s.label} 的公网地址`" @click="openHost(s)">
+          <span class="open-arrow" aria-hidden="true">↗</span>
         </button>
-        <button class="ib" type="button" title="更多操作" :aria-label="`${s.label} 的更多操作`" aria-haspopup="menu" :aria-expanded="menuFor?.id === s.id" :disabled="busy || acting" @click="openMenu(s, $event)">
-          <AppIcon name="dots" :size="16" />
+        <button class="btn-secondary row-btn labeled-action" type="button" title="复制公网地址" :aria-label="`复制 ${s.label} 的公网地址`" @click="copyHost(s)">
+          <span class="action-icon"><AppIcon name="copy" :size="14" /></span>
+          <span>复制</span>
+        </button>
+        <button class="btn-secondary row-btn labeled-action" type="button" :title="s.preset === 'fileshare' ? '公网设置' : '编辑映射'" :aria-label="`编辑 ${s.label}`"
+          :disabled="busy || acting" @click="emit('edit', s)">
+          <span class="action-icon"><AppIcon name="edit" :size="14" /></span>
+          <span>{{ s.preset === 'fileshare' ? '公网设置' : '编辑' }}</span>
+        </button>
+        <button class="ib delete-btn" type="button" title="删除映射" :aria-label="`删除 ${s.label}`" :disabled="busy || acting" @click="remove(s)">
+          <AppIcon name="trash" :size="14" />
         </button>
       </div>
     </div>
 
-    <div v-if="services.length" class="tn-row foot-row">
+    <div v-if="services.length && !unrouted.length && (dead.length || needsPassword.length)" class="foot-row">
       <span class="tn-value" aria-live="polite">
-        <template v-if="unrouted.length">{{ unrouted.length }} 个域名待应用</template>
-        <template v-else-if="dead.length">{{ dead.length }} 个服务端口未监听，暂无法访问</template>
-        <template v-else-if="needsPassword.length">{{ needsPassword.length }} 条服务尚未设置公网口令</template>
-        <template v-else>所有域名已应用</template>
+        <template v-if="dead.length">{{ dead.length }} 个服务端口未监听，暂无法访问</template>
+        <template v-else>{{ needsPassword.length }} 条服务尚未设置公网口令</template>
       </span>
-      <button
-        v-if="unrouted.length"
-        class="btn-primary row-btn"
-        type="button"
-        :disabled="busy || acting || !hasTunnel"
-        :title="hasTunnel ? '' : '请先创建隧道'"
-        @click="apply"
-      >
-        {{ acting ? '应用中…' : '应用' }}
-      </button>
     </div>
     <div v-if="actionError" class="service-error" role="alert">
       <AppIcon name="alert" :size="15" /><span>{{ actionError }}</span>
     </div>
-
-    <PopoverMenu v-if="menuFor" :anchor="menuAnchor" :width="148" @close="menuFor = null">
-      <button class="pop-item" type="button" @click="openEditor(menuFor!)">
-        <AppIcon name="edit" :size="14" />
-        公网设置
-      </button>
-      <button
-        class="pop-item"
-        type="button"
-        :disabled="busy || acting || !hasTunnel"
-        @click="menuFor = null; apply()"
-      >
-        <AppIcon name="external" :size="14" />
-        重新登记子域
-      </button>
-      <span class="pop-sep"></span>
-      <button class="pop-item danger" type="button" @click="remove(menuFor!)">
-        <AppIcon name="trash" :size="14" />
-        移除服务
-      </button>
-    </PopoverMenu>
   </section>
 </template>
 
 <style scoped>
-.services .tn-head { height: auto; min-height: 88px; padding: 20px; gap: 16px; border-bottom: 0; }
-.section-heading { min-width: 0; }
-.section-heading h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--text-base); line-height: 20px; font-weight: 600; }
-.unrouted-count { color: var(--warning); }
-.head-cnt { font-size: var(--text-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.section-heading p { margin: 5px 0 0; font-size: var(--text-sm); font-weight: 400; line-height: 20px; color: var(--text-secondary); }
-.head-btn { margin-left: auto; flex-shrink: 0; height: 32px; font-size: var(--text-sm); }
-/* 4 tracks + 3 × 20px gaps + 2 × 20px padding = the full panel width. */
-.service-columns, .services .svc-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(180px, 1.6fr) minmax(144px, 1.1fr) 64px; gap: 20px; padding-inline: 20px; }
-.service-columns { padding-block: 8px 12px; font-size: var(--text-xs); line-height: 18px; color: var(--text-secondary); }
-.services .svc-row { height: auto; min-height: 82px; padding-block: 16px; border-top: 1px solid var(--border); }
-.svc-identity, .svc-route, .svc-status { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: 6px; }
-.svc-name { max-width: 100%; font-size: var(--text-base); line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
-.svc-kind, .svc-target, .svc-hint { font-size: var(--text-xs); line-height: 18px; color: var(--text-secondary); }
-.svc-host { max-width: 100%; font-size: var(--text-base); line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
-.svc-target { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-.service-state { display: inline-flex; align-items: center; gap: 7px; font-size: var(--text-sm); line-height: 20px; white-space: nowrap; }
-.state-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--success); }
-.attention .state-dot { background: var(--warning); }
-.policy-action { padding: 0; border: 0; background: none; color: var(--text); font-size: var(--text-xs); line-height: 18px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
-.policy-action:hover { color: var(--text-brand); }
-.acts { display: flex; gap: 4px; justify-content: flex-end; }
-.acts .ib { width: 30px; height: 32px; flex: none; color: var(--text-secondary); }
-.services .foot-row { height: auto; min-height: 56px; padding: 12px 20px; gap: 16px; }
-.foot-row .tn-value { font-size: var(--text-sm); line-height: 20px; color: var(--text-secondary); }
-.row-btn { margin-left: auto; flex-shrink: 0; height: 32px; }
-.services-empty { display: flex; flex-direction: column; align-items: flex-start; padding: 28px 20px 36px; border-top: 1px solid var(--border); }
-.services-empty h3 { margin: 0; font-size: var(--text-lg); line-height: 24px; font-weight: 500; }
-.services-empty p { margin: 8px 0 20px; font-size: var(--text-sm); line-height: 22px; color: var(--text-secondary); }
-.services-empty .tn-add { min-height: 36px; padding-inline: 12px; background: var(--fill); border: 1px solid var(--border-strong); color: var(--text); font-size: var(--text-sm); }
-.empty-hint { margin-top: 12px; font-size: var(--text-xs); line-height: 20px; color: var(--text-secondary); }
-.service-error { display: flex; align-items: flex-start; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--border); font-size: var(--text-sm); line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
+.services { container-type: inline-size; }
+.services .tn-head { height: auto; min-height: 36px; padding: 8px 14px; gap: 8px; background: var(--head-bg); }
+.tn-head h2 { margin: 0; font-size: 12px; font-weight: 600; }
+.unrouted-count { color: var(--warning); font-size: 11px; }
+.tunnel-flow { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
+.tunnel-flow + .tunnel-flow, .foot-row, .service-error { border-top: 1px solid var(--border); }
+.svc-identity { display: flex; flex: 0 0 130px; flex-direction: column; align-items: flex-start; min-width: 60px; gap: 3px; }
+.svc-name { max-width: 100%; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-hint, .policy-action { font-size: 11px; line-height: 1.45; color: var(--text-secondary); }
+.service-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--ok); }
+.state-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.attention { color: var(--warning); }
+.policy-action { padding: 0; border: 0; background: none; color: var(--text-brand); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+
+.node-pill {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.link-wire {
+  --wire-color: var(--accent);
+  position: relative;
+  flex: 1;
+  min-width: 40px;
+  height: 2px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--border-hi), var(--wire-color), var(--border-hi));
+}
+.link-wire.warn { --wire-color: var(--warn); }
+.link-wire::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 0;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wire-color);
+  box-shadow: 0 0 8px var(--wire-color);
+}
+.local-node { flex-shrink: 0; }
+.public-node { position: relative; flex-shrink: 1; display: grid; text-align: left; cursor: pointer; }
+.public-node.registered { color: var(--text-brand); border-color: var(--accent-border); }
+.public-node:hover { background: var(--hover-bg); }
+.host-address { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.copy-confirmed .host-address { visibility: hidden; }
+.copy-feedback { position: absolute; inset: 5px 10px; color: var(--ok); }
+
+.acts { display: flex; flex-shrink: 0; gap: 4px; align-items: center; }
+.acts .ib { width: 24px; height: 24px; flex: none; color: var(--text-secondary); border-radius: 5px; }
+.acts .ib:hover:not(:disabled) { color: var(--text); background: var(--hover-bg); }
+.action-icon { display: none; }
+.open-arrow { font-size: 15px; line-height: 1; }
+.acts .delete-btn:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+.row-btn { flex: none; height: 24px; padding: 0 7px; font-size: 12px; white-space: nowrap; }
+.acts .apply-btn { color: var(--text-brand); }
+.reapply { margin-left: auto; }
+.services-empty, .foot-row, .service-error { margin: 0; padding: 12px 16px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.service-error { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .service-error > svg { flex: none; margin-top: 2px; color: var(--danger); }
-@media (max-width: 1000px) {
-  .service-columns, .services .svc-row { grid-template-columns: minmax(90px, 0.85fr) minmax(144px, 1.3fr) minmax(116px, 1fr) 64px; gap: 12px; }
+@container (max-width: 720px) {
+  .labeled-action { width: 24px; padding: 0; }
+  .labeled-action > span:not(.action-icon) { display: none; }
+  .action-icon { display: block; }
 }
-@media (max-width: 700px) {
-  .services .tn-head { display: grid; grid-template-columns: 1fr auto; padding: 16px; min-height: 88px; gap: 8px 12px; }
-  .section-heading { display: contents; }
-  .section-heading h2 { grid-column: 1; grid-row: 1; }
-  .section-heading p { grid-column: 1 / -1; grid-row: 2; max-width: 26em; margin: 0; font-size: var(--text-sm); }
-  .head-btn { grid-column: 2; grid-row: 1; }
-  .service-columns { display: none; }
-  .services .svc-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 18px 16px; }
-  .svc-identity { grid-column: 1; grid-row: 1; }
-  .svc-route { grid-column: 1 / -1; grid-row: 2; }
-  .svc-status { grid-column: 1 / -1; grid-row: 3; flex-direction: row; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
-  .acts { grid-column: 2; grid-row: 1; align-self: start; }
-  .acts .ib { width: 36px; height: 40px; }
-  .services .foot-row { padding: 12px 16px; }
-  .services-empty { padding: 24px 16px; }
-  .policy-action { min-height: 32px; }
+@container (max-width: 560px) {
+  .tunnel-flow { gap: 7px; padding-inline: 12px; }
+  .svc-identity { flex-basis: 86px; }
+  .link-wire { min-width: 20px; }
+  .node-pill, .copy-feedback { padding-inline: 7px; }
+  .copy-feedback { inset-inline: 0; }
 }
-@media (max-width: 480px) {
-  .services .tn-head { flex-wrap: wrap; gap: 12px; }
-  .section-heading { flex: 1 1 170px; }
-  .head-btn { min-height: 40px; }
-  .services .foot-row .row-btn, .services-empty .tn-add { min-height: 44px; }
+@media (max-width: 760px) {
+  .tunnel-flow { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .svc-identity { flex-basis: auto; max-width: 100%; }
+  .link-wire { display: none; }
+  .acts { align-self: flex-end; }
+  .acts .ib, .acts .row-btn { min-height: 32px; }
+  .acts .ib, .acts .labeled-action { width: 32px; padding: 0; }
+  .labeled-action > span:not(.action-icon) { display: none; }
+  .action-icon { display: block; }
 }
 </style>

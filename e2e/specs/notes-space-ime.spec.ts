@@ -1,18 +1,13 @@
 import { test, expect } from '@playwright/test'
 import type { Editor } from '@tiptap/core'
-import { bootUnlocked, tipButton } from '../helpers'
+import { bootUnlocked, openNoteDraft, openNoteEditor } from '../helpers'
 
 for (const variant of ['composer', 'card', 'full'] as const) {
   test(`Todo 空格选词后标点二次确认：${variant} 后续文字留在标点后`, async ({ page }) => {
     await bootUnlocked(page, { notes: [{ content_html: '<p>待编辑的小记</p>' }] }, '/notes')
-    if (variant === 'card') {
-      await page.locator('.memo').hover()
-      await page.locator('.memo-edit').click()
-    } else {
-      await page.locator('.composer .ProseMirror').click()
-      if (variant === 'full') await tipButton(page.locator('.composer'), '全屏书写').click()
-    }
-    const pm = page.locator(variant === 'composer' ? '.composer .ProseMirror' : variant === 'card' ? '.memo.editing .ProseMirror' : '.fs .ProseMirror')
+    const canvas = variant === 'card' ? await openNoteEditor(page.locator('.memo')) : await openNoteDraft(page)
+    if (variant === 'full') await canvas.getByRole('button', { name: '全屏', exact: true }).click()
+    const pm = (variant === 'full' ? page.getByRole('dialog', { name: '新建笔记' }) : canvas).locator('.ProseMirror')
     const state = () => pm.evaluate(el => {
       const editor = (el as HTMLElement & { editor: Editor }).editor
       const selection = window.getSelection()!

@@ -1,44 +1,9 @@
-/* 材质层：只消费主题颜色，负责不同表面的背景、定位和文字对比。
-   组件选择材质角色，不读取 data-atmosphere；新增表面应接入这里的角色。
-   默认使用纯色；开启氛围时只在留白叠加轻柔色光，不添加颗粒纹理。
-   --bg-surface / --bg-input 始终保持实底，浮层承接较轻的光场。 */
+/* 表面角色始终使用独立实底，窗口材质只绘制在外壳。 */
 :root, .theme-scope {
-  /* 浅底用柔和的高明度色光；深底在下方按强调色和底色明度重新配光。 */
-  --material-field-l: 0.94;
-  --material-field-k: 0.45;
-  --material-field-k-secondary: 0.35;
-  --material-field-companion: -48;
-  --material-color-primary: oklch(from var(--accent) var(--material-field-l) calc(c * var(--material-field-k)) h);
-  --material-color-secondary: oklch(from var(--accent) var(--material-field-l) calc(c * var(--material-field-k-secondary)) calc(h + var(--material-field-companion)));
-  --material-primary-strength: 16%;
-  --material-secondary-strength: 12%;
-  --material-lock-primary-strength: 20%;
-  --material-lock-secondary-strength: 16%;
-  --material-navigation-strength: 8%;
-  /* 主光与辅光各占一侧，保留中部的明暗过渡，避免整窗均匀染色。 */
-  --material-field-primary-size: clamp(520px, 56vw, 1100px) clamp(400px, 72vh, 820px);
-  --material-field-secondary-size: clamp(480px, 52vw, 1000px) clamp(360px, 64vh, 720px);
-  /* 宽窗把光斑收在阅读列边缘；窄窗保留左上、右下的方向。 */
-  --material-field-primary-position: max(18%, calc((100% - var(--content-max)) / 2 + 80px)) 8%;
-  --material-field-secondary-position: min(91%, calc((100% + var(--content-max)) / 2 - 40px)) 91%;
-  --material-field:
-    radial-gradient(ellipse 48% 64% at 50% 50%, color-mix(in srgb, var(--panel-bg) 14%, transparent), transparent 90%),
-    radial-gradient(ellipse var(--material-field-primary-size) at var(--material-field-primary-position), color-mix(in srgb, var(--material-color-primary) var(--material-primary-strength), transparent), transparent 100%),
-    radial-gradient(ellipse var(--material-field-secondary-size) at var(--material-field-secondary-position), color-mix(in srgb, var(--material-color-secondary) var(--material-secondary-strength), transparent), transparent 100%);
-  --material-lock-field:
-    radial-gradient(ellipse 48% 64% at 50% 50%, color-mix(in srgb, var(--panel-bg) 14%, transparent), transparent 90%),
-    radial-gradient(ellipse var(--material-field-primary-size) at var(--material-field-primary-position), color-mix(in srgb, var(--material-color-primary) var(--material-lock-primary-strength), transparent), transparent 100%),
-    radial-gradient(ellipse var(--material-field-secondary-size) at var(--material-field-secondary-position), color-mix(in srgb, var(--material-color-secondary) var(--material-lock-secondary-strength), transparent), transparent 100%);
-  --material-floating-field:
-    linear-gradient(color-mix(in srgb, var(--panel-bg) 60%, transparent), color-mix(in srgb, var(--panel-bg) 60%, transparent)),
-    var(--material-field), var(--panel-bg);
-  --material-editor-field:
-    linear-gradient(color-mix(in srgb, var(--bg) 65%, transparent), color-mix(in srgb, var(--bg) 65%, transparent)),
-    var(--material-field), var(--bg);
   --border-navigation: color-mix(in srgb, var(--text) 3%, transparent);
   --border-search: var(--border);
 
-  --bg-app: var(--material-field), var(--sunken);
+  --bg-app: var(--sunken);
   --bg-toolbar: var(--bg-app);
   --bg-sidebar: var(--sidebar-bg);
   --bg-nav-overlay: var(--sidebar-bg);
@@ -47,6 +12,8 @@
   --bg-menu: var(--panel-bg);
   --bg-dock: var(--panel-bg);
   --bg-editor: var(--bg);
+  --bg-inspector-hover: var(--hover-bg);
+  --bg-inspector-active: var(--surface);
   --bg-input: var(--bg);
   --bg-input-focus: var(--panel-bg);
   --bg-canvas-input: var(--bg-input);
@@ -66,322 +33,40 @@
   --text-nav-label: var(--text-secondary);
   --text-nav-section: var(--text-secondary);
 
-  --bg-lock: linear-gradient(135deg, var(--lock-wash-a) 0%, var(--lock-wash-b) 100%);
-  --material-decoration-display: block;
-}
-
-/* 辅光按强调色色相作相邻色旋转；石墨使用中性色光。 */
-:root[data-accent="ink"], .theme-scope[data-accent="ink"] {
-  --material-field-companion: -48;
-}
-:root[data-accent="celadon"], .theme-scope[data-accent="celadon"] {
-  --material-field-companion: -32;
-}
-:root[data-accent="clay"], .theme-scope[data-accent="clay"] {
-  --material-field-companion: 28;
-}
-:root[data-accent="plum"], .theme-scope[data-accent="plum"] {
-  --material-field-companion: 41;
-}
-:root[data-accent="rose"], .theme-scope[data-accent="rose"] {
-  --material-field-companion: 54;
-}
-:root[data-accent="teal"], .theme-scope[data-accent="teal"] {
-  --material-field-companion: 46;
-}
-:root[data-accent="forest"], .theme-scope[data-accent="forest"] {
-  --material-field-companion: -24;
-}
-:root[data-accent="amber"], .theme-scope[data-accent="amber"] {
-  --material-field-companion: -21;
-}
-:root[data-accent="coral"], .theme-scope[data-accent="coral"] {
-  --material-field-companion: 28;
-}
-:root[data-accent="graphite"], .theme-scope[data-accent="graphite"] {
-  --material-field-companion: 48;
-  --material-color-primary: color-mix(in oklch, var(--accent) 25%, var(--sunken));
-  --material-color-secondary: color-mix(in oklch, var(--accent) 18%, var(--sunken));
-}
-
-/* 中性强调色减少灰色覆盖，保留浅底的明亮感。 */
-:root[data-base="light"][data-accent="graphite"], .theme-scope[data-base="light"][data-accent="graphite"] {
-  --material-primary-strength: 12%;
-  --material-secondary-strength: 10%;
-}
-
-:root[data-base="dark"], .theme-scope[data-base="dark"] {
-  --material-primary-strength: 18%;
-  --material-secondary-strength: 14%;
-  --material-lock-primary-strength: 22%;
-  --material-lock-secondary-strength: 18%;
-}
-
-/* 彩色深底把光色与无彩度底色混合，让光的明度随主题变化，同时保留强调色色相。 */
-:root[data-base="dark"]:not([data-accent="graphite"]), .theme-scope[data-base="dark"]:not([data-accent="graphite"]) {
-  --material-color-primary: color-mix(in oklch, oklch(from var(--accent) l calc(c * 2) h) 30%, oklch(from var(--sunken) l 0 none));
-  --material-color-secondary: color-mix(in oklch, oklch(from var(--accent) l calc(c * 1.6) calc(h + var(--material-field-companion))) 24%, oklch(from var(--sunken) l 0 none));
-}
-
-/* 局部主题按自己的画布缩放，预览与主界面使用相同材质。 */
-.theme-scope {
-  --material-field-primary-size: 56% 72%;
-  --material-field-secondary-size: 52% 64%;
-  --material-field-primary-position: 24% 8%;
-  --material-field-secondary-position: 85% 91%;
-}
-
-:root[data-atmosphere="on"], .theme-scope[data-atmosphere="on"] {
-  /* 薄底色保留主题冷暖，主侧栏直接透出全窗光场，让分界两侧的颜色连续。 */
-  --bg-sidebar: color-mix(in srgb, var(--sidebar-bg) var(--material-navigation-strength), transparent);
-  /* 抽屉覆盖在正文上，需自带不透明底色，避免透出正文。 */
-  --bg-nav-overlay: var(--material-floating-field);
-  --bg-dialog: var(--material-floating-field);
-  --dialog-background-attachment: fixed;
-  --bg-popover: var(--material-floating-field);
-  --bg-menu: var(--material-floating-field);
-  --bg-dock: var(--material-floating-field);
-  --bg-editor: var(--material-editor-field);
-}
-
-:root[data-atmosphere="off"], .theme-scope[data-atmosphere="off"] {
-  --bg-app: var(--sunken);
   --bg-lock: var(--bg);
-  --material-decoration-display: none;
 }
 
-/* 氛围为静态背景，不创建持续动画或额外的模糊合成层。 */
-.material-decoration { display: var(--material-decoration-display); }
-
-/* 工作区柔光：与对话框同一套材质——左上主光、右下补光，两角都掺强调色。
-   卡片、输入与书写面仍是实底，光只叠在它们上面。
-   经典布局与锁屏材质沿用上方配方。 */
-:root[data-layout="workspace"], .workspace-theme-prev[data-base] {
-  --material-inspector-base: var(--bg);
-  /* 白纸上「明暗」这条路已经试到头：纯白提亮被 #fafafa 只剩的 5 个色阶卡死（实测 255→250，
-     1.7ΔE 等于没有），而压暗右下的斜坡会被读成脏角。方向改由「色光」承担，明度不参与。
-     两角强度 18%/14% 与对话框逐位一致，纸底和弹窗因此始终同一色温、同一浓度。 */
-  --material-key: oklch(from var(--accent) 0.9 calc(c * 0.55) h);
-  --material-fill: oklch(from var(--accent) 0.92 calc(c * 0.5) calc(h + 24));
-  --material-workspace-light: #ffffff;
-  /* 骨架改为「窗框 + 浮片」：光染窗框（非阅读面），浮片保持安静。
-     框比阅读面深一级，光才第一次有可见的载体——这是柔光能被读成「光」而不是「染色」的前提。
-     一级仍然要在：L 收到 .95 时框和片几乎同色，三层塌成两层，画面反而发闷；
-     取 .945 留一档可读的色差，彩度退到 .062 只去掉「底板感」，不抹掉色温。 */
-  --frame-base: oklch(from var(--accent) 0.945 calc(c * 0.062) h);
-  --glow-core: rgb(255 255 255 / 62%);
-  --glow-key: oklch(from var(--accent) 0.85 calc(c * 0.7) h);
-  --glow-comp: oklch(from var(--accent) 0.87 calc(c * 0.55) calc(h + 38));
-  --glow-fill: oklch(from var(--accent) 0.87 calc(c * 0.5) calc(h + 30));
-  /* 第三团色相（-42°）只在空态品牌时刻出场：日常画面里三色相会吵，空页才撑得住。 */
-  --glow-warm: oklch(from var(--accent) 0.885 calc(c * 0.5) calc(h - 42));
-  /* 颗粒层：没有噪点的大渐变在低强度下发闷、高强度出色带；4% 的 fractalNoise 正好压住。
-     直接作为背景最上层，不额外造元素——避免又一个可能被提升到遮罩之上的层。 */
-  --workspace-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
-  /* 主光带白核（左上）→ 中段过渡 → 伴光（右侧偏上，色相 +38，打破双角对称）→ 辅光（右下） */
-  --material-workspace-field:
-    radial-gradient(ellipse 72% 54% at -10% -14%, var(--glow-core) 0%, transparent 64%),
-    radial-gradient(ellipse 115% 85% at -8% -12%,
-      color-mix(in srgb, var(--glow-key) 30%, transparent) 0%,
-      color-mix(in srgb, var(--glow-key) 11%, transparent) 45%,
-      transparent 76%),
-    radial-gradient(ellipse 62% 56% at 106% 30%,
-      color-mix(in srgb, var(--glow-comp) 15%, transparent) 0%,
-      color-mix(in srgb, var(--glow-comp) 5%, transparent) 50%,
-      transparent 78%),
-    radial-gradient(ellipse 95% 80% at 110% 114%,
-      color-mix(in srgb, var(--glow-fill) 26%, transparent) 0%,
-      color-mix(in srgb, var(--glow-fill) 10%, transparent) 48%,
-      transparent 80%);
-  /* Windows 11 Fluent 画布与浮层卡片层级 */
-  --bg-sheet: #f3f3f3;
-  --bg-card: #ffffff;
-  /* 浮片只托一档：它的影子要比卡片更短更轻，否则一块贴着窗框的大面板会读成
-     「悬在桌面上」，把里面卡片的高度一起压没。分层主要交给明度（框 > 片 > 卡）。 */
-  --shadow-sheet: 0 1px 2px rgb(15 23 42 / 4%), 0 5px 14px -8px rgb(15 23 42 / 10%);
-  --material-surface-field: none;
-  --material-floating-field:
-    radial-gradient(ellipse 80% 65% at 0% 0%, color-mix(in srgb, var(--material-workspace-light) 10%, transparent), transparent 90%),
-    var(--panel-bg);
-  /* 弹窗与工作区共用 key/fill，尺寸差异由各自的 ellipse 承担（墨底另在 dark 块里覆写）。 */
-  --material-dialog-key: var(--material-key);
-  --material-dialog-fill: var(--material-fill);
-  --material-dialog-field:
-    radial-gradient(ellipse 78% 72% at 0% 0%, color-mix(in srgb, var(--material-dialog-key) 18%, transparent), transparent 100%),
-    radial-gradient(ellipse 78% 72% at 100% 100%, color-mix(in srgb, var(--material-dialog-fill) 14%, transparent), transparent 100%),
-    var(--panel-bg);
-  --bg-workspace: var(--frame-base);
-  /* Logo 格与导航轨全部透明：坐在窗框上，直接透出同一层光。 */
-  --bg-workspace-rail: transparent;
-  --bg-inspector: transparent;
-  --bg-editor: var(--bg);
-  --bg-workspace-selected: color-mix(in oklab, var(--accent) 10%, var(--panel-bg));
-  --bg-workspace-hover: color-mix(in oklab, var(--text) 5%, var(--panel-bg));
-  --bg-workspace-search: color-mix(in oklab, var(--panel-bg) 72%, var(--workspace-frame));
-  --bg-inspector-hover: color-mix(in srgb, var(--text) 4%, var(--material-inspector-base));
-  --bg-inspector-active: var(--bg-surface);
-  /* macOS 原生纯正主按钮 */
-  --bg-workspace-primary: var(--accent);
-  --bg-workspace-primary-hover: var(--accent-hover);
-  --bg-workspace-primary-active: var(--accent-active);
-  --text-workspace-primary: #ffffff;
+/* 背景层绘制在子元素下方，无需修改工作台或弹窗的堆叠层级。 */
+.app-root.codex-layout {
+  background: var(--shell-bg), var(--stage-bg);
+  background-attachment: scroll;
 }
-
-:root[data-layout="workspace"][data-base="dark"], .workspace-theme-prev[data-base="dark"] {
-  /* 暗底的光要抬「明度」而不是再压暗：强调色先抬到近白再混。 */
-  --material-workspace-light: color-mix(in srgb, var(--accent) 24%, #fff);
-  --material-workspace-light-strength: 5%;
-  --material-workspace-light-mid: 2.1%;
-  --material-workspace-shade: #000;
-  --material-workspace-shade-strength: 42%;
-  /* 墨底框压到 L .215，浮片 .262 才浮得起来；四层光与纸底同构，只是强度收一档。 */
-  --frame-base: #14151a;
-  --glow-core: color-mix(in srgb, var(--glow-key) 8%, transparent);
-  --glow-key: color-mix(in srgb, var(--accent) 60%, #ffffff);
-  --glow-comp: oklch(from var(--accent) 0.6 calc(c * 0.5) calc(h + 38));
-  --glow-fill: oklch(from var(--accent) 0.6 calc(c * 0.45) calc(h + 30));
-  --glow-warm: oklch(from var(--accent) 0.615 calc(c * 0.45) calc(h - 42));
-  --bg-sheet: #14151a;
-  /* 墨底卡面：现代舒适护眼炭墨卡片 */
-  --bg-card: #1c1e24;
-  --shadow-sheet: inset 0 1px 0 rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 26%), 0 5px 14px -8px rgb(0 0 0 / 30%);
-  --material-surface-field: none;
-  --material-workspace-field:
-    radial-gradient(ellipse 72% 54% at -10% -14%, var(--glow-core) 0%, transparent 64%),
-    radial-gradient(ellipse 115% 85% at -8% -12%,
-      color-mix(in srgb, var(--glow-key) 14%, transparent) 0%,
-      color-mix(in srgb, var(--glow-key) 6%, transparent) 45%,
-      transparent 76%),
-    radial-gradient(ellipse 58% 52% at 106% 30%,
-      color-mix(in srgb, var(--glow-comp) 10%, transparent) 0%, transparent 62%),
-    radial-gradient(ellipse 95% 80% at 110% 114%,
-      color-mix(in srgb, var(--glow-fill) 8%, transparent) 0%, transparent 60%),
-    radial-gradient(ellipse 58% 42% at 2% 116%,
-      color-mix(in srgb, var(--glow-fill) 20%, transparent) 0%,
-      color-mix(in srgb, var(--glow-fill) 8%, transparent) 44%,
-      transparent 82%),
-    radial-gradient(ellipse 85% 70% at 112% 118%, rgb(0 0 0 / 30%) 0%, transparent 66%);
-  /* 墨底弹窗沿用提亮档；画布光已改成近白混色，弹窗仍需要独立的提亮 key。 */
-  --material-dialog-key: oklch(from var(--accent) 0.54 calc(c * 0.7) h);
-  --material-dialog-fill: oklch(from var(--accent) 0.5 calc(c * 0.55) calc(h + 20));
-  --bg-workspace-primary: var(--accent);
-  --bg-workspace-primary-hover: var(--accent-hover);
-  --bg-workspace-primary-active: var(--accent-active);
-  --text-workspace-primary: #ffffff;
+html[data-window-material="paper"] .app-root.codex-layout:not(.auth-shell) {
+  background-image: var(--paper-texture), var(--shell-bg);
+  background-color: var(--stage-bg);
 }
-
-/* 暗底的中性强调色只改变光的明暗，避免把大面积留白再刷成灰色。 */
-:root[data-layout="workspace"][data-base="dark"]:is([data-accent="graphite"], [data-accent="sand"]),
-.workspace-theme-prev[data-base="dark"]:is([data-accent="graphite"], [data-accent="sand"]) {
-  --material-workspace-light: oklch(from var(--accent) 0.62 0 none);
+:root {
+  --paper-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
 }
-
-:root[data-layout="workspace"][data-atmosphere="on"], .workspace-theme-prev[data-atmosphere="on"] {
-  --bg-dialog: var(--material-dialog-field);
-  --dialog-background-attachment: scroll;
+html[data-window-material="wallpaper"] .app-root.codex-layout:not(.auth-shell) {
+  background: var(--shell-bg), var(--shell-wallpaper) center / cover, var(--stage-bg);
 }
-
-/* 空态品牌时刻：整页只剩一句空态时，浮片化开，整窗落回「光域」——
-   四层有机色光（白光从天顶落下来，主光/伴光/暖光三团色相相依），
-   配方取自 r3 原型，比日常那两层浓一档：日常只有框能承载光，空页整窗都能。
-   卡片级空态、筛选空态和小记与验证码的空列表都不切换整窗背景，
-   所以它只在「这一页确实什么都没有」时出现；关掉背景氛围就不触发。 */
-/* 注意：必须写在 :root 上。--bg-workspace 是在 :root 合成的，
-   里面的 var(--material-workspace-field) 会先按根节点的值展开；
-   覆盖写在 .app-root 上，合成早就完成了，等于白写（这条坑踩过一次）。 */
-:root[data-layout="workspace"][data-atmosphere="on"][data-base="light"]:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state)) {
-  /* 整窗当画布：底色压到 .912，光才有地方落。
-     关键约定：色光必须比底色「亮」——用 glow 与白混出浅染色，
-     直接叠 glow-key（L .85）会比底色暗，整片只会变灰，不叫光。 */
-  --frame-base: oklch(from var(--accent) 0.912 0.016 h);
-  --material-workspace-field:
-    radial-gradient(ellipse 82% 64% at 10% -18%,
-      rgb(255 255 255 / 88%) 0%, rgb(255 255 255 / 44%) 42%, transparent 72%),
-    radial-gradient(ellipse 86% 76% at -12% 10%,
-      color-mix(in oklab, var(--glow-key) 50%, #ffffff) 0%,
-      color-mix(in oklab, var(--glow-key) 24%, #ffffff) 45%,
-      transparent 80%),
-    radial-gradient(ellipse 64% 62% at 104% 34%,
-      color-mix(in oklab, var(--glow-comp) 40%, #ffffff) 0%,
-      color-mix(in oklab, var(--glow-comp) 18%, #ffffff) 48%,
-      transparent 80%),
-    radial-gradient(ellipse 78% 62% at 18% 118%,
-      color-mix(in oklab, var(--glow-warm) 38%, #ffffff) 0%,
-      color-mix(in oklab, var(--glow-warm) 16%, #ffffff) 50%,
-      transparent 82%),
-    radial-gradient(ellipse 72% 62% at 112% 112%, rgb(28 46 78 / 13%) 0%, transparent 72%);
-}
-
-/* 墨底同一套光，只是框要浅一档（.165 → .225）：浮片没了，整窗就是底，
-   太深的底会让光全被吃掉。右下保留一团黑，暗底才有方向。 */
-:root[data-layout="workspace"][data-atmosphere="on"][data-base="dark"]:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state)) {
-  --frame-base: oklch(from var(--accent) 0.225 calc(c * 0.1) h);
-  --material-workspace-field:
-    /* 暗底也要有一个「光源点」：近白核心收紧、提亮，左上角才读成发光体。
-       只在暗底这么做——纸底的白核已经由天光承担。 */
-    radial-gradient(ellipse 40% 34% at 4% -6%,
-      color-mix(in srgb, color-mix(in oklab, var(--glow-key) 45%, #ffffff) 34%, transparent) 0%,
-      color-mix(in srgb, color-mix(in oklab, var(--glow-key) 45%, #ffffff) 12%, transparent) 44%,
-      transparent 72%),
-    radial-gradient(ellipse 84% 66% at 6% -16%,
-      color-mix(in srgb, var(--glow-key) 62%, transparent) 0%,
-      color-mix(in srgb, var(--glow-key) 24%, transparent) 46%,
-      transparent 78%),
-    radial-gradient(ellipse 74% 64% at -10% 26%,
-      color-mix(in srgb, var(--glow-key) 32%, transparent) 0%, transparent 70%),
-    radial-gradient(ellipse 62% 58% at 106% 28%,
-      color-mix(in srgb, var(--glow-comp) 42%, transparent) 0%,
-      color-mix(in srgb, var(--glow-comp) 15%, transparent) 50%,
-      transparent 80%),
-    radial-gradient(ellipse 78% 62% at 26% 118%,
-      color-mix(in srgb, var(--glow-warm) 30%, transparent) 0%, transparent 76%),
-    radial-gradient(ellipse 74% 60% at 110% 112%, rgb(0 0 0 / 34%) 0%, transparent 68%);
-}
-
-/* 浮片在这时不该还在：留着一块实底面板，光就只能从四周漏进来，读起来是「面板染了色」。
-   顶沿护边也一起收掉——那条 12px 的 --bg-sheet 正是标题栏下面那道横接缝。 */
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state)) {
+html[data-window-material="mica"], html[data-window-material="mica"] body {
   background: transparent;
-  box-shadow: none;
-  transition: background-color 260ms ease, box-shadow 260ms ease;
 }
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state))
-  .workspace-main::before { display: none; }
-
-/* 空态本体跟着抬一档：图标坐到一枚真正的浮片上，标题回到页标题的字阶。 */
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state))
-  .empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state) {
-  animation: empty-moment-in 520ms cubic-bezier(.2, .7, .3, 1) backwards;
+html[data-window-material="mica"] .app-root.codex-layout:not(.auth-shell) {
+  background: transparent;
 }
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state))
-  .empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state) .empty-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 20px;
-  background: var(--bg-card);
-  border-color: var(--border-card);
-  color: var(--text-brand);
-  box-shadow: var(--shadow-sheet);
+html[data-window-material="solid"] .app-root.codex-layout:not(.auth-shell) {
+  background: #ebebea;
 }
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state))
-  .empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state) .empty-icon svg { width: 26px; height: 26px; }
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state))
-  .empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state) .empty-title {
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+html[data-theme="dark"][data-window-material="solid"] .app-root.codex-layout:not(.auth-shell) {
+  background: #141515;
 }
-:root[data-layout="workspace"][data-atmosphere="on"]
-  .workspace-surface:has(.empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state))
-  .empty-state:not(.rcard):not(.is-filter):not(.notes-empty-state):not(.mfa-empty-state):not(.module-empty-state) .empty-desc { color: var(--text-secondary); }
-
-@keyframes empty-moment-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+@media (forced-colors: active) {
+  html[data-window-material] .app-root.codex-layout.app-win,
+  .app-root.codex-layout .stage {
+    background: Canvas !important;
+    backdrop-filter: none !important;
+  }
 }

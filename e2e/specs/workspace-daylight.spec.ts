@@ -19,6 +19,7 @@ for (const theme of ['paper', 'ink']) {
     })
     const sheetColor = await page.locator('.workspace-surface').evaluate(element => getComputedStyle(element).backgroundColor)
     const reading = await fill()
+    const shell = await page.locator('.app-root').evaluate(element => getComputedStyle(element).backgroundImage)
     expect(reading.image, '阅读面不接窗框的柔光').toBe('none')
     expect(reading.color, '阅读面就是浮片底色').toBe(sheetColor)
     for (const enabled of [true, false, true]) {
@@ -30,7 +31,7 @@ for (const theme of ['paper', 'ink']) {
       await expect(page.locator('html')).not.toHaveClass(/theme-anim/)
       // 光只换窗框那一层，阅读面纹丝不动。
       const frame = await page.locator('.app-root').evaluate(element => getComputedStyle(element).backgroundImage)
-      expect(frame === 'none', `氛围${enabled ? '开' : '关'}时的窗框光场`).toBe(!enabled)
+      expect(frame).toBe(shell)
       const now = await fill()
       expect(now.image, `氛围${enabled ? '开' : '关'}时的阅读面光场`).toBe('none')
       expect(now.color, `氛围${enabled ? '开' : '关'}时的阅读面底色`).toBe(reading.color)
@@ -41,32 +42,18 @@ for (const theme of ['paper', 'ink']) {
   })
 }
 
-test('底色预览不随强调色或氛围变化，使用固定中性基准', async ({ page }) => {
+test('切换强调色时底色双卡的文字、尺寸和选中项保持一致', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 760 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await bootUnlocked(page, { settings: { theme: 'paper', accent: 'ink', background_atmosphere: 'false' } })
   const settings = await openSettings(page)
-  const previews = settings.locator('.theme-prev')
-  const state = () => previews.evaluateAll(elements => elements.map(element => {
-    const style = getComputedStyle(element)
-    return { image: style.backgroundImage, color: style.backgroundColor, accent: style.getPropertyValue('--accent'), tag: getComputedStyle(element.querySelector('.tp-row-tag')!).backgroundColor }
-  }))
-  const before = await state()
-  const pixels: Buffer[] = []
-  for (const preview of await previews.all()) pixels.push(await preview.screenshot({ animations: 'disabled' }))
+  const cards = settings.getByRole('group', { name: '底色' }).getByRole('button')
+  const sizes = () => cards.evaluateAll(elements => elements.map(element => [element.clientWidth, element.clientHeight]))
+  const before = await sizes()
   await settings.getByRole('radio', { name: '玫瑰', exact: true }).click()
   await expect(page.locator('html')).not.toHaveClass(/theme-anim/)
-  expect(await state(), '更换强调色后底色卡内容应保持不变').toEqual(before)
-  const control = settings.locator('.setting-item', { hasText: '背景氛围' })
-  await control.locator('label.switch').click()
-  await expect(control.getByRole('switch')).toBeChecked()
-  expect(await state(), '开启氛围后底色卡内容应保持不变').toEqual(before)
-  for (const [index, preview] of (await previews.all()).entries()) {
-    expect((await preview.screenshot({ animations: 'disabled' })).equals(pixels[index]), `底色卡 ${index} 的截图裁片保持不变`).toBe(true)
-  }
-  await expect(previews).toHaveCount(2)
-  for (const preview of await previews.all()) {
-    await expect(preview).toHaveAttribute('data-accent', 'graphite')
-    await expect(preview).toHaveAttribute('data-atmosphere', 'off')
-  }
+  await expect(cards.locator('.theme-chip-name')).toHaveText(['曜石深色', '瓷白浅色'])
+  await expect(cards.filter({ hasText: '瓷白浅色' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await sizes()).toEqual(before)
+  await expect(settings.getByRole('switch', { name: '背景氛围' })).toHaveCount(0)
 })

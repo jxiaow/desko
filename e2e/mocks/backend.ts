@@ -35,6 +35,7 @@ export interface E2EFileShortcutSeed {
   name: string
   path: string
   shortcut_type: 'file' | 'folder'
+  notes?: string
 }
 
 export interface E2EUrlPathSeed {
@@ -310,6 +311,7 @@ interface FileShortcutRecord {
   name: string
   path: string
   shortcut_type: 'file' | 'folder'
+  notes?: string
   created_at: number
 }
 
@@ -647,7 +649,7 @@ export interface E2EBridge {
 
 const DEFAULT_MASTER_PASSWORD = 'e2e-master-123'
 // 与 src-tauri/src/commands/settings.rs 的 ALLOWED_KEYS 保持一致
-const SETTINGS_ALLOWED_KEYS = ['auto_lock_timeout', 'lock_on_close', 'lock_on_system_lock', 'theme', 'accent', 'background_atmosphere', 'note_paste_cleanup', 'sidebar_collapsed', 'workspace_directory_open', 'workspace_directory_pinned', 'auto_backup_interval', 'auto_backup_realtime', 'keep_remote', 'terminal', 'notes_enabled', 'entries_enabled', 'files_enabled', 'mfa_enabled', 'fileshare_enabled', 'tunnel_enabled', 'codex_enabled', 'bypass_enabled', 'codex_quota_auto_refresh_minutes', 'codex_quota_alert_threshold', 'codex_hud_enabled', 'codex_hud_skin', 'codex_hud_ambient', 'codex_hud_pinned']
+const SETTINGS_ALLOWED_KEYS = ['auto_lock_timeout', 'lock_on_close', 'lock_on_system_lock', 'theme', 'accent', 'background_atmosphere', 'window_material', 'note_paste_cleanup', 'sidebar_collapsed', 'workspace_directory_open', 'workspace_directory_pinned', 'auto_backup_interval', 'auto_backup_realtime', 'keep_remote', 'terminal', 'notes_enabled', 'entries_enabled', 'files_enabled', 'mfa_enabled', 'fileshare_enabled', 'tunnel_enabled', 'codex_enabled', 'bypass_enabled', 'codex_quota_auto_refresh_minutes', 'codex_quota_alert_threshold', 'codex_hud_enabled', 'codex_hud_skin', 'codex_hud_ambient', 'codex_hud_pinned']
 
 /** 与 Rust 端 backup::LOCAL_FLOOR 对齐：传上云的包本地只留这么几份兜底 */
 const LOCAL_FLOOR = 3
@@ -1091,6 +1093,7 @@ class MockBackend {
         name: f.name,
         path: f.path,
         shortcut_type: f.shortcut_type,
+        notes: f.notes,
         created_at: now - (config.fileShortcuts!.length - i) * 1000,
       })
     })
@@ -2295,8 +2298,7 @@ class MockBackend {
       this.requireUnlocked()
       const note = this.findNote(id)
       if (!note.encrypted) throw '这条小记没有加密'
-      if (!this.noteOpen) throw '请先输入小记口令'
-      this.noteUnlocked.add(id)
+      if (!this.noteUnlocked.has(id)) throw '小记未解锁'
       return note.cipher
     },
 
@@ -2381,7 +2383,7 @@ class MockBackend {
         file_name: fileName,
         file_path: fileName,
         file_size: 0,
-        mime_type: 'image/png',
+        mime_type: mimeOf(fileName),
         created_at: Date.now(),
       }
     },
@@ -2663,18 +2665,20 @@ class MockBackend {
         name: input.name,
         path: input.path,
         shortcut_type: input.shortcut_type,
+        notes: input.notes,
         created_at: Date.now(),
       }
       this.state.fileShortcuts.push(rec)
       return { ...rec }
     },
 
-    update_file_shortcut: ({ id, name, path, shortcutType }) => {
+    update_file_shortcut: ({ id, name, path, shortcutType, notes }) => {
       this.requireUnlocked()
       const rec = this.findShortcut(id)
       if (name !== undefined && name !== null) rec.name = name
       if (path !== undefined && path !== null) rec.path = path
       if (shortcutType !== undefined && shortcutType !== null) rec.shortcut_type = shortcutType
+      if (notes !== undefined && notes !== null) rec.notes = notes
     },
 
     delete_file_shortcut: ({ id }) => {
@@ -2684,6 +2688,10 @@ class MockBackend {
 
     open_file: ({ path }) => {
       // 真实实现调用 OS open；mock 仅记录（已由 invoke 统一记录）
+      void path
+    },
+
+    reveal_file_shortcut: ({ path }) => {
       void path
     },
 

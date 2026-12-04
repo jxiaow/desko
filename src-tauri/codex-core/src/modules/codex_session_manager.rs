@@ -2065,15 +2065,6 @@ pub fn restore_sessions_from_trash_across_instances(
     })
 }
 
-/// 打开这条会话 rollout 文件所在的官方目录。
-pub fn resolve_session_location_dir(session_id: String) -> Result<PathBuf, String> {
-    let rollout_path = resolve_session_rollout_path(session_id)?;
-    rollout_path
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| format!("无法解析会话文件所在目录: {}", rollout_path.display()))
-}
-
 /// 定位这条会话的 rollout JSONL。
 pub fn resolve_session_rollout_path(session_id: String) -> Result<PathBuf, String> {
     let session_id = session_id.trim().to_string();

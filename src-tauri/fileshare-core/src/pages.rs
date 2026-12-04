@@ -1,45 +1,22 @@
-//! 网页渲染：内嵌模板 + 占位符替换。所有动态值在这里统一过 HTML 转义，
-//! 调用方传原文。外观不手写：颜色由生成的 tokens.css 出，哪一套由主题戳（config::ThemeStamp）定，
-//! 图标由生成的 icons.rs 出，模板只写 `%%I:名字:尺寸%%`。
+//! 渲染独立传输网页，并统一转义要插入模板的动态值。
 
 use crate::config::ThemeStamp;
-use crate::files::file_type_icon;
 use crate::http_util::{html_escape, url_encode};
 use crate::icons::icon;
 
 const HOME: &str = include_str!("templates/home.html");
 const LOGIN: &str = include_str!("templates/login.html");
-/// App 令牌的逐字副本（scripts/gen-fileshare-assets.mjs 生成）。页面只写 var()，
-/// 色板不在模板里重复第二份，改主题只需重跑生成脚本。
 const TOKENS: &str = include_str!("templates/tokens.css");
+const CHROME: &str = include_str!("templates/chrome.css");
+const APPEARANCE: &str = include_str!("templates/appearance.js");
 
 pub const PARTIAL_SEP: &str = "\n---PARTIAL---\n";
 
 const SLOT_MARK: &str = "%%I:";
 
-/// `<html>` 上的外观属性。data-layout 钉死 workspace：tokens.css 整份按这一档复制，
-/// 挂成 classic 就没有画布对。四值取自 ThemeStamp 的词表字面量，里面不可能出现引号，
-/// 所以这里不走 html_escape。
-pub fn html_attrs(stamp: &ThemeStamp) -> String {
-    format!(
-        r#"data-layout="workspace" data-theme="{}" data-base="{}" data-accent="{}" data-atmosphere="{}""#,
-        stamp.theme, stamp.base, stamp.accent, stamp.atmosphere
-    )
-}
-
-/// 11 档类型 → Solar 图标名。pdf/doc/sheet/deck 共用字面形，分档靠 `--ft-*` 颜色，
-/// 与 App 的文件页同一套读法。
-fn bucket_glyph(bucket: &str) -> &'static str {
-    match bucket {
-        "img" => "image",
-        "arch" => "archive",
-        "code" => "code",
-        "mark" => "bulletlist",
-        "vid" => "video",
-        "audio" => "audio",
-        "unk" => "file",
-        _ => "doc",
-    }
+fn html_attrs(stamp: &ThemeStamp) -> String {
+    let theme = if stamp.base == "dark" { "dark" } else { "light" };
+    format!(r#"data-theme="{theme}""#)
 }
 
 /// 把模板里的 `%%I:名字:尺寸%%` 换成现成 SVG。必须在填数据之前跑，
@@ -69,16 +46,6 @@ fn fill_icons(html: &str) -> String {
     out
 }
 
-/// "2026-09-29 10:56:21" → "09-29 10:56"；格式不符原样返回
-fn short_modified(m: &str) -> &str {
-    let b = m.as_bytes();
-    if b.len() >= 16 && b[4] == b'-' && b[7] == b'-' && b[10] == b' ' && b[13] == b':' {
-        &m[5..16]
-    } else {
-        m
-    }
-}
-
 fn split_segs(path: &str) -> Vec<&str> {
     path.split(|c: char| c == '/' || c == '\\')
         .filter(|s| !s.is_empty())
@@ -99,15 +66,6 @@ fn path_tail(path: &str) -> String {
 /// 末段名字，给「落点 docs」这种短提示用
 fn path_name(path: &str) -> String {
     split_segs(path).pop().map(str::to_string).unwrap_or_default()
-}
-
-/// 宽列形态下的目录列：只给末段，前缀一个省略号表示「上面还有」。
-/// 两行堆叠的窄形态用 `path_tail`，两者在 CSS 里互斥，不会同时出现。
-fn dir_leaf(path: &str) -> String {
-    match split_segs(path).pop() {
-        Some(last) => format!("…/{}", last),
-        None => String::new(),
-    }
 }
 
 /// `<script>` 里的字符串字面量：除了引号反斜杠，`< > &` 一律转 \u，
@@ -150,47 +108,45 @@ pub struct RowData {
 
 pub fn render_rows(rows: &[RowData], search: &str) -> String {
     if rows.is_empty() {
-        let (title, desc) = if search.is_empty() {
-            (
-                "共享目录里还没有文件".to_string(),
-                "点右上「上传」把文件投过来，或直接拖进这一页".to_string(),
-            )
+        let text = if search.is_empty() {
+            "共享目录里还没有文件".to_string()
         } else {
-            (
-                format!("没有文件名含「{}」的文件", html_escape(search)),
-                "换个关键词，或清空搜索看全部".to_string(),
-            )
+            format!("没有文件名含「{}」的文件", html_escape(search))
         };
-        return format!(
-            r#"<div class="empty">
-  <div class="empty-tile">{glyph}</div>
-  <b class="empty-t">{title}</b>
-  <span class="empty-d">{desc}</span>
-</div>"#,
-            glyph = icon("searchEmpty", 20),
-            title = title,
-            desc = desc,
-        );
+        return format!(r#"<p class="empty">{text}</p>"#);
     }
     rows.iter()
         .map(|r| {
-            let bucket = file_type_icon(&r.name);
             format!(
-                r#"<a class="frow" href="{href}" title="{full}"><span class="tile {bucket}">{glyph}</span><span class="fmain"><div class="fname">{name}</div><div class="fpath mono">{tail}</div></span><span class="fdir mono">{leaf}</span><span class="fsize mono">{size}</span><span class="fdate mono">{modified}</span><span class="dl">{dl}</span></a>"#,
-                href = html_escape(&download_href(r.share_index, &r.name)),
-                full = html_escape(&r.share_dir),
-                bucket = bucket,
-                glyph = icon(bucket_glyph(&bucket), 18),
+                r#"<div class="t-row frow"><span class="fmain">{avatar}<span class="fname" title="{name}">{name}</span></span><span class="fdir mono" title="{full}">{tail}</span><span class="fsize mono">{size}</span><a class="btn btn-primary row-action" href="{href}" download aria-label="下载 {name}">下载</a></div>"#,
+                avatar = file_avatar(&r.name),
                 name = html_escape(&r.name),
+                full = html_escape(&r.share_dir),
                 tail = html_escape(&path_tail(&r.share_dir)),
-                leaf = html_escape(&dir_leaf(&r.share_dir)),
                 size = html_escape(&r.size),
-                modified = html_escape(short_modified(&r.modified)),
-                dl = icon("download", 14),
+                href = html_escape(&download_href(r.share_index, &r.name)),
             )
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn render_directory_filters(dirs: &[String], counts: &[usize], selected: Option<usize>) -> String {
+    let all_count: usize = counts.iter().sum();
+    let all_selected = selected.is_none();
+    let mut html = format!(
+        r#"<button class="chip" type="button" data-directory="" aria-pressed="{all_selected}">全部目录 <span class="mono">{all_count}</span></button>"#
+    );
+    for (idx, dir) in dirs.iter().enumerate() {
+        let count = counts.get(idx).copied().unwrap_or(0);
+        let pressed = selected == Some(idx);
+        html.push_str(&format!(
+            r#"<button class="chip" type="button" data-directory="{idx}" aria-pressed="{pressed}" title="{full}"><span class="directory-label mono">{tail}</span><span class="mono">{count}</span></button>"#,
+            full = html_escape(dir),
+            tail = html_escape(&path_tail(dir)),
+        ));
+    }
+    html
 }
 
 /// 滚动续加哨兵行：还有下一页时挂在列表尾部，data-page 即下一页号；没有则空串
@@ -245,39 +201,49 @@ const WEB_STREAM_LIMIT: usize = 40;
 fn render_message(entry: &crate::messages::Message, share_dirs: &[std::path::PathBuf]) -> String {
     let mine = entry.dir == crate::messages::DIR_WEB;
     let side = if mine { "me" } else { "peer" };
-    let who = if mine { "我发出" } else { "电脑发来" };
+    let who = if mine { "本机上传" } else { "电脑发出" };
+    let direction = if mine { "chip mdir" } else { "chip mdir active" };
     let time = html_escape(&entry.time());
     let id = html_escape(&entry.id);
-    let (kind, body, actions) = if entry.is_file() {
+    let size = if entry.is_file() { entry.size } else { entry.text.len() as u64 };
+    let size = crate::messages::short_size(size);
+    let (kind, avatar, body, actions) = if entry.is_file() {
         let index = entry.share_index(share_dirs);
         let download = match index.filter(|&i| share_dirs[i].join(&entry.name).is_file()) {
             Some(i) => format!(
-                r#"<a class="mget" href="{}" download>下载</a>"#,
+                r#"<a class="btn btn-primary row-action" href="{}" download>下载</a>"#,
                 html_escape(&download_href(i, &entry.name))
             ),
             None => r#"<span class="mgone">已不在共享目录</span>"#.to_string(),
         };
         let body = format!(
-            r#"<div class="mfile"><span class="mname" title="{name}">{name}</span><span class="mfile-info mono">{kind} · {size}</span></div>"#,
-            kind = html_escape(&file_ext(&entry.name)),
+            r#"<span class="mname" title="{name}">{name}</span>"#,
             name = html_escape(&entry.name),
-            size = html_escape(&crate::messages::short_size(entry.size)),
         );
-        let actions = format!(
-            r#"{download}<button class="mact" type="button" data-del="1" title="删除记录，共享目录里的文件会保留">删除</button>"#
-        );
-        ("file", body, actions)
+        ("file", file_avatar(&entry.name), body, download)
     } else {
-        let body = format!(
-            r#"<p class="mtext">{content}</p><button class="mmore" type="button" hidden>展开全文</button>"#,
-            content = html_escape(&entry.text),
-        );
-        let actions = r#"<button class="mact" type="button" data-copy="1">复制</button><button class="mact" type="button" data-del="1" title="删除这条传输记录">删除</button>"#;
-        ("text", body, actions.to_string())
+        (
+            "text",
+            r#"<span class="avatar" aria-hidden="true">TXT</span>"#.to_string(),
+            format!(r#"<p class="mtext mono">{}</p>"#, html_escape(&entry.text)),
+            r#"<button class="btn btn-ghost row-action mact" type="button" data-copy="1">复制</button>"#.to_string(),
+        )
     };
+    let expand = if kind == "text" {
+        r#"<button class="mmore" type="button" hidden>展开全文</button>"#
+    } else {
+        ""
+    };
+    let delete = icon("x", 14);
     format!(
-        r#"<article class="msg" data-dir="{side}" data-kind="{kind}" data-id="{id}"><div class="mmeta"><span class="mdir">{who}</span><span class="mono">{time}</span></div><div class="mcontent">{body}</div><div class="mactions">{actions}</div></article>"#
+        r#"<article class="msg" data-dir="{side}" data-kind="{kind}" data-id="{id}">{avatar}<div class="mcontent"><div class="mline">{body}<span class="{direction}">{who}</span></div>{expand}<div class="mmeta mono">{size} · {time}</div></div><div class="mactions">{actions}<button class="btn mact record-delete" type="button" data-del="1" aria-label="删除记录" title="删除传输记录">{delete}</button></div></article>"#
     )
+}
+
+fn file_avatar(name: &str) -> String {
+    let ext = file_ext(name);
+    let tint = if ext == "MSI" { " accent" } else { "" };
+    format!(r#"<span class="avatar{tint}" aria-hidden="true">{}</span>"#, html_escape(&ext))
 }
 
 /// 记录中的文件类型取扩展名，没有扩展名时显示「文件」。
@@ -310,10 +276,21 @@ pub fn render_stream(entries: &[crate::messages::Message], share_dirs: &[std::pa
 }
 
 fn replace_all(source: &str, pairs: &[(&str, String)]) -> String {
-    let mut out = source.to_string();
-    for (key, value) in pairs {
-        out = out.replace(key, value);
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find("%%") {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        // 只从模板取占位符。插入的值已按上下文转义，不再参与展开。
+        if let Some((key, value)) = pairs.iter().find(|(key, _)| rest.starts_with(*key)) {
+            out.push_str(value);
+            rest = &rest[key.len()..];
+        } else {
+            out.push_str("%%");
+            rest = &rest[2..];
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -328,6 +305,10 @@ pub struct HomePage<'a> {
     pub stream_count: usize,
     pub share_index: usize,
     pub share_dirs: &'a [String],
+    pub selected_dir: Option<usize>,
+    pub lock_available: bool,
+    pub public: bool,
+    pub read_only: bool,
     pub dir_counts: &'a [usize],
 }
 
@@ -337,7 +318,7 @@ pub fn home_page(ctx: &HomePage) -> String {
     let upload_name = if no_dir { "（未设置）".to_string() } else { path_name(&upload_full) };
     let upload_tail = if no_dir { "还没有共享目录".to_string() } else { path_tail(&upload_full) };
     let upload_hint = if no_dir {
-        "还没有共享目录，先点齿轮添加".to_string()
+        "还没有共享目录，请先设置共享目录".to_string()
     } else if ctx.share_dirs.len() > 1 {
         format!("{} 个目录可读 · 只有第一个收文件", ctx.share_dirs.len())
     } else {
@@ -349,6 +330,8 @@ pub fn home_page(ctx: &HomePage) -> String {
         &[
             ("%%HTML_ATTRS%%", html_attrs(ctx.stamp)),
             ("%%TOKENS%%", TOKENS.to_string()),
+            ("%%CHROME%%", CHROME.to_string()),
+            ("%%APPEARANCE%%", APPEARANCE.to_string()),
             (
                 "%%TOAST%%",
                 match ctx.toast {
@@ -358,32 +341,55 @@ pub fn home_page(ctx: &HomePage) -> String {
             ),
             ("%%SEARCH_Q%%", html_escape(ctx.search_q)),
             ("%%COUNT%%", html_escape(&ctx.count_text)),
+            ("%%TOTAL_FILES%%", ctx.dir_counts.iter().sum::<usize>().to_string()),
             ("%%ROWS%%", ctx.rows_html.clone()),
             ("%%STREAM%%", ctx.stream.clone()),
             ("%%STREAM_COUNT%%", ctx.stream_count.to_string()),
             ("%%SHARE_INDEX%%", ctx.share_index.to_string()),
             ("%%DIR_COUNT%%", ctx.share_dirs.len().to_string()),
-            ("%%DIR_ROWS%%", render_dir_rows(ctx.share_dirs, ctx.dir_counts)),
-            ("%%DIRS_TEXTAREA%%", html_escape(&ctx.share_dirs.join("\n"))),
-            ("%%UPLOAD_DIR_NAME%%", html_escape(&upload_name)),
+            ("%%DIR_FILTERS%%", render_directory_filters(ctx.share_dirs, ctx.dir_counts, ctx.selected_dir)),
+            ("%%LOCK_HIDDEN%%", if ctx.lock_available { String::new() } else { "hidden".to_string() }),
+            ("%%PUBLIC_HIDDEN%%", hidden(ctx.public)),
+            ("%%READ_ONLY_ATTR%%", if ctx.read_only { "data-read-only".to_string() } else { String::new() }),
+            ("%%READ_ONLY_HIDDEN%%", hidden(ctx.read_only)),
+            ("%%DIR_ROWS%%", if ctx.public { String::new() } else { render_dir_rows(ctx.share_dirs, ctx.dir_counts) }),
+            ("%%DIRS_TEXTAREA%%", if ctx.public { String::new() } else { html_escape(&ctx.share_dirs.join("\n")) }),
             ("%%UPLOAD_DIR_TAIL%%", html_escape(&upload_tail)),
             ("%%UPLOAD_HINT%%", html_escape(&upload_hint)),
             ("%%UPLOAD_NAME_JSON%%", js_str(&upload_name)),
-            ("%%UPLOAD_FULL_JSON%%", js_str(&upload_full)),
         ],
     )
+}
+
+fn hidden(hide: bool) -> String {
+    if hide { "hidden".to_string() } else { String::new() }
 }
 
 pub fn partial_response(count_text: &str, rows_html: &str) -> String {
     format!("{}{}{}", count_text, PARTIAL_SEP, rows_html)
 }
 
-pub fn login_page(err: Option<&str>, next: &str, stamp: &ThemeStamp) -> String {
+pub struct LoginContext<'a> {
+    pub stamp: &'a ThemeStamp,
+    pub upload_dir: Option<&'a std::path::Path>,
+    pub public: bool,
+}
+
+pub fn login_page(err: Option<&str>, next: &str, ctx: &LoginContext) -> String {
+    let connection = if ctx.public {
+        "远端连接".to_string()
+    } else {
+        let destination = ctx.upload_dir.map(|dir| path_tail(&dir.to_string_lossy()));
+        let destination = destination.as_deref().filter(|s| !s.is_empty()).unwrap_or("未设置");
+        format!("接收目录：{} · 局域网直连", html_escape(destination))
+    };
     replace_all(
         &fill_icons(LOGIN),
         &[
-            ("%%HTML_ATTRS%%", html_attrs(stamp)),
+            ("%%HTML_ATTRS%%", html_attrs(ctx.stamp)),
             ("%%TOKENS%%", TOKENS.to_string()),
+            ("%%CHROME%%", CHROME.to_string()),
+            ("%%APPEARANCE%%", APPEARANCE.to_string()),
             (
                 "%%ERROR%%",
                 match err {
@@ -392,6 +398,7 @@ pub fn login_page(err: Option<&str>, next: &str, stamp: &ThemeStamp) -> String {
                 },
             ),
             ("%%NEXT%%", html_escape(next)),
+            ("%%CONNECTION%%", connection),
         ],
     )
 }
@@ -411,14 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn short_modified_trims_year_and_seconds() {
-        assert_eq!(short_modified("2026-09-29 10:56:21"), "09-29 10:56");
-        assert_eq!(short_modified("bad"), "bad");
-        // 分隔位不对就不猜格式，原样给出，免得把日期改错
-        assert_eq!(short_modified("2026-09-29T10:56:21"), "2026-09-29T10:56:21");
-    }
-
-    #[test]
     fn tail_and_name_follow_the_app_rules() {
         assert_eq!(path_tail(r"D:\share\docs"), r"…/share/docs");
         assert_eq!(path_tail("/home/u/music"), "…/u/music");
@@ -426,9 +425,6 @@ mod tests {
         assert_eq!(path_tail(""), "");
         assert_eq!(path_name(r"D:\share\docs"), "docs");
         assert_eq!(path_name("photos/"), "photos");
-        assert_eq!(dir_leaf(r"D:\share\docs"), "…/docs");
-        assert_eq!(dir_leaf("/home/u/music"), "…/music");
-        assert_eq!(dir_leaf(""), "");
     }
 
     #[test]
@@ -450,34 +446,23 @@ mod tests {
         let html = render_rows(&rows, "");
         assert!(!html.contains("<img src=x"));
         assert!(html.contains("&lt;img"));
-        // title 给全路径，.fpath 只给尾两段（两段就够短，不加省略号）
+        // title 给全路径，目录列给尾两段。
         assert!(html.contains(r#"title="C:\a&amp;b""#));
         assert!(html.contains("C:/a&amp;b"));
-        // 宽列形态的 .fdir 只给末段：两形态靠 CSS 互斥，DOM 里同时挂着
-        assert!(html.contains(r#"<span class="fdir mono">…/a&amp;b</span>"#));
-        // href 里文件名走 url_encode 再 HTML 转义，双保险
         assert!(html.contains("name=%3Cimg"));
-        assert!(html.contains("01-01 00:00"));
-        assert!(html.contains(r#"class="tile mark""#));
+        assert!(html.contains(r#"class="avatar" aria-hidden="true">TXT</span>"#));
     }
 
     #[test]
-    fn every_bucket_gets_a_real_glyph() {
-        for name in ["x.pdf", "x.docx", "x.xlsx", "x.pptx", "x.7z", "x.rs", "x.md", "x.jpg", "x.mkv", "x.mp3", "x.bin"] {
-            let html = render_rows(&[row(name, "D:\\s")], "");
-            assert!(html.contains(r#"<svg width="18" height="18""#), "{name}");
-        }
+    fn rows_show_extension_badges() {
+        let html = render_rows(&[row("release.msi", "D:/share"), row("README", "D:/share")], "");
+        assert!(html.contains(r#"class="avatar accent" aria-hidden="true">MSI</span>"#));
+        assert!(html.contains(r#"class="avatar" aria-hidden="true">文件</span>"#));
     }
 
     #[test]
     fn empty_rows_render_empty_state() {
-        let html = render_rows(&[], "");
-        assert!(html.contains("empty-t"));
-        assert!(html.contains("共享目录里还没有文件"));
-        assert!(html.contains(r#"width="20""#), "空态用 searchEmpty 字面形");
-        // 上传是弹窗不是页签，空态只能把话递给页条那颗钮
-        assert!(html.contains("点右上「上传」"), "{html}");
-        assert!(!html.contains("页签"), "{html}");
+        assert!(render_rows(&[], "").contains(r#"<p class="empty">共享目录里还没有文件</p>"#));
     }
 
     #[test]
@@ -509,11 +494,8 @@ mod tests {
     fn html_attrs_puts_the_stamp_on_the_root() {
         let stamp = ThemeStamp::normalize("ink", "dark", "teal", "on");
         let attrs = html_attrs(&stamp);
-        assert!(attrs.contains(r#"data-layout="workspace""#), "{attrs}");
-        assert!(attrs.contains(r#"data-theme="ink""#), "{attrs}");
-        assert!(attrs.contains(r#"data-base="dark""#), "{attrs}");
-        assert!(attrs.contains(r#"data-accent="teal""#), "{attrs}");
-        assert!(attrs.contains(r#"data-atmosphere="on""#), "{attrs}");
+        assert_eq!(attrs, r#"data-theme="dark""#);
+        assert_eq!(html_attrs(&ThemeStamp::default()), r#"data-theme="light""#);
     }
 
     #[test]
@@ -548,8 +530,8 @@ mod tests {
         let html = render_stream(&entries, &[]);
         assert!(html.contains(r#"data-dir="me""#), "{html}");
         assert!(html.contains(r#"data-dir="peer""#), "{html}");
-        assert!(html.contains(r#"<span class="mdir">我发出</span>"#));
-        assert!(html.contains(r#"<span class="mdir">电脑发来</span>"#));
+        assert!(html.contains(r#"<span class="chip mdir">本机上传</span>"#));
+        assert!(html.contains(r#"<span class="chip mdir active">电脑发出</span>"#));
         assert!(!html.contains(r#"class="bubble""#));
         // 全文进 DOM 且过转义：复制靠 textContent，XSS 不能从这儿进
         assert!(html.contains("&lt;b&gt;x&lt;/b&gt;"));
@@ -578,7 +560,7 @@ mod tests {
         };
         let html = render_stream(&[make("报告.pdf")], &[dir.clone()]);
         // 文件类型和大小与文件名同排，下载指向共享目录里的文件。
-        assert!(html.contains("PDF · 2.4 MB"), "{html}");
+        assert!(html.contains(">PDF</span>") && html.contains("2.4 MB ·"), "{html}");
         assert!(html.contains("/download?share=0&amp;name="), "{html}");
         assert!(html.contains(r#"data-kind="file""#), "{html}");
         // 文件消息没有"复制"（复制的是一串名字，没意义）
@@ -626,6 +608,12 @@ mod tests {
     }
 
     #[test]
+    fn template_values_are_inserted_literally() {
+        let pairs = [("%%FIRST%%", "%%SECOND%%".to_string()), ("%%SECOND%%", "value".to_string())];
+        assert_eq!(replace_all("%%FIRST%%, %%SECOND%%, %%FIRST%%", &pairs), "%%SECOND%%, value, %%SECOND%%");
+    }
+
+    #[test]
     fn home_page_replaces_all_placeholders() {
         let dirs = vec![r"D:\sh<>&a".to_string(), r"D:\photos".to_string()];
         let counts = [3usize, 128usize];
@@ -641,27 +629,33 @@ mod tests {
             share_index: 0,
             share_dirs: &dirs,
             dir_counts: &counts,
+            selected_dir: Some(1),
+            lock_available: true,
+            public: false,
+            read_only: false,
         });
         assert!(!html.contains("%%"), "首页留了没填的槽");
         // 模板里的槽位真挂在 <html> 上，否则整套令牌都不会被激活
-        assert!(html.contains(r#"<html lang="zh-CN" data-layout="workspace""#), "{html}");
+        assert!(html.contains(r#"<html lang="zh-CN" data-theme="light""#), "{html}");
         // 令牌随页面下发，网页不再自带色板
-        assert!(html.contains("--ft-pdf"), "tokens.css 没注入");
+        assert!(html.contains("--stage-bg: #12141a"), "tokens.css 没注入");
         assert!(html.contains(&html_attrs(&stamp)));
         assert!(html.contains("上传完成"));
         assert!(html.contains("SHARE_INDEX = 0;"));
         assert!(html.contains("3 个文件"));
-        assert!(html.contains("· 2 个目录"));
         // 设置弹窗随首页渲染，目录里的特殊字符一律转义
         assert!(html.contains(r"D:\sh&lt;&gt;&amp;a"));
-        assert!(html.contains(r#""D:\\sh\u003C\u003E\u0026a""#), "落点全路径进 JS 要过两道");
-        assert!(html.contains("落到 D:/sh&lt;&gt;&amp;a"), "上传弹窗头部的落点短路径");
+        assert!(html.contains("· D:/sh&lt;&gt;&amp;a"), "上传弹窗头部的落点短路径");
         assert!(html.contains("2 个目录可读 · 只有第一个收文件"), "弹窗底栏的空闲提示");
-        // 发送区只有一个文件入口，并且在浏览内容上方常驻。
+        // 发送卡在记录流前，方向筛选位于记录标题旁。
         let composer = html.find(r#"id="text-form""#).unwrap();
         let upload = html.find(r#"id="btn-upload""#).unwrap();
         let history = html.find(r#"id="history-block""#).unwrap();
-        assert!(composer < upload && upload < history);
+        let directions = html.find(r#"class="seg history-directions""#).unwrap();
+        assert!(composer < upload && upload < history && history < directions);
+        assert!(html.contains(r#"data-directory="1" aria-pressed="true""#));
+        assert!(html.contains(r#"action="/logout" >"#));
+        assert!(html.contains("textForm.hidden = readOnly || open;"));
         assert_eq!(html.matches(r#"id="btn-upload""#).count(), 1);
         assert!(html.contains(r#"aria-pressed="false" aria-controls="files-block""#));
         assert!(html.contains(r#"<span class="badge ok">上传落点</span>"#));
@@ -682,31 +676,41 @@ mod tests {
             share_index: 0,
             share_dirs: &[],
             dir_counts: &[],
+            selected_dir: None,
+            lock_available: false,
+            public: false,
+            read_only: false,
         });
         assert!(!html.contains("%%"));
         assert!(html.contains("var UPLOAD_NAME = \"（未设置）\";"), "{html}");
-        assert!(html.contains(r#"var UPLOAD_FULL = """#));
         assert!(html.contains("还没有共享目录，在下方填路径后保存"));
-        assert!(html.contains(r#"<span class="st" id="up-st">还没有共享目录，先点齿轮添加</span>"#), "{html}");
+        assert!(html.contains(r#"<span class="st" id="up-st">还没有共享目录，请先设置共享目录</span>"#), "{html}");
     }
 
     #[test]
-    fn login_page_sanitizes_next() {
-        let html = login_page(Some("口令不正确"), r#"/"onmouseover="x"#, &ThemeStamp::default());
+    fn login_page_escapes_next_and_destination() {
+        let ctx = LoginContext {
+            stamp: &ThemeStamp::default(),
+            upload_dir: Some(std::path::Path::new("Downloads/Desko<&>")),
+            public: false,
+        };
+        let html = login_page(Some("口令不正确"), r#"/"onmouseover="x"#, &ctx);
+        assert!(html.contains("Downloads/Desko&lt;&amp;&gt; · 局域网直连"));
         assert!(html.contains("口令不正确"));
         // 引号被转义，next 参数无法闭合属性
         assert!(!html.contains(r#"value="/""#));
         assert!(html.contains("&quot;"));
         assert!(!html.contains("%%"), "登录页留了没填的槽");
-        assert!(html.contains("--ft-pdf"), "令牌没注入");
+        assert!(html.contains("--stage-bg: #12141a"), "令牌没注入");
         // 显隐两颗眼都在，JS 只切 class
         assert!(html.contains(r#"class="on"><svg"#) && html.contains(r#"class="off"><svg"#));
     }
 
     #[test]
     fn login_page_keeps_the_error_slot_when_absent() {
-        let html = login_page(None, "/", &ThemeStamp::default());
-        // 槽固定 20px：没有报错也留着，卡片不跳动
-        assert!(html.contains(r#"<div class="err-slot"></div>"#), "{html}");
+        let ctx = LoginContext { stamp: &ThemeStamp::default(), upload_dir: None, public: false };
+        let html = login_page(None, "/", &ctx);
+        // 错误容器一直存在，空内容不增加表单高度。
+        assert!(html.contains(r#"<div class="err-slot" role="alert"></div>"#), "{html}");
     }
 }

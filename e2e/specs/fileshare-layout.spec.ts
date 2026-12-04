@@ -35,7 +35,7 @@ for (const theme of ['paper', 'ink']) {
     expect(await long.evaluate(el => getComputedStyle(el).webkitLineClamp)).toBe('3')
     // 文件卡：App 侧是「定位」，点它才碰资源管理器
     await expect(page.locator('.msg[data-dir="me"][data-kind="file"] .mget')).toHaveText('定位')
-    await expect(page.locator('.msg[data-dir="peer"][data-kind="file"] .mic')).toHaveText('JPG')
+    await expect(page.locator('.msg[data-dir="peer"][data-kind="file"] .mic')).toHaveAttribute('title', 'JPG')
     // 拍一张从第一条开始的：纸/墨两档的往来长什么样。
     // 窗口临时抬高，四段往来才落在同一屏（默认窗 1040×670 的卡高只够露两条）
     await page.setViewportSize({ width: 1180, height: 940 })
@@ -47,11 +47,12 @@ for (const theme of ['paper', 'ink']) {
     await page.getByRole('button', { name: '展开全文', exact: true }).click()
     await expect(page.locator('.msg[data-kind="text"] .mtext.clamp')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '收起', exact: true })).toBeVisible()
-    const directions = page.getByRole('group', { name: '筛选传输方向' })
+    const toolbar = page.locator('.stage-bar').filter({ has: page.getByRole('heading', { name: '局域网传输' }) })
+    const directions = toolbar.getByRole('group', { name: '筛选传输方向' })
     await directions.getByRole('button', { name: '收到', exact: true }).click()
     await expect(page.locator('.msg')).toHaveCount(2)
     await expect(page.locator('.msg[data-dir="me"]')).toHaveCount(0)
-    const search = page.getByRole('button', { name: '搜索传输记录' })
+    const search = toolbar.getByRole('button', { name: '搜索传输记录' })
     await search.click()
     const query = page.getByRole('searchbox', { name: '按文件名或文字内容搜索' })
     await expect(query).toBeFocused()
@@ -76,7 +77,7 @@ for (const theme of ['paper', 'ink']) {
       await expect(page.locator('#lan-target')).toContainText('shared')
       await expect(page.locator('#workspace-page-toolbar .service-toggle')).toHaveCount(0)
       await expect(page.locator('.chat-head .service-toggle')).toBeVisible()
-      await expect(page.locator('.chat-head .manage-btn')).toBeVisible()
+      await expect(page.locator('#workspace-page-toolbar').getByRole('button', { name: '共享设置', exact: true })).toBeVisible()
       // 空流先给一句话，而不是一个 168px 的空井
       await expect(page.locator('.stream-empty')).toBeVisible()
 
@@ -91,7 +92,7 @@ for (const theme of ['paper', 'ink']) {
       expect(Math.abs(workspaceBox.y + workspaceBox.height - (pageBox.y + pageBox.height))).toBeLessThanOrEqual(24)
 
       await expect.poll(() => e2e.hasListener(page, 'tauri://drag-drop')).toBe(true)
-      const longName = '产品设计与开发交付文档'.repeat(8) + '.pdf'
+      const longName = '产品设计与开发交付文档'.repeat(12) + '.pdf'
       let firstWorkspaceHeight = 0
       for (const [start, end] of [[0, 40], [40, 100]]) {
         const names = Array.from({ length: end - start }, (_, index) => start + index === 0 ? longName : `交付文档-${String(start + index + 1).padStart(3, '0')}.pdf`)
@@ -193,7 +194,7 @@ test('对话布局 Web 390px：换投递目标、传文件与在设置里添加�
   expect(await page.evaluate(() => (window as any).__E2E__.snapshot().fileshare.messages[0]))
     .toMatchObject({ dir: 'web', kind: 'text', text: '从手机发一句' })
 
-  await page.getByRole('button', { name: '打开模块导航', exact: true }).click()
+  await page.getByRole('button', { name: '更多', exact: true }).click()
   await page.locator('.web-module-drawer').getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '浏览器设置' })
   await settings.getByRole('button', { name: '局域网传输', exact: true }).click()

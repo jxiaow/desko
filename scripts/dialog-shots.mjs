@@ -125,8 +125,8 @@ for (const THEME of RUN) {
   await page.keyboard.press('Escape'); await page.waitForTimeout(300)
 
   // 2b) 收藏页浮层：⋯ 动作单 / 分类下拉 / 详情（带备注条目）/ 批量底坞
-  await page.locator('.entry-card').first().hover(); await page.waitForTimeout(200)
-  await page.locator('.entry-card .ec-more').first().click()
+  await page.locator('.entry-card').first().click()
+  await page.locator('.detail-dialog .entry-more').click()
   await page.mouse.move(520, 620); await shot('12-entry-menu')
   await page.keyboard.press('Escape'); await page.waitForTimeout(250)
   await page.locator('.page-bar button.btn-primary').click(); await page.waitForTimeout(350)
@@ -139,7 +139,7 @@ for (const THEME of RUN) {
   await page.keyboard.press('Escape'); await page.waitForTimeout(250)
   // 批量态：页条「选择」钮开待选，点卡即勾，底坞「完成」清空退出
   await page.locator('.page-bar .bar-btn[aria-label="选择条目"]').click(); await page.waitForTimeout(200)
-  await page.locator('.entry-card').first().locator('.card-check').click(); await page.waitForTimeout(250)
+  await page.locator('.entry-card').first().locator('.entry-check').click(); await page.waitForTimeout(250)
   await page.locator('.entry-card').nth(1).click(); await shot('15-entry-batch')
   await page.locator('.batch-dock .dock-btn', { hasText: '完成' }).click(); await page.waitForTimeout(250)
 

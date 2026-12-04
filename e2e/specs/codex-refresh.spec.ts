@@ -9,22 +9,21 @@ const config = {
   codex: { sessions: [{ sessionId: 'first', title: '第一条会话', cwd: 'C:\\demo', input: 1000, output: 100, daysAgo: 0 }] },
 }
 
-test('会话默认平铺，自动刷新不打开详情，已选详情随刷新保留', async ({ page }) => {
+test('桌面会话默认预览首条，已选详情随刷新保留', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-13T04:00:00Z') })
   await bootUnlocked(page, config, '/codex')
   await page.getByRole('button', { name: '会话', exact: true }).click()
-  await expect(page.locator('.hero-num')).toHaveText('1,100')
-  await expect(page.locator('.sess-detail')).toHaveCount(0)
+  await expect(page.locator('.hero-num')).toHaveText('1,100 Token')
+  await expect(page.locator('.sess-identity dd')).toHaveText('first')
   await page.clock.fastForward(30_000)
   expect(await e2e.count(page, LIST)).toBe(2)
-  await expect(page.locator('.sess-detail')).toHaveCount(0)
-  await page.locator('.sess-row').click()
+  await expect(page.locator('.sess-identity dd')).toHaveText('first')
   await page.evaluate(config => window.__E2E__!.seed({ ...config, codex: { sessions: [
     { sessionId: 'first', title: '第一条会话已更新', cwd: 'C:\\demo', input: 2000, output: 200, daysAgo: 0 },
     { sessionId: 'second', title: '新增的会话', cwd: 'C:\\demo', input: 3000, output: 300, daysAgo: 0 },
   ] } }), config)
   await page.clock.fastForward(30_000)
-  await expect(page.locator('.hero-num')).toHaveText('5,500')
+  await expect(page.locator('.hero-num')).toHaveText('5,500 Token')
   await expect(page.locator('.sess-row[data-sid="first"]')).toHaveAttribute('aria-expanded', 'true')
   await expect(page.locator('.sess-row')).toHaveCount(2)
   await expect(page.locator('.sess-row[data-sid="first"]')).toContainText('第一条会话已更新')
@@ -50,6 +49,7 @@ test('用量自动刷新汇总与已展开的模型明细，切回窗口补取�
   await expect(page.locator('.usg-model-row')).toHaveAttribute('aria-expanded', 'true')
   await expect(page.locator('.usg-model-detail td').first()).toHaveText('3,300')
   const calls = await e2e.count(page, USAGE)
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() + 30_001))
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect.poll(() => e2e.count(page, USAGE)).toBe(calls + 1)
   await page.getByRole('button', { name: '账号', exact: true }).click()
@@ -58,7 +58,7 @@ test('用量自动刷新汇总与已展开的模型明细，切回窗口补取�
   expect(await e2e.count(page, USAGE)).toBe(calls + 1)
 })
 
-test('同一天重新进入用量页立即更新，不等下一次定时刷新', async ({ page }) => {
+test('同一天重新进入用量页时，过期快照立即更新', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-13T04:00:00Z') })
   await bootUnlocked(page, config, '/codex')
   await page.getByRole('button', { name: '用量', exact: true }).click()
@@ -67,6 +67,7 @@ test('同一天重新进入用量页立即更新，不等下一次定时刷新',
   await page.evaluate(config => window.__E2E__!.seed({ ...config, codex: { sessions: [
     { sessionId: 'first', title: '第一条会话', cwd: 'C:\\demo', input: 5000, output: 500, daysAgo: 0 },
   ] } }), config)
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() + 30_001))
   await page.getByRole('button', { name: '用量', exact: true }).click()
   await expect(page.locator('.usg-num')).toHaveText('5,500')
 })

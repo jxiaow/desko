@@ -21,7 +21,7 @@ async function pick(page: Page, label: string, option: string) {
 }
 
 for (const count of [0, 1, 2]) {
-  test(`账号和会话有 ${count} 条数据时，仅超过一条才显示搜索与筛选`, async ({ page }) => {
+  test(`账号和会话有 ${count} 条数据时，搜索始终可用，额外筛选按需显示`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 })
     await bootUnlocked(page, {
       settings: { codex_enabled: 'true' },
@@ -30,34 +30,16 @@ for (const count of [0, 1, 2]) {
         sessions: Array.from({ length: count }, (_, i) => ({ sessionId: `session-${i}`, title: `会话 ${i}`, cwd: 'C:\\demo' })),
       },
     }, '/codex')
-    await expect(page.getByRole('button', { name: '添加账号', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: count ? '添加账号' : '添加第一个账号', exact: true })).toBeVisible()
     await expect(page.locator('.acc-row')).toHaveCount(count)
     const accountSearch = page.getByRole('textbox', { name: '搜索 Codex 账号' })
-    const filters = page.locator('#codex-view-filters')
-    if (count > 1) {
-      await expect(accountSearch).toBeVisible()
-      await expect(page.getByRole('button', { name: '账号排序', exact: true })).toBeVisible()
-    } else {
-      await expect(accountSearch).toHaveCount(0)
-      await expect(filters).toBeHidden()
-      await expect(page.getByRole('button', { name: /^账号(类型|状态|标签|排序)$/ })).toHaveCount(0)
-      await expect(page.locator('.content-inner')).toHaveCSS('padding-top', '4px')
-    }
+    await expect(accountSearch).toBeVisible()
+    await expect(page.getByRole('button', { name: '账号排序', exact: true })).toHaveCount(count > 1 ? 1 : 0)
     await page.getByRole('button', { name: '会话', exact: true }).click()
     if (count) await expect(page.locator('.sess-row')).toHaveCount(count)
     else await expect(page.locator('.empty-title')).toHaveText('官方 Codex 还没有会话记录')
-    const sessionSearch = page.getByRole('textbox', { name: '搜索会话标题' })
-    const mode = page.getByRole('group', { name: '会话搜索范围' })
-    if (count > 1) {
-      await expect(sessionSearch).toBeVisible()
-      await expect(mode).toBeVisible()
-    } else {
-      await expect(sessionSearch).toHaveCount(0)
-      await expect(mode).toHaveCount(0)
-      await expect(filters).toBeHidden()
-      await expect(page.locator('.content-inner')).toHaveCSS('padding-top', '4px')
-      await expect(page.locator('.sess-view')).toHaveCSS('margin-top', '0px')
-    }
+    await expect(page.getByRole('textbox', { name: '搜索会话标题' })).toBeVisible()
+    await expect(page.locator('.session-search-box .chip')).toHaveText('标题')
     await expect(page.locator('#workspace-page-toolbar').getByRole('button', { name: '刷新', exact: true })).toBeVisible()
   })
 }
@@ -70,11 +52,11 @@ test('删到只剩一条账号时收起筛选，并清除条件以显示剩余�
   await page.locator('.confirm-dialog').getByRole('button', { name: '确定', exact: true }).click()
   await expect(page.locator('.acc-row')).toHaveCount(1)
   await expect(page.locator('.acc-row')).toHaveAttribute('data-email', 'need@e2e.dev')
-  await expect(page.locator('#codex-view-filters')).toBeHidden()
+  await expect(page.getByRole('textbox', { name: '搜索 Codex 账号' })).toHaveValue('')
   await expect(page.locator('.filter-reset')).toHaveCount(0)
 })
 
-test('删到只剩一条会话时收起搜索，并显示未命中的剩余会话', async ({ page }) => {
+test('删到只剩一条会话时清空搜索条件，并显示剩余会话', async ({ page }) => {
   await bootUnlocked(page, {
     ...seed,
     codex: { ...seed.codex, sessions: [
@@ -85,28 +67,27 @@ test('删到只剩一条会话时收起搜索，并显示未命中的剩余会�
   await page.getByRole('button', { name: '会话', exact: true }).click()
   await page.getByRole('textbox', { name: '搜索会话标题' }).fill('需要删除')
   await page.locator('.sess-row[data-sid="one"]').click()
-  await page.locator('.sess-card .trash-btn').click()
+  await page.locator('.sess-detail .trash-btn').click()
   await page.locator('.confirm-dialog').getByRole('button', { name: '确定', exact: true }).click()
-  await expect(page.locator('#codex-view-filters')).toBeHidden()
-  await expect(page.locator('.sess-result-count')).toContainText('1 条')
+  await expect(page.getByRole('textbox', { name: '搜索会话标题' })).toHaveValue('')
+  await expect(page.locator('.sess-summary-strip')).toContainText('1 条')
   await expect(page.locator('.sess-title')).toHaveText('保留会话')
 })
 
-test('账号可以用邮箱搜索，并叠加类型、状态和标签筛选', async ({ page }) => {
+test('账号可以用邮箱搜索，并叠加状态和标签筛选', async ({ page }) => {
   await boot(page)
   await page.getByRole('textbox', { name: '搜索 Codex 账号' }).fill(' MAIN@ ')
   await expect(page.locator('.acc-row')).toHaveCount(1)
-  await expect(page.locator('.acc-row .mail')).toHaveText('主力')
-  await expect(page.locator('.account-summary')).toContainText('1 / 3')
-  await expect(page.getByRole('button', { name: '账号类型', exact: true })).toBeVisible()
+  await expect(page.locator('.hero-deck')).toContainText('主力')
+  await expect(page.locator('.cx-filter-count')).toContainText('1 / 3')
+  await expect(page.getByRole('button', { name: '账号排序', exact: true })).toBeVisible()
   await page.getByRole('textbox', { name: '搜索 Codex 账号' }).fill('没有匹配的账号')
   await expect(page.locator('.acc-row')).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: '搜索 Codex 账号' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '账号类型', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账号排序', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '清除账号搜索' }).click()
-  await pick(page, '账号类型', 'OAuth')
-  await pick(page, '账号标签', '#工作')
-  await pick(page, '账号状态', '需处理')
+  await pick(page, '账号排序', '#工作')
+  await page.getByRole('group', { name: '快捷筛选' }).getByRole('button', { name: /^需处理/ }).click()
   await expect(page.locator('.acc-row')).toHaveCount(1)
   await expect(page.locator('.acc-row')).toHaveAttribute('data-email', 'need@e2e.dev')
   await page.locator('.filter-reset').click()
@@ -124,8 +105,14 @@ test('筛选结果的全选只增加当前可见账号，导出不夹带其他�
   await page.getByRole('button', { name: '全选筛选结果', exact: true }).click()
   await expect(page.locator('.dock-count')).toHaveText('已选 2 条')
   await page.getByRole('button', { name: '导出所选 JSON', exact: true }).click()
+  await e2e.queueDialog(page, 'C:/exports/selected.json')
   await page.locator('.confirm-dialog').getByRole('button', { name: '确定', exact: true }).click()
-  const accounts = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).accounts
+  await expect.poll(() => e2e.count(page, 'fs:writeFile')).toBe(1)
+  const content = await page.evaluate(() => {
+    const file = window.__E2E__!.invocations.find(call => call.cmd === 'fs:writeFile')!.args as { bytes: number[] }
+    return new TextDecoder().decode(new Uint8Array(file.bytes))
+  })
+  const accounts = JSON.parse(content)
   expect(accounts.map((a: { email: string }) => a.email).sort()).toEqual(['main@e2e.dev', 'need@e2e.dev'])
 })
 
@@ -162,7 +149,7 @@ test('会话正文搜索接入本地正文查询，切换搜索范围保留关�
   await page.getByRole('button', { name: '会话', exact: true }).click()
   await page.getByRole('textbox', { name: '搜索会话标题' }).fill('变更记录')
   await expect(page.locator('.empty-title')).toHaveText('没有标题匹配的会话')
-  await page.getByRole('group', { name: '会话搜索范围' }).getByRole('button', { name: '正文' }).click()
+  await page.locator('.session-search-box .chip').click()
   await expect(page.getByRole('textbox', { name: '搜索会话正文' })).toHaveValue('变更记录')
   await expect(page.locator('.sess-row')).toHaveCount(1)
   const calls = await page.evaluate(() => (window as any).__E2E__.invocations.filter((c: any) => c.cmd === 'codex_list_sessions_across_instances'))
@@ -170,12 +157,12 @@ test('会话正文搜索接入本地正文查询，切换搜索范围保留关�
   await page.locator('.search-clear').click()
   await expect(page.locator('.sess-row')).toHaveCount(2)
   await expect(page.getByRole('textbox', { name: '搜索会话正文' })).toBeVisible()
-  await expect(page.getByRole('group', { name: '会话搜索范围' })).toBeVisible()
+  await expect(page.locator('.session-search-box .chip')).toHaveText('正文')
 })
 
 for (const theme of ['paper', 'ink']) {
   for (const width of [800, 1280]) {
-    test(`${theme} ${width}px 会话搜索范围保持分段样式与选中态`, async ({ page }) => {
+    test(`${theme} ${width}px 会话搜索范围使用输入框内的单枚胶囊`, async ({ page }) => {
       await page.setViewportSize({ width, height: 760 })
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await bootUnlocked(page, {
@@ -186,27 +173,18 @@ for (const theme of ['paper', 'ink']) {
         ] },
       }, '/codex')
       await page.getByRole('button', { name: '会话', exact: true }).click()
-      const group = page.getByRole('group', { name: '会话搜索范围' })
-      const title = group.getByRole('button', { name: '标题', exact: true })
-      const content = group.getByRole('button', { name: '正文', exact: true })
-      const font = await page.locator('body').evaluate(element => getComputedStyle(element).fontFamily)
-      for (const button of [title, content]) {
-        await expect(button).toHaveCSS('height', '24px')
-        await expect(button).toHaveCSS('border-top-width', '0px')
-        await expect(button).toHaveCSS('font-family', font)
-        expect(await button.evaluate(element => parseFloat(getComputedStyle(element).borderRadius))).toBeGreaterThanOrEqual(4)
-      }
-      await expect(title).toHaveAttribute('aria-pressed', 'true')
-      await expect(title).toHaveCSS('font-weight', '600')
-      const selected = await title.evaluate(element => getComputedStyle(element).backgroundColor)
-      expect(selected).not.toBe('rgba(0, 0, 0, 0)')
-      await expect(content).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      await content.click()
-      await expect(content).toHaveAttribute('aria-pressed', 'true')
-      await expect(content).toHaveCSS('background-color', selected)
-      await expect(content).toHaveCSS('font-weight', '600')
-      await expect(title).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      const scope = page.locator('.session-search-box .chip')
+      await expect(scope).toHaveCount(1)
+      await expect(scope).toHaveText('标题')
+      await expect(scope).toHaveCSS('height', '19px')
+      const fill = await scope.evaluate(element => getComputedStyle(element).backgroundColor)
+      expect(fill).not.toBe('rgba(0, 0, 0, 0)')
+      await scope.click()
+      await expect(scope).toHaveText('正文')
+      await expect(scope).toHaveCSS('background-color', fill)
       await expect(page.getByRole('textbox', { name: '搜索会话正文' })).toBeVisible()
+      await scope.press('Enter')
+      await expect(scope).toHaveText('标题')
       await page.screenshot({ path: `.tmp/codex-search-style/${theme}-${width}.png`, animations: 'disabled' })
     })
   }
@@ -216,8 +194,8 @@ for (const mode of ['access', 'tokens'] as const) {
   test(`已有 Token 可以从导入面导入：${mode}`, async ({ page }) => {
     await boot(page)
     await page.locator('.add-btn').click()
-    await page.getByRole('button', { name: '导入已有凭据', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '导入 Codex 账号', exact: true })
+    await page.getByRole('tab', { name: '导入凭据', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '添加 Codex 账号', exact: true })
     await dialog.getByRole('tab', { name: 'Token', exact: true }).click()
     if (mode === 'access') await dialog.getByLabel(/^账号名称/).fill('导入的 Token 账号')
     else {
@@ -254,9 +232,10 @@ test('800px 窗口下账号筛选与配额不超出内容区域', async ({ page 
   expect(overflow).toBe(false)
   await expect(page.getByRole('button', { name: '账号排序', exact: true })).toBeVisible()
   const positions = await page.locator('.acc-row').first().evaluate(el => {
-    const main = el.querySelector('.acc-main')!.getBoundingClientRect()
+    const row = el.getBoundingClientRect()
     const quota = el.querySelector('.acc-quota')!.getBoundingClientRect()
-    return { quotaTop: quota.top, mainBottom: main.bottom }
+    return { quotaRight: quota.right, rowRight: row.right, quotaLeft: quota.left, rowLeft: row.left }
   })
-  expect(positions.quotaTop).toBeGreaterThanOrEqual(positions.mainBottom)
+  expect(positions.quotaLeft).toBeGreaterThanOrEqual(positions.rowLeft)
+  expect(positions.quotaRight).toBeLessThanOrEqual(positions.rowRight)
 })

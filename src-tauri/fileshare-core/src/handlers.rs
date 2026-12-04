@@ -17,14 +17,14 @@ use crate::http_util::{
     content_type_of, cookie_get, pair_get, parse_cookie, parse_pairs, percent_decode, split_lines, url_encode,
 };
 use crate::multipart;
-use crate::pages::{self, HomePage, RowData};
+use crate::pages::{self, HomePage, LoginContext, RowData};
 use crate::messages;
 
 const PAGE_SIZE: usize = 20;
 const MAX_FORM_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_LOGIN_BYTES: u64 = 8 * 1024;
 /// 文字表单的正文上限：单条 64 KiB，urlencode 后按三倍留余量，超了直接 413
-const MAX_TEXT_FORM_BYTES: u64 = 3 * messages::MAX_TEXT_BYTES as u64;
+const MAX_TEXT_FORM_BYTES: u64 = 3 * messages::MAX_TEXT_BYTES as u64 + b"content=".len() as u64;
 /// 单次上传请求的合计字节上限：挡误操作与恶意灌盘，正常局域网传文件够用
 const MAX_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SESSION_TTL_COOKIE_SECS: u64 = 7 * 24 * 3600;
@@ -73,7 +73,11 @@ impl Face {
         self.policy.is_some()
     }
 
-    /// 这一面该画成什么样。公网面不采信主题戳，固定纸·浅·群青——
+    fn read_only(&self) -> bool {
+        self.policy.as_ref().is_some_and(|policy| policy.read_only)
+    }
+
+    /// 这一面该画成什么样。公网面不采信主题戳，使用默认浅色——
     /// 本机换了什么颜色是这台机器的事，不该顺着 Host 头泄给公网访客。
     fn theme_stamp(&self, cfg: &ShareConfig) -> ThemeStamp {
         if self.is_public() {
@@ -198,13 +202,18 @@ fn dispatch(
         if method == "POST" && path == "/settings" {
             return ok_respond(request, text_resp(StatusCode(403), "公网侧不能改共享目录"));
         }
-        if method == "POST" && policy.read_only && matches!(path, "/upload" | "/text" | "/message-delete") {
+        if method == "POST" && face.read_only() && matches!(path, "/upload" | "/text" | "/message-delete") {
             return ok_respond(request, text_resp(StatusCode(403), "这条在公网侧是只读的"));
         }
     }
 
     // 这一面该画成哪套外观（规则见 Face::theme_stamp）
     let stamp = face.theme_stamp(cfg);
+    let login = LoginContext {
+        stamp: &stamp,
+        upload_dir: cfg.share_dirs.first().map(PathBuf::as_path),
+        public: face.is_public(),
+    };
     // 口令门：/login 与字体静态资源之外一律先验会话
     let stored = match &face.policy {
         Some(p) => p.password_sha256.clone(),
@@ -220,13 +229,13 @@ fn dispatch(
             return if method == "GET" {
                 ok_respond(request, redirect_resp(&format!("/login?next={}", url_encode(&next)), None))
             } else {
-                ok_respond(request, html_resp(StatusCode(401), &pages::login_page(Some("口令不正确"), &next, &stamp), None))
+                ok_respond(request, html_resp(StatusCode(401), &pages::login_page(Some("口令不正确"), &next, &login), None))
             };
         }
     }
 
     match (method, path) {
-        ("GET", "/") => handle_index(request, state, cfg, &stamp, query),
+        ("GET", "/") => handle_index(request, state, cfg, query, &face, stored.is_some()),
         ("GET", "/message-stream") => {
             let entries = messages::list(&state.messages_path());
             let body = serde_json::json!({
@@ -245,10 +254,19 @@ fn dispatch(
         ("POST", "/message-delete") => handle_message_delete(request, state),
         ("GET", "/login") => {
             let next = sanitize_next(pair_get(query, "next").unwrap_or(""));
-            ok_respond(request, html_resp(StatusCode(200), &pages::login_page(None, &next, &stamp), None))
+            ok_respond(request, html_resp(StatusCode(200), &pages::login_page(None, &next, &login), None))
         }
         ("GET", "/fonts/app.woff2") => ok_respond(request, font_resp()),
-        ("POST", "/login") => handle_login(request, state, face, &stamp),
+        ("POST", "/login") => handle_login(request, state, face, &login),
+        ("POST", "/logout") => {
+            let cookies = parse_cookie(cookie_header);
+            if let Some(token) = cookie_get(&cookies, SESSION_COOKIE) {
+                state.sessions.revoke_token(token, &face.scope);
+            }
+            let secure = if face.is_public() { "; Secure" } else { "" };
+            let clear = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}");
+            ok_respond(request, redirect_resp(if stored.is_some() { "/login" } else { "/" }, Some(clear)))
+        }
         _ => ok_respond(request, text_resp(StatusCode(404), "Not Found")),
     }
 }
@@ -275,16 +293,19 @@ fn handle_index(
     request: Request,
     state: &Arc<RuntimeState>,
     cfg: &ShareConfig,
-    stamp: &ThemeStamp,
     query: &[(String, String)],
+    face: &Face,
+    lock_available: bool,
 ) -> Handled {
     let message = pair_get(query, "message").unwrap_or("").to_string();
     let page: usize = pair_get(query, "page").and_then(|s| s.parse().ok()).unwrap_or(1);
     let search = pair_get(query, "q").unwrap_or("").to_string();
     let is_partial = pair_get(query, "partial") == Some("1");
 
-    // 无筛选无排序开关：全目录合并，固定按修改时间倒序
-    let (rows, count, shown, has_more, dir_counts) = page_entries(cfg, &search, page);
+    let selected_dir = pair_get(query, "share")
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&i| i < cfg.share_dirs.len());
+    let (rows, count, shown, has_more, dir_counts) = page_entries(cfg, &search, page, selected_dir);
     let count_text = count_text(count, shown, has_more);
     let next_page = page_after(shown, has_more);
 
@@ -293,14 +314,17 @@ fn handle_index(
             &count_text,
             &pages::render_more_and(next_page, &search, &pages::render_rows(&rows, &search)),
         );
-        return ok_respond(request, html_resp(StatusCode(200), &body, None));
+        let counts = dir_counts.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        let response = html_resp(StatusCode(200), &body, None)
+            .with_header(Header::from_bytes("X-Share-Counts", counts).unwrap());
+        return ok_respond(request, response);
     }
 
     // 消息流只在整页渲染：文件续加时重排会打断正在读的那一段
     let entries = messages::list(&state.messages_path());
     let dirs: Vec<String> = cfg.share_dirs.iter().map(|d| d.display().to_string()).collect();
     let html = pages::home_page(&HomePage {
-        stamp,
+        stamp: &face.theme_stamp(cfg),
         toast: if message.is_empty() { None } else { Some(&message) },
         search_q: &search,
         count_text,
@@ -310,6 +334,10 @@ fn handle_index(
         share_index: 0,
         share_dirs: &dirs,
         dir_counts: &dir_counts,
+        selected_dir,
+        lock_available,
+        public: face.is_public(),
+        read_only: face.read_only(),
     });
     ok_respond(request, html_resp(StatusCode(200), &html, None))
 }
@@ -331,6 +359,7 @@ fn page_entries(
     cfg: &ShareConfig,
     search: &str,
     page: usize,
+    selected_dir: Option<usize>,
 ) -> (Vec<RowData>, usize, usize, bool, Vec<usize>) {
     let mut all: Vec<(usize, FileEntry)> = Vec::new();
     // 齿轮里每个目录要报自己的条数：搜索会裁掉 all，所以条数在过滤前先数好
@@ -338,7 +367,9 @@ fn page_entries(
     for (i, dir) in cfg.share_dirs.iter().enumerate() {
         for entry in list_files(dir) {
             dir_counts[i] += 1;
-            all.push((i, entry));
+            if selected_dir.is_none() || selected_dir == Some(i) {
+                all.push((i, entry));
+            }
         }
     }
     if !search.is_empty() {
@@ -579,7 +610,7 @@ fn handle_settings_post(request: Request, state: &Arc<RuntimeState>) -> Handled 
 
 // ── 登录 ────────────────────────────────────────────────────
 
-fn handle_login(request: Request, state: &Arc<RuntimeState>, face: &Face, stamp: &ThemeStamp) -> Handled {
+fn handle_login(request: Request, state: &Arc<RuntimeState>, face: &Face, login: &LoginContext) -> Handled {
     let (request, body) = match read_body(request, MAX_LOGIN_BYTES) {
         Ok(pair) => pair,
         Err((request, ())) => return fail(request, text_resp(StatusCode(400), "Body too large")),
@@ -602,7 +633,7 @@ fn handle_login(request: Request, state: &Arc<RuntimeState>, face: &Face, stamp:
     if public {
         let wait = state.gate.wait_secs(&keys, now);
         if wait > 0 {
-            return ok_respond(request, locked_resp(&next, wait, stamp));
+            return ok_respond(request, locked_resp(&next, wait, login));
         }
     }
     if !crate::auth::verify_password(&password, &stored) {
@@ -611,12 +642,12 @@ fn handle_login(request: Request, state: &Arc<RuntimeState>, face: &Face, stamp:
             // 藏到下一次请求才显形，客户端这段时间仍在新试
             let wait = state.gate.record_fail(&keys, now);
             if wait > 0 {
-                return ok_respond(request, locked_resp(&next, wait, stamp));
+                return ok_respond(request, locked_resp(&next, wait, login));
             }
         }
         return ok_respond(
             request,
-            html_resp(StatusCode(401), &pages::login_page(Some("口令不正确"), &next, stamp), None),
+            html_resp(StatusCode(401), &pages::login_page(Some("口令不正确"), &next, login), None),
         );
     }
     if public {
@@ -635,8 +666,8 @@ fn handle_login(request: Request, state: &Arc<RuntimeState>, face: &Face, stamp:
 }
 
 /// 锁定期内：429 + Retry-After，页面上写还剩多久
-fn locked_resp(next: &str, wait: u64, stamp: &ThemeStamp) -> Response<Cursor<Vec<u8>>> {
-    let body = pages::login_page(Some(&format!("试得太多次了，{} 秒后再试", wait)), next, stamp);
+fn locked_resp(next: &str, wait: u64, login: &LoginContext) -> Response<Cursor<Vec<u8>>> {
+    let body = pages::login_page(Some(&format!("试得太多次了，{} 秒后再试", wait)), next, login);
     let data = body.as_bytes().to_vec();
     let len = data.len();
     let headers = build_headers(vec![
@@ -714,7 +745,7 @@ fn redirect_resp(location: &str, set_cookie: Option<String>) -> Response<std::io
 fn html_resp(status: StatusCode, body: &str, set_cookie: Option<String>) -> Response<Cursor<Vec<u8>>> {
     let data = body.as_bytes().to_vec();
     let len = data.len();
-    let mut headers = build_headers(vec![("Content-Type", "text/html; charset=utf-8")]);
+    let mut headers = build_headers(vec![("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")]);
     if let Some(c) = set_cookie {
         headers.extend(Header::from_bytes("Set-Cookie", c).ok());
     }
@@ -808,7 +839,7 @@ mod tests {
     #[test]
     fn page_windowing_clamps_and_slices() {
         let cfg = ShareConfig::default(); // 无目录
-        let (rows, count, shown, has_more, dir_counts) = page_entries(&cfg, "", 999);
+        let (rows, count, shown, has_more, dir_counts) = page_entries(&cfg, "", 999, None);
         assert_eq!((rows.len(), count, shown, has_more), (0, 0, 0, false));
         assert_eq!(dir_counts.len(), cfg.share_dirs.len());
     }
@@ -885,8 +916,7 @@ mod tests {
         resp.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0)
     }
 
-    /// 只取 `<html …>` 开标签。令牌整份随页下发，12 档强调色的选择器在正文里必然都在，
-    /// 要判"本机外观有没有漏给访客"只能看挂在根元素上的那一条。
+    /// 只取根元素的主题属性。
     fn html_tag(resp: &str) -> String {
         let start = resp.find("<html").unwrap_or(0);
         let end = resp[start..].find('>').map(|i| start + i).unwrap_or(start);
@@ -971,6 +1001,31 @@ mod tests {
     }
 
     #[test]
+    fn directory_filter_applies_before_search_pagination() {
+        let root = temp_dir();
+        let first = root.join("first");
+        let second = root.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::write(first.join("report-first.txt"), b"a").unwrap();
+        for index in 0..=PAGE_SIZE {
+            fs::write(second.join(format!("report-{index}.txt")), b"b").unwrap();
+        }
+        fs::write(second.join("other.txt"), b"c").unwrap();
+        let (port, stop) = serve(test_state(vec![first, second]));
+        let path = "/?partial=1&share=1&q=report";
+        let page_one = get_as(port, "127.0.0.1", path, "");
+        assert!(page_one.contains(r#"data-page="2""#));
+        assert_eq!(page_one.matches("href=\"/download?share=1&amp;name=").count(), PAGE_SIZE);
+        assert!(!page_one.contains("report-first.txt"));
+        let page_two = get_as(port, "127.0.0.1", &format!("{path}&page=2"), "");
+        assert_eq!(page_two.matches("href=\"/download?share=1&amp;name=").count(), 1);
+        assert!(!page_two.contains("other.txt"));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn upload_and_text_roundtrip() {
         use std::fs;
         let dir = std::env::temp_dir().join(format!("desko-up-{}", uuid::Uuid::new_v4()));
@@ -1051,13 +1106,21 @@ mod tests {
             .unwrap();
         let saved = crate::messages::list(&crate::messages::message_path(&state.base_dir));
         assert_eq!(saved[0].text, "第二条");
-        // 首页是一条时间流：文字和文件都在里面，方向靠位置表达
+        // 首页是一条时间流，文字和文件都在里面。
         let page = ureq::get(&format!("{}/", base)).call().unwrap().into_string().unwrap();
         assert!(page.contains("第二条"), "网页要能直接读到文字");
         assert!(page.contains(r#"data-kind="file""#), "文件也要进同一条流");
         assert!(page.contains("上 传 (1).txt"));
-        assert!(page.contains(r#"class="chat""#), "首页主体应该是对话而不是三块列表");
-        assert!(page.contains("4 条"), "计数要跟着条数走");
+        assert!(page.contains(r#"id="history-block""#), "首页主体应该是对话而不是三块列表");
+        assert!(page.contains(r#"id="stream-count" role="status">4</span>"#), "计数要跟着条数走");
+
+        // 字节上限刚好为 64 KiB，且每个字节都需要百分号转义。
+        let content = "é".repeat(messages::MAX_TEXT_BYTES / 2);
+        let at_limit = ureq::post(&format!("{}/text?response=empty", base))
+            .set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+            .send_string(&format!("content={}", url_encode(&content)))
+            .unwrap();
+        assert_eq!(at_limit.status(), 204);
 
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         fs::remove_dir_all(&dir).ok();
@@ -1221,7 +1284,7 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    /// 主题戳只给局域网面用：公网访客看到的永远是默认纸·蓝，本机换肤不外泄
+    /// 局域网沿用本机的深浅偏好，公网初次加载使用默认浅色。
     #[test]
     fn public_face_never_shows_the_desko_appearance() {
         let dir = temp_dir();
@@ -1235,13 +1298,14 @@ mod tests {
         }
         let (port, stop) = serve(state);
         let lan = html_tag(&get_as(port, "127.0.0.1", "/", ""));
-        assert!(lan.contains(r#"data-theme="ink" data-base="dark" data-accent="teal" data-atmosphere="on""#), "局域网面跟 desko 的戳：{lan}");
+        assert!(lan.contains(r#"data-theme="dark""#), "{lan}");
         let pub_login = get_as(port, "files.example.com", "/login", "");
         assert_eq!(status_of(&pub_login), 200);
         let tag = html_tag(&pub_login);
-        assert!(tag.contains(r#"data-layout="workspace""#), "公网面也挂工作区，只是固定纸·蓝：{tag}");
-        assert!(tag.contains(r#"data-theme="paper" data-base="light" data-accent="ink""#), "公网面不得带出本机外观：{tag}");
-        assert!(!tag.contains("teal") && !tag.contains(r#"data-theme="ink""#), "tag={tag}");
+        assert!(tag.contains(r#"data-theme="light""#), "{tag}");
+        assert!(pub_login.contains("远端连接"));
+        assert!(!pub_login.contains("接收目录"));
+        assert!(!pub_login.contains(&*dir.file_name().unwrap().to_string_lossy()));
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         fs::remove_dir_all(&dir).ok();
     }
@@ -1293,6 +1357,28 @@ mod tests {
     }
 
     #[test]
+    fn logout_revokes_only_this_session() {
+        let dir = temp_dir();
+        let host = "files.example.com";
+        let state = test_state_with(vec![dir.clone()], vec![public(host, Some("sesame"), false)]);
+        let (port, stop) = serve(state);
+        let active = log_in(port, host, "sesame");
+        let other = log_in(port, host, "sesame");
+        let mut headers = request("POST", "/logout", host);
+        headers.push(format!("Cookie: {active}"));
+        headers.push("Content-Length: 0".to_string());
+        let response = exchange(port, &headers, "");
+        assert_eq!(status_of(&response), 302);
+        assert_eq!(header_value(&response, "Location"), "/login");
+        let clear = header_value(&response, "Set-Cookie");
+        assert!(clear.contains("Max-Age=0") && clear.contains("Secure"));
+        assert_eq!(status_of(&get_as(port, host, "/", &active)), 302);
+        assert_eq!(status_of(&get_as(port, host, "/", &other)), 200);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn read_only_public_entry_blocks_writes() {
         let dir = temp_dir();
         let state = test_state_with(vec![dir.clone()], vec![public("ro.example.com", Some("sesame"), true)]);
@@ -1321,8 +1407,14 @@ mod tests {
         let saved = crate::messages::list(&crate::messages::message_path(&state.base_dir));
         assert!(saved.is_empty(), "被拒的写文字不能进库");
 
-        // 读的一面照常
-        assert_eq!(status_of(&get_as(port, "ro.example.com", "/", &token)), 200);
+        // 读的一面照常，页面隐藏不可用的操作。
+        let home = get_as(port, "ro.example.com", "/", &token);
+        assert_eq!(status_of(&home), 200);
+        assert!(home.contains(r#"<body class="share-home" data-read-only>"#));
+        assert!(home.contains(r#"id="btn-settings" hidden"#));
+        assert!(home.contains(r#"aria-label="发送到电脑" hidden"#));
+        assert!(home.contains(r#"id="up-bg" hidden"#));
+        assert!(home.contains(r#"<textarea class="ta" id="share-directories" name="share_dirs"></textarea>"#));
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         fs::remove_dir_all(&dir).ok();
     }

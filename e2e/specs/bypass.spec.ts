@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, openSettings, tipButton, visiblePane } from '../helpers'
+import { webApp } from '../web-helpers'
 import type { E2EConfig } from '../mocks/backend'
 
 const ROOT: E2EConfig = { settings: { bypass_enabled: 'true' } }
@@ -27,7 +28,7 @@ async function probe(page: Page, raw = DOMAIN) {
   await expect(page.locator('.concl-dialog')).toBeVisible()
 }
 
-/** 结论弹窗里的「加入清单」 */
+/** 结论区里的「加入清单」 */
 async function record(page: Page) {
   await page.locator('.concl-dialog .btn-primary').click()
 }
@@ -103,7 +104,7 @@ test.describe('网络选路', () => {
     expect(await e2e.count(page, 'bypass_probe')).toBe(1)
     await expect(card(page, 'internal.example.com')).toBeVisible()
     // 已经落库的那份结论不再给第二次「加入清单」
-    await expect(page.locator('.concl-dialog').getByRole('button', { name: '加入清单', exact: true })).toHaveCount(0)
+    await expect(page.locator('.concl-dialog').getByRole('button', { name: '加入直连清单', exact: true })).toHaveCount(0)
     await expect(page.locator('.concl-dialog').getByRole('button', { name: '配置直连', exact: true })).toBeEnabled()
   })
 
@@ -150,7 +151,7 @@ test.describe('网络选路', () => {
       probe: { kind: 'ip', host: ip, address: ip, interfaceName: '0dcloud', source: '198.18.0.1', nextHop: '198.18.0.2', probeMs: 20, httpStatus: null },
     }))
     await cardBtn(page, ip, '重新探测')
-    const dialog = page.getByRole('dialog', { name: '探测结论' })
+    const dialog = page.getByRole('region', { name: '探测结论' })
     await expect(dialog.locator('.concl-title')).toHaveText('当前连接仍经过代理')
     await expect(dialog.locator('.concl-summary')).toContainText('目标可连接，出口仍由')
     await expect(dialog.locator('.concl-next')).toContainText('将目标设为直连（DIRECT）')
@@ -161,7 +162,7 @@ test.describe('网络选路', () => {
     await expect(dialog.locator('.concl-facts div', { hasText: 'hosts 记录' })).toHaveCount(0)
     await expect(dialog.locator('.concl-facts div', { hasText: '出口路由' })).toContainText('0dcloud（代理接口）')
     await dialog.getByRole('button', { name: '配置直连', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
+    await expect(dialog).toBeVisible()
     await expect(page.getByRole('dialog', { name: '配置确认' })).toContainText(ip)
     expect(await e2e.count(page, 'bypass_apply')).toBe(0)
     expect(await e2e.count(page, 'bypass_recheck')).toBe(1)
@@ -172,7 +173,7 @@ test.describe('网络选路', () => {
       targets: [{ host: 'one.example.com', verdict: 'needRoute' }, { host: 'two.example.com', verdict: 'needRoute' }],
     }))
     await cardBtn(page, 'one.example.com', '重新探测')
-    const dialog = page.getByRole('dialog', { name: '探测结论' })
+    const dialog = page.getByRole('region', { name: '探测结论' })
     await expect(dialog.locator('.concl-scope')).toContainText('2 个待配置目标')
     await dialog.getByRole('button', { name: '配置直连 2', exact: true }).click()
     const plan = page.getByRole('dialog', { name: '配置确认' })
@@ -184,7 +185,7 @@ test.describe('网络选路', () => {
   test('已直连：不给写入建议，也不出现在推荐位', async ({ page }) => {
     await gotoBypass(page, scenario('directOk', { probe: { pinned: null } }))
     await probe(page)
-    await expect(page.locator('.concl-head .ok')).toHaveCount(1)
+    await expect(page.locator('.concl-head.ok')).toHaveCount(1)
     await expect(page.locator('.concl-title')).toHaveText('直连已可用')
     await expect(page.locator('.concl-detail')).toContainText('无需新增 hosts 或路由配置')
     await expect(page.locator('.concl-detail')).not.toContainText('已固定')
@@ -202,15 +203,15 @@ test.describe('网络选路', () => {
       apply: { routeOptions: { [host]: [{ interfaceIndex: 16, interfaceAlias: '内网 VPN', gateway: '26.0.48.1', gatewayIsOnLink: false }] } },
     }))
     await chip(page, host).click()
-    const detail = page.getByRole('dialog', { name: '直连详情' })
+    const detail = page.getByRole('region', { name: '直连详情' })
     await expect(detail.getByRole('button', { name: '更换直连出口' })).toBeVisible()
     await detail.screenshot({ path: '.tmp/bypass-change-route-detail.png' })
     await detail.getByRole('button', { name: '移出清单' }).click()
-    await page.locator('.confirm-dialog').getByRole('button', { name: '确定', exact: true }).click()
+    await page.locator('.bp-confirm').getByRole('button', { name: '确定', exact: true }).click()
     await expect(rows(page)).toHaveCount(0)
     await probe(page, host)
     await record(page)
-    await page.getByRole('dialog', { name: '探测结论' }).getByRole('button', { name: '更换直连出口' }).click()
+    await page.getByRole('region', { name: '探测结论' }).getByRole('button', { name: '更换直连出口' }).click()
     const plan = page.getByRole('dialog', { name: '配置确认' })
     await expect(plan.locator('.plan-list li')).toHaveCount(1)
     await plan.locator('.plan-route select').selectOption('16|26.0.48.1')
@@ -256,7 +257,7 @@ test.describe('网络选路', () => {
   test('不可达：先劝住，出口与连通性留空，加入位不给点', async ({ page }) => {
     await gotoBypass(page, scenario('unreachable'))
     await probe(page)
-    await expect(page.locator('.concl-head .bad')).toHaveCount(1)
+    await expect(page.locator('.concl-head.bad')).toHaveCount(1)
     await expect(page.locator('.concl-title')).toHaveText('目标不可达，暂不添加')
     await expect(page.locator('.concl-detail')).toContainText('http://internal.example.com:8080/')
     await expect(page.locator('.concl-facts div', { hasText: '出口路由' }).locator('dd')).toHaveText('未查询到出口路由')
@@ -270,7 +271,7 @@ test.describe('网络选路', () => {
   test('出口无法判定：第五档只登记，不给改系统的建议', async ({ page }) => {
     await gotoBypass(page, scenario('egressUnknown'))
     await probe(page)
-    await expect(page.locator('.concl-head .warn')).toHaveCount(1)
+    await expect(page.locator('.concl-head.warn')).toHaveCount(1)
     await expect(page.locator('.concl-title')).toHaveText('出口路由无法判定')
     await expect(page.locator('.concl-facts div', { hasText: '出口路由' }).locator('dd')).toHaveText('未查询到出口路由')
     await expect(page.locator('.concl-pending')).toHaveCount(0)
@@ -288,7 +289,7 @@ test.describe('网络选路', () => {
     )
   })
 
-  test('探测失败：错误进 toast，结论弹窗不残留', async ({ page }) => {
+  test('探测失败：错误进 toast，结论区不残留', async ({ page }) => {
     await gotoBypass(page, scenario('needRoute', { probeFail: true }))
     await page.locator('.probe-box input').fill(DOMAIN)
     await page.locator('.page-bar .btn-primary').click()
@@ -322,7 +323,7 @@ test.describe('网络选路', () => {
 
     await cardBtn(page, 'internal.example.com', '重新探测')
     expect(await e2e.count(page, 'bypass_recheck')).toBe(1)
-    // 新结论开弹窗，那张卡不许被收走
+    // 展开新结论，那张卡不许被收走
     await expect(page.locator('.concl-dialog')).toBeVisible()
     await expect(page.locator('.row-card')).toBeVisible()
     await expect(page.locator('.concl-dialog .concl-title')).toHaveText('当前连接仍经过代理')
@@ -332,7 +333,7 @@ test.describe('网络选路', () => {
     await expect(rows(page)).toHaveCount(2)
   })
 
-  test('移出清单走卡上 ⋯，确认框取消不动数据', async ({ page }) => {
+  test('从待处理行移出清单，取消移除确认不动数据', async ({ page }) => {
     await gotoBypass(
       page,
       scenario('needRoute', {
@@ -342,18 +343,16 @@ test.describe('网络选路', () => {
         ],
       }),
     )
-    await cardBtn(page, 'internal.example.com', '更多操作')
-    await page.locator('.popover .pop-item', { hasText: '移出清单' }).click()
-    const confirm = page.locator('.confirm-dialog')
+    await cardBtn(page, 'internal.example.com', '移出清单')
+    const confirm = page.locator('.bp-confirm')
     await expect(confirm).toBeVisible()
     await expect(confirm).toContainText('「internal.example.com」将从网络选路清单移除。')
     await confirm.locator('button', { hasText: '取消' }).click()
     expect(await e2e.count(page, 'bypass_delete')).toBe(0)
     await expect(rows(page)).toHaveCount(2)
 
-    await cardBtn(page, 'internal.example.com', '更多操作')
-    await page.locator('.popover .pop-item', { hasText: '移出清单' }).click()
-    await page.locator('.confirm-dialog .dialog-footer button', { hasText: '确定' }).click()
+    await cardBtn(page, 'internal.example.com', '移出清单')
+    await page.locator('.bp-confirm .modal-foot button', { hasText: '确定' }).click()
     await expectToast(page, '已移出清单')
     expect(await e2e.count(page, 'bypass_delete')).toBe(1)
     await expect(rows(page)).toHaveCount(1)
@@ -393,36 +392,55 @@ test.describe('网络选路', () => {
         ],
       }),
     )
-    await expect(page.locator('.hero .sub')).toContainText('hosts 管理记录 2 条')
-    await expect(page.locator('.titlebar-count')).toHaveText('4 项')
-    await expect(page.locator('.hero .n')).toHaveText('2')
-    await expect(page.locator('.hero .of')).toHaveText('/ 4 直连可用')
-    await expect(page.locator('.hero .btn-primary', { hasText: '配置直连' })).toHaveText('配置直连 1')
-    await expect(secHead(page, '需要处理')).toContainText('2 项')
+    await expect(page.locator('.stage-status')).toHaveAttribute('data-tip', expect.stringContaining('hosts 管理记录 2 条'))
+    await expect(page.locator('.stage-count')).toHaveText('已配置直连 0 条')
+    await expect(page.locator('.stage-bar .btn-primary', { hasText: '配置直连' })).toHaveText('配置直连 1')
+    await expect(secHead(page, '待处理')).toContainText('2 项')
     await expect(chip(page)).toHaveCount(2)
     await expect(card(page, 'dead.example.com').locator('.badge')).toHaveText(['目标不可达', '固定地址不可用'])
 
-    // 筛选只收 chip 那一排，异常卡常驻
-    await page.locator('.bp-filter input').fill('qa')
-    await expect(page.locator('.bp-filter input')).toHaveCSS('border-top-width', '0px')
-    await expect(page.locator('.bp-filter input')).toHaveCSS('box-shadow', 'none')
-    await expect(page.locator('.bp-filter')).not.toHaveCSS('box-shadow', 'none')
+    const firstTarget = chip(page, 'api.example.com')
+    const firstRow = page.locator('.bp-ok-row', { has: firstTarget })
+    const detail = page.getByRole('region', { name: '直连详情' })
+    await firstTarget.click()
+    await expect(firstTarget).toHaveAttribute('aria-expanded', 'true')
+    await expect(firstRow.getByRole('region', { name: '直连详情' })).toBeVisible()
+    await detail.getByRole('button', { name: '关闭', exact: true }).focus()
+    await page.keyboard.press('Escape')
+    await expect(detail).toHaveCount(0)
+    await expect(firstTarget).toBeFocused()
+    await firstTarget.click()
+
+    // 筛选隐藏当前目标时一并收起详情，清空筛选后仍保持收起。
+    const filter = page.locator('.bp-filter')
+    const input = filter.getByRole('textbox')
+    const restBorder = await filter.evaluate(element => getComputedStyle(element).borderTopColor)
+    await input.fill('qa')
+    await expect(detail).toHaveCount(0)
+    await expect(input).toHaveCSS('border-top-width', '0px')
+    await expect(input).toHaveCSS('box-shadow', 'none')
+    await expect(filter).not.toHaveCSS('border-top-color', restBorder)
+    await expect(filter).toHaveCSS('box-shadow', 'none')
     await expect(chip(page)).toHaveCount(1)
     await expect(chip(page, 'qa.example.com')).toBeVisible()
-    await expect(secHead(page, '直连可用')).toContainText('1 / 2 项')
+    await expect(secHead(page, '可用目标')).toContainText('1 / 2 项')
     await expect(card(page)).toHaveCount(2)
 
     await page.locator('.bp-filter input').fill('nothing')
     await expect(chip(page)).toHaveCount(0)
     await expect(page.locator('.bp-nohit')).toContainText('没有与「nothing」匹配的目标')
     await expect(card(page)).toHaveCount(2)
+
+    await page.locator('.bp-filter input').fill('')
+    await expect(firstTarget).toHaveAttribute('aria-expanded', 'false')
+    await expect(detail).toHaveCount(0)
   })
 
   test('托管区读不出来：概览那行改口并给出原因', async ({ page }) => {
     await gotoBypass(page, scenario('needRoute', { hosts: { error: 'hosts 中的直连管理区标记不完整' } }))
-    await expect(page.locator('.hero .sub')).toContainText('无法读取本功能管理的 hosts 记录')
-    await expect(page.locator('.hero .sub')).toContainText('hosts 中的直连管理区标记不完整')
-    await expect(page.locator('.hero .sub')).toHaveClass(/bad/)
+    await expect(page.locator('.stage-status')).toHaveAttribute('data-tip', expect.stringContaining('无法读取本功能管理的 hosts 记录'))
+    await expect(page.locator('.stage-status')).toHaveAttribute('data-tip', expect.stringContaining('hosts 中的直连管理区标记不完整'))
+    await expect(page.locator('.stage-status')).toHaveClass(/bad/)
   })
 
   test('页栏只有一个动作：没有导入入口', async ({ page }) => {
@@ -465,7 +483,7 @@ test.describe('网络选路', () => {
     await expect(rows(page)).toHaveCount(2)
   }
 
-  const writeBtn = (page: Page) => page.locator('.hero .btn-primary', { hasText: '配置直连' })
+  const writeBtn = (page: Page) => page.locator('.stage-bar .btn-primary', { hasText: '配置直连' })
 
   test('清单空时不给写入入口，有待写入项才出', async ({ page }) => {
     await gotoBypass(page)
@@ -479,20 +497,20 @@ test.describe('网络选路', () => {
     await writeBtn(page).click()
     const dialog = page.locator('.dialog', { hasText: '确认直连配置' })
     await expect(dialog).toBeVisible()
-    await expect(dialog.locator('.lead')).toContainText('将为 2 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 2 个目标将更新 hosts 或持久路由')
     await expect(dialog.locator('.plan-host')).toHaveText(['xtbg.example.com', '172.33.0.0/16'])
     await expect(dialog.locator('.plan-action').first()).toHaveText('hosts 固定 xtbg.example.com → 172.30.2.109')
     await expect(dialog.locator('.plan-action').nth(1)).toHaveText('持久路由 绑 26.0.48.1（接口 vEthernet (TUN)）')
-    await expect(dialog.locator('.footer-hints')).toContainText('Windows 管理员授权')
+    await expect(dialog.locator('.lead')).toContainText('Windows 管理员授权')
 
     await dialog.locator('.btn-primary').click()
     await expect(dialog).toHaveCount(0)
     await expectToast(page, '已配置 2 项')
     expect(await e2e.count(page, 'bypass_apply')).toBe(1)
     // 写过的行从「需要处理」摘出去，不然那个数字永远降不下来
-    await expect(secHead(page, '需要处理')).toHaveCount(0)
+    await expect(secHead(page, '待处理')).toHaveCount(0)
     await expect(writeBtn(page)).toHaveCount(0)
-    await expect(page.locator('.hero .n')).toHaveText('2')
+    await expect(page.locator('.stage-count')).toHaveText('已配置直连 2 条')
     await expect(chip(page)).toHaveCount(2)
   })
 
@@ -502,7 +520,7 @@ test.describe('网络选路', () => {
     await page.locator('.dialog', { hasText: '确认直连配置' }).locator('.btn-primary').click()
     await expectToast(page, '已取消授权')
     await expect(writeBtn(page)).toHaveText('配置直连 2')
-    await expect(secHead(page, '需要处理')).toContainText('2 项')
+    await expect(secHead(page, '待处理')).toContainText('2 项')
     await expect(chip(page)).toHaveCount(0)
   })
 
@@ -510,18 +528,18 @@ test.describe('网络选路', () => {
     await gotoPending(page, { blocked: ['172.33.0.0/16'] })
     await writeBtn(page).click()
     const dialog = page.locator('.dialog', { hasText: '确认直连配置' })
-    await expect(dialog.locator('.lead')).toContainText('将为 1 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 1 个目标将更新 hosts 或持久路由')
     await expect(dialog.locator('.plan-blocked')).toHaveText('1 项暂不配置')
     await expect(dialog.locator('.plan-list li.blocked .plan-action')).toContainText(
       '未找到通往',
     )
   })
 
-  test('有一条写不进：结果弹窗交逐条账，回滚干净了就不留批次', async ({ page }) => {
+  test('有一条写不进：内联结果列出每条操作，回滚干净了就不留批次', async ({ page }) => {
     await gotoPending(page, { failed: ['172.33.0.0/16'] })
     await writeBtn(page).click()
     await page.locator('.dialog', { hasText: '确认直连配置' }).locator('.btn-primary').click()
-    const result = page.locator('.dialog', { hasText: '配置结果' })
+    const result = page.getByRole('region', { name: '配置结果' })
     await expect(result).toBeVisible()
     await expect(result.locator('.lead')).toHaveText('成功 1 · 无需更改 0 · 失败 1（按操作计）')
     await expect(result).toContainText('本次更改已撤销')
@@ -551,14 +569,14 @@ test.describe('网络选路', () => {
     await gotoPending(page, { failed: ['172.33.0.0/16'], rollbackFail: true })
     await writeBtn(page).click()
     await page.locator('.dialog', { hasText: '确认直连配置' }).locator('.btn-primary').click()
-    const result = page.locator('.dialog', { hasText: '配置结果' })
+    const result = page.getByRole('region', { name: '配置结果' })
     await expect(result).toContainText('自动撤销未完成')
     await expect(result).toContainText('写入 hosts 失败')
     // 回滚没成 = 写进去的还在系统里，这几行就得念「已配置」，批次也留着
     await expect(result.locator('.plan-action').first()).toHaveText('hosts 固定 · 已配置')
     await result.locator('.btn-secondary', { hasText: '撤销本次配置' }).click()
-    await expect(page.locator('.confirm-dialog')).toContainText('移除本次新增的持久路由')
-    await page.locator('.confirm-dialog .dialog-footer button', { hasText: '确定' }).click()
+    await expect(page.locator('.bp-confirm')).toContainText('移除本次新增的持久路由')
+    await page.locator('.bp-confirm .modal-foot button', { hasText: '确定' }).click()
     await expectToast(page, '已撤销上次配置')
     expect(await e2e.count(page, 'bypass_revert')).toBe(1)
     await expect(page.locator('.badge', { hasText: '已配置' })).toHaveCount(0)
@@ -571,7 +589,7 @@ test.describe('网络选路', () => {
     await page.locator('.dialog', { hasText: '确认直连配置' }).locator('.btn-primary').click()
     // 全批没报错，不值得拦弹窗——账目在 toast 里分得清
     await expectToast(page, '已配置 1 项，1 项无需更改')
-    await expect(page.locator('.dialog', { hasText: '配置结果' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '配置结果' })).toHaveCount(0)
   })
 
   test('提权进程没回传：整批按未知处理，不落「已配置」', async ({ page }) => {
@@ -588,11 +606,11 @@ test.describe('网络选路', () => {
     await gotoPending(page, { delayMs: 400 })
     await writeBtn(page).click()
     await page.locator('.dialog', { hasText: '确认直连配置' }).locator('.btn-primary').click()
-    await expect(page.locator('.hero .btn-primary', { hasText: '正在配置' })).toBeVisible()
-    await expect(page.locator('.hero .btn-secondary', { hasText: '检查全部' })).toBeDisabled()
+    await expect(page.locator('.stage-bar .btn-primary', { hasText: '正在配置' })).toBeVisible()
+    await expect(page.locator('.stage-bar .btn-secondary', { hasText: '刷新路由' })).toBeDisabled()
     await expect(page.locator('.probe-box input')).toBeDisabled()
     await expect(card(page).first().getByRole('button', { name: '重新探测' })).toBeDisabled()
-    await expect(card(page).first().getByRole('button', { name: '更多操作' })).toBeDisabled()
+    await expect(card(page).first().getByRole('button', { name: '移出', exact: true })).toBeDisabled()
     await expectToast(page, '已配置')
   })
 
@@ -614,12 +632,12 @@ test.describe('网络选路', () => {
     await expectToast(page, '已复制 2 条目标')
     await openHeroMenu(page)
     await page.locator('.popover .pop-item', { hasText: '撤销上次配置' }).click()
-    await page.locator('.confirm-dialog .dialog-footer button', { hasText: '确定' }).click()
+    await page.locator('.bp-confirm .modal-foot button', { hasText: '确定' }).click()
     await expectToast(page, '已撤销上次配置')
     await expect(writeBtn(page)).toHaveText('配置直连 2')
   })
 
-  test('写过的收成 chip，详情弹窗念的是「已配置」', async ({ page }) => {
+  test('写过的收成 chip，行内详情念的是「已配置」', async ({ page }) => {
     await bootUnlocked(page, {
       ...ROOT,
       bypass: {
@@ -668,13 +686,13 @@ test.describe('网络选路', () => {
 
     await writeBtn(page).click()
     const dialog = page.locator('.dialog', { hasText: '确认直连配置' })
-    await expect(dialog.locator('.lead')).toContainText('将为 1 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 1 个目标将更新 hosts 或持久路由')
     await expect(dialog.locator('.plan-blocked')).toHaveText('1 项暂不配置')
     const cdnRow = dialog.locator('.plan-list li', { hasText: 'cdn.example.com' })
     await expect(cdnRow.locator('.plan-action')).toContainText('地址可能随 CDN 节点变化')
 
     await cdnRow.locator('.plan-cdn input').check()
-    await expect(dialog.locator('.lead')).toContainText('将为 2 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 2 个目标将更新 hosts 或持久路由')
     await expect(dialog.locator('.plan-blocked')).toHaveCount(0)
     await expect(cdnRow.locator('.plan-action')).toHaveText('hosts 固定 cdn.example.com → 172.30.2.109')
     await dialog.locator('.btn-primary').click()
@@ -696,7 +714,7 @@ test.describe('网络选路', () => {
     await expect(dialog.locator('.plan-action')).toContainText('10.20.0.1/32')
     const help = dialog.getByRole('region', { name: '直连出口处理指引' })
     await expect(help).toBeVisible()
-    for (const text of ['未找到可用出口', 'Win + R', 'ncpa.cpl', '内网 VPN', '代理客户端', 'DIRECT', '检查全部', '配置直连']) {
+    for (const text of ['未找到可用出口', 'Win + R', 'ncpa.cpl', '内网 VPN', '代理客户端', 'DIRECT', '刷新路由', '配置直连']) {
       await expect(help).toContainText(text)
     }
     await expect(consent).toBeChecked()
@@ -728,12 +746,12 @@ test.describe('网络选路', () => {
     await expect(dialog.getByRole('button', { name: '确认并配置' })).toBeDisabled()
     const consent = dialog.getByRole('checkbox', { name: '同意固定当前 IP（125.39.27.223）' })
     await consent.check()
-    await expect(dialog.locator('.lead')).toContainText('将为 1 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 1 个目标将更新 hosts 或持久路由')
     await expect(dialog.locator('.plan-action').filter({ hasText: '持久路由 绑 172.33.122.254（接口 以太网）' })).toBeVisible()
     const privateTarget = dialog.locator('.plan-list li', { hasText: '10.0.0.243/32' })
     await expect(privateTarget.getByRole('combobox', { name: '直连出口' })).toBeVisible()
     await privateTarget.getByRole('combobox', { name: '直连出口' }).selectOption('16|26.0.48.1')
-    await expect(dialog.locator('.lead')).toContainText('将为 2 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 2 个目标将更新 hosts 或持久路由')
     await expect(privateTarget.locator('.plan-action')).toHaveText('持久路由 绑 26.0.48.1（接口 本地连接）')
     await expect(consent).toBeChecked()
     await expect(dialog.locator('.plan-blocked')).toHaveCount(0)
@@ -746,16 +764,16 @@ test.describe('网络选路', () => {
   })
 
   // 用稳定的可访问名称定位，进度变化时仍能停止重验。
-  const revalidateBtn = (page: Page) => page.locator('.hero .btn-secondary').filter({ hasText: /检查全部|停止检查/ })
+  const revalidateBtn = (page: Page) => page.locator('.stage-bar .btn-secondary').filter({ hasText: /刷新路由|停止检查/ })
 
-  test('检查全部逐条串行，进度数得出来', async ({ page }) => {
+  test('刷新路由逐条串行，进度数得出来', async ({ page }) => {
     await gotoPending(page, {}, 250)
-    const all = page.locator('.hero .btn-secondary', { hasText: '检查全部' })
+    const all = page.locator('.stage-bar .btn-secondary', { hasText: '刷新路由' })
     await expect(all).toBeVisible()
     await all.click()
     // 逐条：进度按已探完的条目走，第一颗还在飞的时候是 0/2
-    await expect(page.locator('.hero .btn-secondary', { hasText: '停止检查 0/2' })).toBeVisible()
-    await expect(page.locator('.hero .btn-secondary', { hasText: '停止检查 1/2' })).toBeVisible()
+    await expect(page.locator('.stage-bar .btn-secondary', { hasText: '停止检查 0/2' })).toBeVisible()
+    await expect(page.locator('.stage-bar .btn-secondary', { hasText: '停止检查 1/2' })).toBeVisible()
     await expectToast(page, '检查完成')
     expect(await e2e.count(page, 'bypass_recheck')).toBe(2)
   })
@@ -763,7 +781,7 @@ test.describe('网络选路', () => {
   test('重验途中再点一次就是停：下一颗不再探', async ({ page }) => {
     await gotoPending(page, {}, 400)
     await revalidateBtn(page).click()
-    await expect(page.locator('.hero .btn-secondary', { hasText: '停止检查 0/2' })).toBeVisible()
+    await expect(page.locator('.stage-bar .btn-secondary', { hasText: '停止检查 0/2' })).toBeVisible()
     await revalidateBtn(page).click()
     await expectToast(page, '已停止检查，完成 0/2 项')
     expect(await e2e.count(page, 'bypass_recheck')).toBe(1)
@@ -777,7 +795,7 @@ test.describe('网络选路', () => {
     }))
     await writeBtn(page).click()
     const dialog = page.getByRole('dialog', { name: '配置确认' })
-    await expect(dialog.locator('.lead')).toContainText('将为 1 个目标更新 hosts 或持久路由')
+    await expect(dialog.locator('.lead')).toContainText('以下 1 个目标将更新 hosts 或持久路由')
     await expect(dialog.getByRole('region', { name: '直连出口处理指引' })).toBeVisible()
     await expect(dialog.locator('.plan-list li', { hasText: 'blocked.example.com' })).not.toContainText('hosts 固定')
     await dialog.getByRole('button', { name: '确认并配置' }).click()
@@ -804,14 +822,14 @@ test.describe('网络选路', () => {
     await writeBtn(page).click()
     await page.getByRole('dialog', { name: '配置确认' }).getByRole('button', { name: '确认并配置' }).click()
     await expectToast(page, '已配置 1 项')
-    // 写完又验通了的那条收进 chip：移出清单改在详情弹窗里做
+    // 写完又验通了的那条收进 chip：移出清单改在行内详情里做
     await expect(chip(page, 'single.example.com')).toBeVisible()
     await chip(page, 'single.example.com').click()
     await page.locator('.detail-dialog').getByRole('button', { name: '移出清单' }).click()
-    await expect(page.locator('.confirm-dialog')).toContainText('将同时清理本功能为该目标创建')
-    await page.locator('.confirm-dialog .dialog-footer button', { hasText: '确定' }).click()
+    await expect(page.locator('.bp-confirm')).toContainText('将同时清理本功能为所列目标创建')
+    await page.locator('.bp-confirm .modal-foot button', { hasText: '确定' }).click()
     await expect(rows(page)).toHaveCount(0)
-    await expect(page.locator('.hero')).toHaveCount(0)
+    await expect(page.locator('.stage-count')).toHaveText('已配置直连 0 条')
     await expect(writeBtn(page)).toHaveCount(0)
     expect(await e2e.count(page, 'bypass_revert')).toBe(0)
   })
@@ -824,7 +842,7 @@ test.describe('网络选路', () => {
       }))
       await chip(page, 'single.example.com').click()
       await page.locator('.detail-dialog').getByRole('button', { name: '移出清单' }).click()
-      await page.locator('.confirm-dialog').getByRole('button', { name: '确定', exact: true }).click()
+      await page.locator('.bp-confirm').getByRole('button', { name: '确定', exact: true }).click()
       await expectToast(page, cancelled ? '已取消授权' : '清理失败')
       await expect(chip(page, 'single.example.com')).toBeVisible()
       expect((await e2e.snapshot(page)).bypass.targets).toHaveLength(1)
@@ -838,7 +856,7 @@ test.describe('网络选路', () => {
     await expectToast(page, '已配置 1 项')
     await openHeroMenu(page)
     await page.locator('.popover .pop-item', { hasText: '撤销上次配置' }).click()
-    await page.locator('.confirm-dialog .dialog-footer button', { hasText: '确定' }).click()
+    await page.locator('.bp-confirm .modal-foot button', { hasText: '确定' }).click()
     await expectToast(page, '撤销未完成：删除路由失败')
     await openHeroMenu(page)
     await expect(page.locator('.popover .pop-item', { hasText: '撤销上次配置' })).toBeEnabled()
@@ -852,7 +870,7 @@ test.describe('网络选路', () => {
     await expectToast(page, '1 项尚未确认直连')
     await expect(card(page, 'single.example.com').locator('.badge')).toHaveText(['目标不可达', '需检查'])
     await cardBtn(page, 'single.example.com', '重新探测')
-    await expect(page.getByRole('dialog', { name: '探测结论' })).toBeVisible()
+    await expect(page.getByRole('region', { name: '探测结论' })).toBeVisible()
     await expect(page.locator('.badge', { hasText: '需检查' })).toHaveCount(1)
   })
 
@@ -880,7 +898,7 @@ test.describe('网络选路', () => {
     await expect(page.getByRole('textbox', { name: '待探测目标' })).toBeEnabled()
     await expect(page.getByRole('textbox', { name: '待探测目标' })).toHaveValue(DOMAIN)
     await expect(page.locator('.bp-probe-progress')).toHaveCount(0)
-    await expect(page.getByRole('dialog', { name: '探测结论' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '探测结论' })).toHaveCount(0)
     expect(await e2e.count(page, 'bypass_cancel_probe')).toBe(1)
     expect(await e2e.count(page, 'bypass_save')).toBe(0)
     expect((await e2e.snapshot(page)).bypass.targets).toHaveLength(0)
@@ -918,7 +936,7 @@ test.describe('网络选路', () => {
     await expect(page.locator('.bp-probe-progress')).toContainText('stored.example.com')
     await page.getByRole('button', { name: '取消探测', exact: true }).click()
     await expectToast(page, '已取消探测')
-    await expect(page.getByRole('dialog', { name: '探测结论' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '探测结论' })).toHaveCount(0)
     expect((await e2e.snapshot(page)).bypass.targets).toEqual(before)
   })
 
@@ -931,7 +949,7 @@ test.describe('网络选路', () => {
     await page.getByRole('button', { name: '取消探测', exact: true }).click()
     await expectToast(page, '已取消探测')
     await expect(page.getByRole('textbox', { name: '该条目的原始输入' })).toHaveValue('changed.example.com')
-    await expect(page.getByRole('dialog', { name: '探测结论' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '探测结论' })).toHaveCount(0)
     expect((await e2e.snapshot(page)).bypass.targets).toEqual(before)
   })
 
@@ -939,20 +957,20 @@ test.describe('网络选路', () => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await gotoPending(page)
     await expect(page.getByRole('region', { name: '目标探测' }).getByRole('button', { name: '开始探测' })).toBeVisible()
-    await expect(page.locator('.hero')).toBeVisible()
-    await expect(page.locator('.hero .of')).toHaveText('/ 2 直连可用')
-    await expect(page.locator('.hero .sub')).toContainText('出口：vEthernet (TUN) 1')
-    await expect(page.locator('.hero .sub')).toContainText('按网段路由 1')
-    await expect(secHead(page, '需要处理')).toContainText('2 项')
-    await expect(secHead(page, '直连可用')).toHaveCount(0)
+    await expect(page.locator('.network-direct > .stage-bar')).toBeVisible()
+    await expect(page.locator('.stage-count')).toHaveText('已配置直连 0 条')
+    await expect(page.locator('.stage-status')).toHaveAttribute('data-tip', expect.stringContaining('出口：vEthernet (TUN) 1'))
+    await expect(page.locator('.stage-status')).toHaveAttribute('data-tip', expect.stringContaining('按网段路由 1'))
+    await expect(secHead(page, '待处理')).toContainText('2 项')
+    await expect(secHead(page, '可用目标')).toHaveCount(0)
     await expect(card(page, 'xtbg.example.com').locator('.l2 .mono')).toHaveText('172.30.2.109')
     await expect(card(page, 'xtbg.example.com').locator('.l2')).toContainText('出口 vEthernet (TUN)')
     await expect(card(page, '172.33.0.0/16').locator('.l2')).toContainText('按网段路由，无需 DNS 解析')
     await expect(page.locator('.page-note')).toContainText('清单显示上次探测结果')
 
     await page.setViewportSize({ width: 900, height: 720 })
-    for (const button of ['配置直连 2', '检查全部']) {
-      const element = page.locator('.hero').getByRole('button', { name: button, exact: true })
+    for (const button of ['配置直连 2', '刷新路由']) {
+      const element = page.locator('.network-direct > .stage-bar').getByRole('button', { name: button, exact: true })
       await expect(element).toBeVisible()
       const box = await element.boundingBox()
       expect(box!.x + box!.width).toBeLessThanOrEqual(900)
@@ -960,4 +978,176 @@ test.describe('网络选路', () => {
     const moreBox = await page.locator('.hero-more').boundingBox()
     expect(moreBox!.x + moreBox!.width).toBeLessThanOrEqual(900)
   })
+})
+
+test.describe('网络选路改版验收', () => {
+  for (const theme of ['ink', 'paper']) {
+    for (const { width, height } of [{ width: 1040, height: 670 }, { width: 800, height: 600 }]) {
+      test(`${theme} ${width}×${height} 下保持单行控件和内联详情`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height })
+        await gotoBypass(page, {
+          ...scenario('needRoute', {
+            targets: [
+              { host: 'pending.example.com', verdict: 'needRoute', address: '10.20.0.23',
+                nextHop: '10.20.0.1', interfaceName: 'Ethernet' },
+              { host: 'stale.example.com', verdict: 'unreachable', stale: true },
+              { host: 'internal-application-with-a-long-name.example.com', verdict: 'directOk',
+                address: '10.20.0.24', nextHop: '10.20.0.1', interfaceName: '企业 VPN Ethernet', applyState: 'applied' },
+            ],
+          }),
+          settings: { ...ROOT.settings, theme },
+        })
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'ink' ? 'dark' : 'light')
+        const root = page.locator('.network-direct')
+        const toolbox = root.locator('.stage-bar')
+        await expect(toolbox).toContainText('已配置直连 1 条')
+        await expect(toolbox).toContainText('系统路由：待配置 1 项')
+        const actionBounds = await toolbox.locator('.bar-r button').evaluateAll(buttons =>
+          buttons.map(button => ({ y: button.getBoundingClientRect().top, right: button.getBoundingClientRect().right })))
+        expect(new Set(actionBounds.map(({ y }) => y)).size).toBe(1)
+        expect(Math.max(...actionBounds.map(({ right }) => right))).toBeLessThanOrEqual(width)
+
+        const form = root.locator('.bp-probe form')
+        const probeInput = form.getByRole('textbox')
+        const probeButton = form.getByRole('button')
+        const uiFont = await toolbox.locator('.stage-title').evaluate(el => getComputedStyle(el).fontFamily)
+        await expect(probeInput).toHaveCSS('height', '34px')
+        await expect(probeInput).toHaveCSS('font-family', uiFont)
+        await expect(probeInput).toHaveCSS('font-size', '13px')
+        await expect(probeInput).toHaveCSS('font-weight', '400')
+        await expect(probeButton).toHaveCSS('height', '34px')
+        await expect(probeButton).toBeDisabled()
+        await expect(form).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expect(form).toHaveCSS('background-image', 'none')
+        const inputBackground = await probeInput.evaluate(el => getComputedStyle(el).backgroundColor)
+        await probeInput.fill('   ')
+        await expect(probeButton).toBeDisabled()
+        await probeInput.fill('new.example.com')
+        await expect(probeButton).toBeEnabled()
+        await expect(probeInput).toHaveCSS('background-color', inputBackground)
+        await expect(form).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await probeInput.press('Enter')
+        const result = root.locator('.bp-probe').getByRole('region', { name: '探测结论' })
+        await expect(result.locator('.concl-overview')).toContainText('new.example.com')
+        await expect(result.locator('.concl-overview')).toContainText('解析 IP')
+        await expect(result.locator('.concl-overview')).toContainText('当前路径')
+        await expect(result.getByRole('button', { name: '加入直连清单' })).toBeEnabled()
+        await expect(root.getByRole('dialog')).toHaveCount(0)
+        expect(await e2e.count(page, 'bypass_probe')).toBe(1)
+        expect(await e2e.count(page, 'bypass_apply')).toBe(0)
+        await page.screenshot({ path: testInfo.outputPath('probe.png') })
+        await result.getByRole('button', { name: '关闭', exact: true }).click()
+
+        const filter = root.locator('.bp-filter')
+        const filterInput = filter.getByRole('textbox')
+        await expect(filter).toHaveCSS('height', '22px')
+        await expect(filter).toHaveCSS('border-radius', '6px')
+        await expect(filterInput).toHaveCSS('width', '120px')
+        await expect(filterInput).toHaveCSS('font-size', '11px')
+        await expect(filterInput).toHaveCSS('font-family', uiFont)
+        await expect(filterInput).toHaveCSS('font-weight', '400')
+        await expect(filterInput).toHaveAttribute('placeholder', '按名称筛选...')
+        const row = root.locator('.bp-ok-row')
+        const node = row.locator('.node-pill.mono')
+        await expect(node).toContainText('10.20.0.24 · 企业 VPN Ethernet')
+        const monoFont = await node.evaluate(el => getComputedStyle(el).fontFamily)
+        expect(monoFont).toMatch(/monospace, "HarmonyOS Sans SC"$/)
+        await expect(node).toHaveCSS('font-variant-numeric', 'tabular-nums')
+        await expect(node).toHaveCSS('white-space', 'nowrap')
+        await expect(row.getByRole('button', { name: '重测' })).toBeInViewport()
+        await expect(row.getByRole('button', { name: '移除' })).toBeInViewport()
+        await row.locator('.bp-rule-toggle').click()
+        const detail = row.getByRole('region', { name: '直连详情' })
+        await expect(detail).toContainText('10.20.0.24')
+        await expect(detail).toContainText('10.20.0.1')
+        const originalInput = detail.getByRole('textbox', { name: '该条目的原始输入' })
+        await expect(originalInput).toHaveCSS('font-family', monoFont)
+        await expect(originalInput).toHaveCSS('font-size', '13px')
+        await expect(root.getByRole('dialog')).toHaveCount(0)
+        expect(await root.locator('.scroll-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+        await page.screenshot({ path: testInfo.outputPath('detail.png') })
+
+        const configure = toolbox.getByRole('button', { name: '配置直连 1' })
+        await configure.click()
+        const modal = root.getByRole('dialog', { name: '配置确认' })
+        await expect(modal).toHaveCSS('width', '440px')
+        await expect(modal).toContainText('pending.example.com')
+        await expect(modal).toContainText('10.20.0.23/32')
+        await expect(modal.getByRole('button', { name: '确认并配置' })).toBeEnabled()
+        await expect(modal.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+        await page.screenshot({ path: testInfo.outputPath('confirm.png') })
+        await page.keyboard.press('Escape')
+        await expect(modal).toHaveCount(0)
+        await expect(configure).toBeFocused()
+        expect(await e2e.count(page, 'bypass_apply')).toBe(0)
+      })
+    }
+  }
+
+  test('长清单底部重探时，进度和结论都回到视口内', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 })
+    await gotoBypass(page, scenario('needRoute', {
+      recheckDelayMs: 800,
+      targets: Array.from({ length: 20 }, (_, index) => ({
+        host: `target-${String(index).padStart(2, '0')}.example.com`,
+        verdict: 'needRoute',
+      })),
+    }))
+    const target = card(page, 'target-19.example.com')
+    await target.scrollIntoViewIfNeeded()
+    await expect(page.getByRole('region', { name: '目标探测' })).not.toBeInViewport()
+    await cardBtn(page, 'target-19.example.com', '重新探测')
+    await expect(page.getByRole('button', { name: '取消探测', exact: true })).toBeInViewport()
+    const result = page.getByRole('region', { name: '探测结论' })
+    await expect(result).toBeInViewport()
+    await expect(result.locator('.concl-target')).toContainText('target-19.example.com')
+    expect(await e2e.count(page, 'bypass_recheck')).toBe(1)
+  })
+
+  test('清理失效规则先列出目标，Esc 取消，确认后仅移除失效项', async ({ page }) => {
+    await gotoBypass(page, scenario('directOk', {
+      targets: [
+        { host: 'stale.example.com', verdict: 'hostsOnly', stale: true, address: '10.20.0.2' },
+        { host: '10.30.0.0/16', kind: 'cidr', verdict: 'unreachable', nextHop: '10.20.0.1' },
+        { host: 'healthy.example.com', verdict: 'directOk' },
+      ],
+    }))
+    const cleanup = page.getByRole('button', { name: '清理失效规则' })
+    const confirm = page.getByRole('dialog', { name: '清理失效规则' })
+    await cleanup.click()
+    await expect(confirm).toHaveCSS('width', '380px')
+    await expect(confirm).toContainText('stale.example.com → 10.20.0.2')
+    await expect(confirm).toContainText('10.30.0.0/16')
+    await expect(confirm).toContainText('网关 10.20.0.1')
+    await expect(confirm).not.toContainText('healthy.example.com')
+    await expect(confirm.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(confirm).toHaveCount(0)
+    await expect(cleanup).toBeFocused()
+    expect(await e2e.count(page, 'bypass_delete')).toBe(0)
+    await cleanup.click()
+    await confirm.getByRole('button', { name: '确定', exact: true }).click()
+    await expectToast(page, '已清理 2 项失效规则')
+    expect(await e2e.count(page, 'bypass_delete')).toBe(2)
+    await expect(rows(page)).toHaveCount(1)
+    await expect(chip(page, 'healthy.example.com')).toBeVisible()
+  })
+
+  for (const width of [1040, 390]) {
+    test(`Web ${width}px 隐藏网络选路入口并拦截直达`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 670 })
+      // 直达桌面专属路径时，仍以 Web 运行时启动应用。
+      await page.route('**/bypass', async route => {
+        const response = await route.fetch()
+        const body = (await response.text()).replace('<head>', '<head><meta name="desko-runtime" content="web">')
+        await route.fulfill({ response, body })
+      })
+      const app = await webApp(page, ROOT, '/bypass')
+      await app.login()
+      await expect(page).not.toHaveURL(/\/bypass$/)
+      if (width === 390) await page.getByRole('button', { name: '更多', exact: true }).click()
+      await expect(page.locator('a[href="/bypass"]')).toHaveCount(0)
+      expect(app.invocations.some(command => command === 'bypass_list')).toBe(false)
+    })
+  }
 })

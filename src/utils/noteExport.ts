@@ -1,7 +1,8 @@
 import TurndownService from 'turndown'
 import type { Note } from '../types'
 import { attachmentNameFromSrc } from '../services/attachmentSrc'
-import { extractTags, htmlToTagText, formatAbsTime, stripTagsFromHtml, stripTagsFromText } from './format'
+import { noteDisplay } from './noteDisplay'
+import { extractTags, htmlToTagText, htmlToText, formatAbsTime, stripTagsFromHtml, stripTagsFromText } from './format'
 
 export const NOTE_EXPORT_FORMATS = [
   { id: 'markdown', label: 'Markdown', extension: 'md' },
@@ -25,10 +26,18 @@ export function noteExportFilename(title: string): string {
   return name
 }
 
+function filenameTitle(note: Note, html: string) {
+  const explicitTitle = noteDisplay(html).title
+  if (explicitTitle) return explicitTitle
+  const storedTitle = stripTagsFromText(note.title).trim()
+  if (storedTitle && storedTitle !== '小记' && storedTitle !== '笔记') return storedTitle
+  return [...(htmlToText(html).split('\n').find(line => line.trim())?.trim() ?? '')].slice(0, 20).join('')
+}
+
 function exportBody(html: string, images: Record<string, string>) {
   const body = document.createElement('div')
   // 标签统一在文档头部展示，正文沿用列表的标签隐藏规则（同时清洗 HTML）。
-  body.innerHTML = stripTagsFromHtml(html)
+  body.innerHTML = html
   let missingImages = 0
   for (const image of body.querySelectorAll('img')) {
     const name = attachmentNameFromSrc(image.getAttribute('src'))
@@ -91,17 +100,22 @@ export function buildNoteExport(notes: Note[], format: NoteExportFormat, images:
   let missingImages = 0
   const articles: string[] = []
   const files: NoteExportFile[] = []
+  let pdfFilename = '小记导出.pdf'
   for (const note of notes) {
-    const { body, missingImages: missing } = exportBody(note.content_html, images)
+    const html = stripTagsFromHtml(note.content_html)
+    const { body, missingImages: missing } = exportBody(html, images)
     missingImages += missing
     const title = exportTitle(note.title)
     const tags = extractTags(htmlToTagText(note.content_html)).map(tag => '#' + tag).join(' ')
     const dates = `创建于 ${formatAbsTime(note.created_at)} · 更新于 ${formatAbsTime(note.updated_at)}`
     const article = `<article><header><h1>${escape(title)}</h1><p>${escape(dates)}</p>${tags ? `<p>${escape(tags)}</p>` : ''}</header>${body.innerHTML}</article>`
     articles.push(article)
-    if (format === 'pdf') continue
+    const base = noteExportFilename(filenameTitle(note, html))
+    if (format === 'pdf') {
+      if (notes.length === 1) pdfFilename = `${base}.pdf`
+      continue
+    }
     const extension = NOTE_EXPORT_FORMATS.find(f => f.id === format)!.extension
-    const base = noteExportFilename(title)
     let name = `${base}.${extension}`
     for (let suffix = 2; used.has(name.toLowerCase()); suffix++) name = `${base} (${suffix}).${extension}`
     used.add(name.toLowerCase())
@@ -110,6 +124,6 @@ export function buildNoteExport(notes: Note[], format: NoteExportFormat, images:
       : (format === 'word' ? '\ufeff' : '') + documentHtml(title, [article], format === 'word')
     files.push({ name, content })
   }
-  if (format === 'pdf' && notes.length) files.push({ name: '小记导出.pdf', content: documentHtml(notes.length === 1 ? exportTitle(notes[0].title) : '小记导出', articles, false) })
+  if (format === 'pdf' && notes.length) files.push({ name: pdfFilename, content: documentHtml(notes.length === 1 ? exportTitle(notes[0].title) : '小记导出', articles, false) })
   return { files, missingImages }
 }

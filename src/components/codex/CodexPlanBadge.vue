@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import type { CodexAccount } from '../../services/api/codex'
 import { codexPlan } from '../../utils/codexPlan'
-import AppIcon from '../shared/AppIcon.vue'
 
 const props = defineProps<{ account: CodexAccount }>()
 const plan = computed(() => codexPlan(props.account))
@@ -10,7 +9,6 @@ const plan = computed(() => codexPlan(props.account))
 
 <template>
   <span class="tier" :class="`plan-${plan.kind}`" :title="`账号类型：${plan.label}`">
-    <AppIcon :name="plan.icon" :size="12" :filled="plan.kind.startsWith('pro')" />
     {{ plan.label }}
   </span>
 </template>
@@ -24,9 +22,9 @@ const plan = computed(() => codexPlan(props.account))
    尺寸也对齐 global 的 .badge（20px、无描边）：它和「当前」并排在同一行，
    一个是 22px 带框、一个是 20px 无框，会读成两套牌。 */
 .tier {
-  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 20px; padding: 0 7px; border-radius: var(--radius-tag);
-  font-size: var(--text-2xs); font-weight: 600; letter-spacing: .03em;
+  font-size: var(--text-2xs); font-weight: 600; line-height: 1; letter-spacing: .03em;
   color: var(--text-secondary); background: var(--fill); white-space: nowrap;
 }
 .plan-pro-lite,

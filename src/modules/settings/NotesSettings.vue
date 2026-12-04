@@ -37,19 +37,19 @@ async function togglePasteCleanup(event: Event) {
       v-if="noteKey.is_set"
       class="setting-item clickable"
       type="button"
-      aria-label="修改小记口令"
+      aria-label="修改笔记口令"
       @click="emit('openChangeNoteKey', noteKey.is_open ? 'change' : 'unlock')"
     >
       <div class="setting-info">
-        <span class="setting-name">修改小记口令</span>
+        <span class="setting-name">修改笔记口令</span>
         <span v-if="!noteKey.is_open" class="setting-desc">需先解锁再修改</span>
       </div>
       <AppIcon class="arrow-icon" name="chevRight" :size="16" />
     </button>
     <div v-else class="setting-item">
       <div class="setting-info">
-        <span class="setting-name">小记口令</span>
-        <span class="setting-desc">首次加密小记时设置，所有加密小记共用。</span>
+        <span class="setting-name">笔记口令</span>
+        <span class="setting-desc">首次加密笔记时设置，所有加密笔记共用。</span>
       </div>
     </div>
   </div>

@@ -27,16 +27,22 @@ pub fn delete_file_shortcut(state: State<AppState>, id: String) -> Result<(), Ap
 }
 
 #[tauri::command]
-pub fn update_file_shortcut(state: State<AppState>, id: String, name: Option<String>, path: Option<String>, shortcut_type: Option<String>) -> Result<(), AppError> {
+pub fn update_file_shortcut(state: State<AppState>, id: String, name: Option<String>, path: Option<String>, shortcut_type: Option<String>, notes: Option<String>) -> Result<(), AppError> {
     let _key = services::get_master_key(&state)?;
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-    db.update_file_shortcut(&id, name.as_deref(), path.as_deref(), shortcut_type.as_deref())
+    db.update_file_shortcut(&id, name.as_deref(), path.as_deref(), shortcut_type.as_deref(), notes.as_deref())
 }
 
 #[tauri::command]
 pub fn open_file(path: String) -> Result<(), AppError> {
     open::that(&path).map_err(|e| AppError::Io(format!("无法打开: {}", e)))?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn reveal_file_shortcut(path: String) -> Result<(), AppError> {
+    tauri_plugin_opener::reveal_item_in_dir(path)
+        .map_err(|e| AppError::Io(format!("无法在资源管理器定位: {}", e)))
 }
 
 /// Windows Terminal 的候选落点：便携版、商店版（App Execution Alias 目录）、裸名走 PATH。

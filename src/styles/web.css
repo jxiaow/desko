@@ -1,43 +1,12 @@
 /* 浏览器专用适配；阅读列居中沿用桌面共用的页面骨架。 */
 .app-root.web-runtime .main-area { min-width: 0; }
 
-/* 宽屏浏览器用有名称的导航；216px 侧栏 + 两侧 32px 留白 + 内容列。
-   内容列最多 1280px，工具栏沿用同一列的外边缘；中等窗口保留原图标轨。 */
-@media (min-width: 1100px) {
-  .app-root.web-runtime.codex-layout {
-    --sidebar-rail-w: 216px;
-    --workspace-toolbar-height: 64px;
-    /* 浏览器里标题栏是应用自绘的一排（品牌 + 页名 + 工具位），沿用 64px 这一档；
-       桌面那 34px 是系统窗口带，两边不同用途不共用一个高度。 */
-    --window-bar-height: 64px;
-    --workspace-content-max: 1280px;
-    --page-search-max: 360px;
-  }
-  .app-root.web-runtime .web-workspace-sidebar { padding: 12px 12px 16px; }
-  .web-runtime .web-workspace-sidebar .sidebar-nav { align-items: stretch; gap: 28px; }
-  .web-runtime .web-workspace-sidebar .sidebar-group { align-items: stretch; gap: 4px; }
-  .web-runtime .web-workspace-sidebar .sidebar-group-title { display: block; padding: 0 14px 8px; color: var(--text-muted); font-size: var(--text-xs); line-height: 20px; }
-  .web-runtime .web-workspace-sidebar :is(.nav-item, .foot-item) { width: 100%; height: 40px; flex-basis: 40px; justify-content: flex-start; gap: 12px; padding-inline: 14px; font: inherit; }
-  .web-runtime .web-workspace-sidebar :is(.nav-text, .foot-text) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-base); }
-  .web-runtime .web-workspace-sidebar .nav-item.active .nav-text { font-weight: 600; }
-  .web-runtime .web-workspace-sidebar .sidebar-foot { align-items: stretch; gap: 4px; padding-top: 16px; }
-  .web-runtime .web-workspace-sidebar .web-sidebar-logout { display: flex; }
-  .app-root.web-runtime.codex-layout .titlebar-app { display: flex; align-items: center; gap: 10px; width: calc(100% - 24px); height: 40px; padding: 0 14px; color: var(--text); text-align: left; font: inherit; }
-  .app-root.web-runtime.codex-layout .titlebar-app .brand-logo { width: 22px; height: 22px; flex-shrink: 0; }
-  .app-root.web-runtime.codex-layout .titlebar-wordmark { display: block; font-size: var(--text-lg); font-weight: 600; letter-spacing: -.025em; }
-  .app-root.web-runtime.codex-layout .titlebar-outer .titlebar-crumb { font-size: var(--text-lg); line-height: 28px; }
-  /* 浏览器里没有窗口钮，但目录开关住在同一位（.titlebar-fixed-tools）：
-     整块 display:none 会把目录入口一起藏掉，窄屏又没有 Ctrl+B，等于丢了展开目录。 */
-  .app-root.web-runtime.codex-layout .titlebar-outer .titlebar-buttons > :not(.titlebar-fixed-tools) { display: none; }
-  .app-root.web-runtime.codex-layout #workspace-page-toolbar :is(.search-box, .bar-btn, .btn-primary, .btn-secondary) { height: 36px; }
-  .app-root.web-runtime.codex-layout #workspace-page-toolbar .bar-btn { min-width: 36px; }
-}
+.web-runtime .web-workspace-sidebar .web-sidebar-logout { display: flex; }
 
-@media (max-width: 760px), (hover: none) and (max-width: 1024px) {
+@media (max-width: 760px) {
   .app-root.web-runtime {
     --page-gutter: 16px;
     --dock-clearance: calc(96px + env(safe-area-inset-bottom));
-    --toast-side: 0px !important;
   }
   .app-root.web-runtime .app-layout { flex-direction: column; }
   .app-root.web-runtime .main-area { height: auto; min-height: 0; }
@@ -136,69 +105,35 @@
   .app-root.web-runtime .unlock-error { white-space: normal; text-align: center; }
 }
 
-/* 工作区与桌面共用结构；窄屏标题栏只留品牌与页名两排，页级动作回到内容区页头。 */
-.app-root.web-runtime .workspace-surface { min-height: 0; }
-@media (max-width: 760px), (hover: none) and (max-width: 1024px) {
+@media (max-width: 760px) {
   .app-root.web-runtime.codex-layout {
     --sidebar-rail-w: 0px;
-    --workspace-gutter: 16px;
-    --workspace-directory-offset: 0px !important;
-    /* 窄屏标题栏两排：品牌 56 + 页名 48 = 104。--window-bar-height 喂的是整块标题栏
-       （TitleBar 的 scoped 规则按它定高，压得过本文件的显式高度）；
-       页名那一排单独用 .titlebar-page 的 inset/height 定位。 */
-    --window-bar-height: 104px;
-    --workspace-toolbar-height: 56px;
+    --workspace-toolbar-height: 32px;
+    --workspace-button-height: 32px;
+    --workspace-directory-offset: 0px;
     --workspace-window-space: 0px;
+    --workspace-content-padding: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
   }
-  /* 品牌 56 + 页名 48；页头带取消上下呼吸，让 56 + 48 + 56 仍是改动前的 160px。 */
-  .app-root.web-runtime .titlebar-outer {
-    height: calc(104px + env(safe-area-inset-top));
-    flex-basis: calc(104px + env(safe-area-inset-top));
-    padding-top: 0;
-  }
-  .app-root.web-runtime .workspace-head { padding-block: 0; }
-  /* 窄屏标题伸出实际占位的 40px。正文直出时给标题让位，Codex 的页签保持固定位置。 */
-  .app-root.web-runtime:has(.titlebar-crumb) .workspace-head:not(:has(#workspace-page-toolbar > *)) + .workspace-body,
-  .app-root.web-runtime .workspace-head:has(#workspace-page-toolbar > .cx-header-tabs) {
-    margin-block-start: calc(var(--window-bar-height) - 40px + env(safe-area-inset-top));
-  }
-  .app-root.web-runtime .titlebar-brandcell { display: none; }
-  .app-root.web-runtime .titlebar-outer .titlebar-page {
-    inset: calc(56px + env(safe-area-inset-top)) 14px 0;
-    height: 48px;
-  }
-  .app-root.web-runtime .titlebar-outer .titlebar-buttons {
-    position: absolute;
-    right: 8px;
-    top: env(safe-area-inset-top);
-    height: 48px;
-    padding: 0;
-  }
-  .app-root.web-runtime .titlebar-outer .titlebar-buttons::before { display: none; }
   .app-root.web-runtime #workspace-page-toolbar :is(.page-bar, .cx-band-controls) {
-    height: 56px;
-    min-height: 56px;
-    flex-wrap: nowrap;
-    padding: 0;
+    height: auto;
+    min-height: 32px;
+    flex-wrap: wrap;
     gap: 6px;
   }
-  .app-root.web-runtime #workspace-page-toolbar :is(.page-bar, .cx-band-controls) > :first-child { margin-left: 0; }
-  .app-root.web-runtime #workspace-page-toolbar .search-box { flex: 1 1 80px; width: auto; min-width: 80px; max-width: none; height: 44px; }
-  .app-root.web-runtime #workspace-page-toolbar :is(.bar-btn, .btn-primary, .btn-secondary) { min-height: 44px; }
-  .app-root.web-runtime #workspace-page-toolbar .bar-btn { min-width: 40px; }
-  .app-root.web-runtime #workspace-page-toolbar .page-actions { gap: 4px; }
-  .app-root.web-runtime #workspace-page-toolbar > .cx-header-tabs { flex: 1 0 auto; align-self: flex-start; height: 48px; margin: 0; }
-  .app-root.web-runtime #workspace-page-toolbar .cx-header-tabs .cx-tab { min-height: 44px; padding-inline: 10px; }
-  .app-root.web-runtime #workspace-page-toolbar:has(.cx-header-tabs) > .page-bar { flex: 0 0 auto; }
-  /* 动作带在窄屏独占第二排：390 一档整条只有 358px，页签自己就占 281，
-     再塞统计窗口会把动作带缩到 78px、件儿从左边溢到页签底下（实测 seg 落在 x=-256）。
-     用 100% 定基准而不是靠换行——动作带自身是 inline-size 容器，自动基准被算成 0。 */
-  .app-root.web-runtime #workspace-page-toolbar > .cx-band-controls { order: 2; flex: 1 1 100%; justify-content: flex-start; }
-  /* 这一排里搜索自己长开，把页级动作顶到右缘；桌面那一档的定宽（220）在这里让位。 */
-  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls > .acc-search-box { flex: 1 1 80px; width: auto; min-width: 80px; max-width: none; }
-  /* 抽屉从页头带的下沿铺开：窄屏页级动作带住在内容面里（顶沿就是它），
-     抽屉若仍从内容面顶沿起，会把搜索框整颗盖住——390 实测搜索框 110..154
-     落在抽屉 104..844 里，「点抽屉外保持展开」这一下根本点不到自己的控件。 */
+  .app-root.web-runtime #workspace-page-toolbar .search-box {
+    flex: 1 1 150px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: 32px;
+    border-radius: 8px;
+  }
+  .app-root.web-runtime #workspace-page-toolbar .search-box input { font-size: 13px; }
+  .app-root.web-runtime #workspace-page-toolbar :is(.bar-btn, .btn-primary, .btn-secondary) {
+    height: 32px;
+    min-height: 32px;
+    border-radius: 8px;
+  }
   .app-root.web-runtime .workspace-directory {
     position: absolute;
     inset: var(--workspace-toolbar-height) 0 0 auto;
@@ -211,78 +146,129 @@
   .app-root.web-runtime #workspace-directory .directory-link { min-height: 44px; }
   .app-root.web-runtime .workspace-directory-actions .ib { width: 44px; }
   .app-root.web-runtime #workspace-directory-content { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-  /* 窄屏标题栏放不下整组动作时允许横向滚动。 */
-  .app-root.web-runtime #workspace-fs-slot { min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .app-root.web-runtime #workspace-fs-slot .fs-head { min-width: 0; padding: 0; }
-  .app-root.web-runtime .workspace-main .content-inner { padding-top: 12px; }
+  .app-root.web-runtime .workspace-main .content-inner { padding-block: 12px 24px; }
 }
 
-/* 手机的第一排：品牌与模块入口，页名与页级动作分别住在第二排和内容区页头。 */
-@media (max-width: 760px), (hover: none) and (max-width: 1024px) {
+@media (max-width: 760px) {
   .app-root.web-runtime.codex-layout {
-    --workspace-content-padding: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --dock-clearance: calc(76px + env(safe-area-inset-bottom));
   }
-  .app-root.web-runtime.codex-layout .titlebar-outer { overflow: visible; }
-  .app-root.web-runtime .web-mobile-header {
+  .app-root.web-runtime.codex-layout .titlebar { display: none; }
+  .app-root.web-runtime .workspace-main > .workspace-head:has(.workspace-page-identity) {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    position: absolute;
-    inset: 0 0 auto;
-    height: calc(56px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
-    z-index: 2;
+    padding-block: max(12px, env(safe-area-inset-top)) 10px;
   }
-  .web-runtime .web-mobile-brand { display: flex; align-items: center; gap: 5px; font-size: var(--text-lg); font-weight: 600; letter-spacing: -.025em; }
-  .web-runtime .web-mobile-brand .brand-logo { width: 28px; height: 28px; }
-  .web-runtime .web-mobile-modules { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--radius-ib); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-sm); cursor: pointer; }
-  .web-runtime .web-mobile-modules:hover, .web-runtime .web-mobile-modules[aria-expanded="true"] { background: var(--fill); }
-  .web-runtime .web-mobile-modules:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .app-root.web-runtime.codex-layout .titlebar-outer .titlebar-page { inset: calc(56px + env(safe-area-inset-top)) var(--workspace-content-padding) 0; height: 48px; }
-  .app-root.web-runtime.codex-layout .titlebar-outer .titlebar-crumb { font-size: var(--text-xl); line-height: 28px; letter-spacing: -.02em; }
-  .app-root.web-runtime.codex-layout .titlebar-outer .web-modules-toggle { display: none; }
-  /* 目录开关跟着「模块」钮住第一排：整块 display:none 会让窄屏彻底没有目录入口（无键盘、无侧栏），
-     而直接显示又会被 .web-mobile-header 的「模块」钮压住，所以把挂载位摆到它左侧。
-     112px = 16px 内距 + 「模块」钮实占 90px + 6px 间隙。 */
-  .app-root.web-runtime.codex-layout .titlebar-outer .titlebar-buttons {
+  .app-root.web-runtime .workspace-page-identity {
     display: flex;
+    flex: 0 0 100%;
     align-items: center;
-    top: calc(env(safe-area-inset-top) + 6px);
-    right: 112px;
-    height: 44px;
-    z-index: 3; /* .web-mobile-header 是 z-index:2 的整行覆盖层，不抬高它会用透明面吃掉这一排的点击 */
+    margin: 0;
+    min-height: 28px;
   }
-  .app-root.web-runtime.codex-layout .titlebar-outer .titlebar-buttons > :not(.titlebar-fixed-tools) { display: none; }
-  .app-root.web-runtime .workspace-main :is(.stream, .content-inner, .fs-scroll) { scrollbar-width: none; scrollbar-gutter: auto; }
-  .app-root.web-runtime .workspace-main :is(.stream, .content-inner, .fs-scroll)::-webkit-scrollbar { display: none; }
-  .app-root.web-runtime .workspace-main .stream-inner { padding-top: 12px; }
-  .app-root.web-runtime .workspace-main .content-inner { padding-top: 12px; }
-  .app-root.web-runtime .composer .note-editor.v-composer .ProseMirror { min-height: 96px; padding: 14px 16px; }
-  .app-root.web-runtime .composer-bar { min-height: 52px; padding: 0 10px; }
-  .app-root.web-runtime .composer-bar :is(.mini-btn, .go) { min-height: 44px; }
-  .app-root.web-runtime .web-entry-categories { display: flex; flex-shrink: 0; gap: 4px; padding: 0 0 12px; overflow-x: auto; scrollbar-width: none; }
-  .app-root.web-runtime .web-entry-categories button { position: relative; flex: none; min-height: 44px; padding: 0 12px; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-sm); cursor: pointer; }
-  .app-root.web-runtime .web-entry-categories button[aria-pressed="true"] { color: var(--text); font-weight: 600; }
-  .app-root.web-runtime .web-entry-categories button[aria-pressed="true"]::after { content: ''; position: absolute; bottom: 5px; left: 12px; right: 12px; height: 2px; border-radius: 1px; background: var(--accent); }
-  .app-root.web-runtime .web-entry-categories button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  body:has(.app-root.web-runtime) .popover .pop-item { min-height: 44px; }
+  .app-root.web-runtime .workspace-page-title { font-size: 17px; font-weight: 700; }
+  .app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs) > .workspace-page-identity {
+    flex: 0 0 auto;
+  }
+  .app-root.web-runtime #workspace-page-toolbar > .cx-header-tabs {
+    flex: 0 0 auto;
+    align-self: center;
+    margin: 0 0 0 auto;
+  }
+  .app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs) > .cx-band-controls:has(.page-actions) {
+    flex: 1 1 100%;
+    margin: 0;
+    min-width: 0;
+    min-height: 32px;
+    height: auto;
+  }
+  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls > .acc-search-box { min-width: 0; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls:has(.acc-search-box) > .page-actions { display: contents; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action { width: auto; padding-inline: 11px; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action .cx-action-label { display: inline; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action > svg { display: none; }
+  .app-root.web-runtime #workspace-mobile-tools { margin-inline-start: auto; pointer-events: auto; }
+  .app-root.web-runtime #workspace-mobile-tools:empty { display: none; }
+  .app-root.web-runtime .workspace-directory { inset-block-start: 0; }
+  .app-root.web-runtime .workspace-surface { border-radius: 0; border: 0; }
+  .app-root.web-runtime:has(.notes-has-detail, .entries-has-detail, .sess-browser.has-detail, .usg-model-detail, .workspace-surface > .fs, .web-settings) .web-tabbar,
+  .app-root.web-runtime:has(.notes-has-detail, .entries-has-detail, .sess-browser.has-detail, .usg-model-detail, .workspace-surface > .fs) .titlebar-outer,
+  .app-root.web-runtime .workspace-main:has(.notes-has-detail, .entries-has-detail, .sess-browser.has-detail, .usg-model-detail) > .workspace-head,
+  .app-root.web-runtime .sess-view:has(.sess-browser.has-detail) :is(.sess-list-pane, .sess-topbar) { display: none; }
+  .app-root.web-runtime #workspace-page-toolbar .page-bar:has(.notes-workbar) {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 4px;
+  }
+  .app-root.web-runtime #workspace-page-toolbar .page-bar:has(.notes-workbar) .page-lead { flex: 1 0 100%; }
+  .app-root.web-runtime #workspace-page-toolbar .notes-workbar .workspace-workbar-tabs { min-width: 0; overflow-x: auto; }
+  .app-root.web-runtime .workspace-main .entries-split { padding: 0; }
+  .app-root.web-runtime .workspace-main .notes-split .stream-inner { padding-top: 0; }
+  .app-root.web-runtime .notes-split .memo:not(.editing) {
+    grid-template-rows: auto auto auto;
+    padding-block: 10px 6px;
+  }
+  .app-root.web-runtime .notes-split .memo .memo-title { margin-bottom: 0; }
+  .app-root.web-runtime .notes-split .memo .memo-body { grid-area: 2 / 1 / auto / -1; }
+  .app-root.web-runtime .notes-split .memo .memo-foot { grid-area: 3 / 1; min-width: 0; margin-top: 0; }
+  .app-root.web-runtime .notes-split .memo .memo-time { min-height: 0; }
+  .app-root.web-runtime .notes-split .memo .memo-acts { grid-area: 3 / 2; }
+  .app-root.web-runtime .notes-split .memo.locked .memo-locked { grid-area: 2 / 1; align-self: center; }
+  .app-root.web-runtime .notes-split .memo.locked .memo-acts { grid-area: 2 / 2; }
+  .app-root.web-runtime .notes-split .memo.batchable .memo-foot { grid-column: 1 / -1; }
+  .app-root.web-runtime :is(.fs-inline .fs-head, .workspace-surface > .fs .fs-head, .notes-lock-head, .sess-detail-head, .usg-drill-nav) {
+    min-height: calc(48px + env(safe-area-inset-top));
+    padding-block: env(safe-area-inset-top) 0;
+    align-items: center;
+    background: var(--stage-bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .app-root.web-runtime :is(.fs-exit, .sess-mobile-back, .notes-lock-head > button:first-child, .usg-drill-nav > button) {
+    color: var(--accent);
+    background: transparent;
+    border-color: transparent;
+  }
+  .app-root.web-runtime :is(.fs-mobile .fs-head .bar-btn.primary, .sess-detail .sess-mobile-file) {
+    color: var(--accent);
+  }
+  .app-root.web-runtime :is(.notes-lock-head, .usg-drill-nav) {
+    display: grid;
+    grid-template-columns: minmax(64px, 1fr) minmax(0, 2fr) minmax(64px, 1fr);
+    gap: 4px;
+  }
+  .app-root.web-runtime :is(.notes-lock-head > strong, .usg-drill-nav > h1) {
+    margin: 0;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-root.web-runtime .notes-lock-head .notes-lock-mark { text-align: right; }
+  .app-root.web-runtime .codex-content:has(.usg-model-detail) { padding-top: 0; }
+  .app-root.web-runtime .usg-drill-nav { width: 100%; }
+  .app-root.web-runtime .usg-drill-nav > button { justify-self: start; padding-inline: 0; }
+  .app-root.web-runtime .usg-drill-back-mobile { display: inline; }
+  .app-root.web-runtime .usg-drill-back-desktop { display: none; }
+  .app-root.web-runtime .fs-inline .fs-foot { min-height: 36px; height: 36px; padding-block: 0; }
+  body:has(.app-root.web-runtime) .dialog-overlay > :is(.dialog, .settings-dialog, .modal:not(.popover)) {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  body:has(.app-root.web-runtime) :is(.dialog, .modal:not(.popover)) :is(.form-row, .manual-fields, .target-fields, .policy-fields, .form-identity) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-root.web-runtime button { white-space: nowrap; flex-shrink: 0; }
+  .app-root.web-runtime .cx-band-controls .session-search-group { flex: 1; min-width: 0; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls .session-search-box { flex: 1; min-width: 0; width: auto; }
+  .app-root.web-runtime .workspace-main :is(.stream, .content-inner:not(.entries-split), .fs-scroll) { scrollbar-width: auto; scrollbar-gutter: stable; }
+  .app-root.web-runtime .workspace-main :is(.stream, .content-inner, .fs-scroll)::-webkit-scrollbar { display: initial; }
 }
 
 @media (max-width: 380px) {
   .app-root.web-runtime.codex-layout #workspace-page-toolbar .create-action { width: 44px; padding-inline: 0; }
   .app-root.web-runtime.codex-layout #workspace-page-toolbar .create-action span { display: none; }
-}
-
-/* 内置中文字体只留给桌面版。--font-ui/--font-mono 把 'HarmonyOS Sans SC' 排在系统 CJK
-   之前，浏览器按字形逐个回退，于是每句中文字都要等这颗 2.7 MB 的可变字体下完——公网面
-   实测冷开首屏 2.85 MB 里 2,736,152 B 是它，而 Cloudflare 只压文本、不压 woff2。
-   标记打在 <html> 而不是 .app-root：弹窗与浮层用 teleport 挂在 app-root 之外，
-   只有根节点覆盖才连它们一起管住。
-   选择器带属性是必需的：workspace-themes.css 用 :root[data-layout="workspace"]（0,2,0）
-   把字体排在最前，裸类名压不过它。账与取舍见 docs/design/web/02-tunnel-perf.md。 */
-html.desko-web,
-html.desko-web[data-layout],
-html.desko-web[data-theme] {
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans Mono CJK SC', monospace;
 }

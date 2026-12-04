@@ -29,6 +29,15 @@ describe('小记导出', () => {
     expect(source.content_html).toContain('#工<strong>作</strong>')
   })
 
+  it.each(NOTE_EXPORT_FORMATS)('$label 以完整标题或正文开头命名单条文件', ({ id, extension }) => {
+    const title = '项目复盘记录与下一阶段实施安排以及待确认的交付日期'
+    const named = note({ title: title.slice(0, 20), content_html: `<h1>${title}</h1><p>正文</p>` })
+    expect(buildNoteExport([named], id).files[0].name).toBe(`${title}.${extension}`)
+    const body = '第一行正文用于生成默认文件名，这一段超过二十个文字'
+    const unnamed = note({ title: '', content_html: `<p></p><p>${body}</p><p>下一行</p>` })
+    expect(buildNoteExport([unnamed], id).files[0].name).toBe(`${body.slice(0, 20)}.${extension}`)
+  })
+
   it.each(NOTE_EXPORT_FORMATS)('$label 保留代码和链接中的井号', ({ id }) => {
     const html = '<p>正文 #工作 <code>#命令</code> <a href="https://example.com/#片段">#链接</a> https://example.com/#anchor</p><pre><code>echo #脚本</code></pre>'
     const content = buildNoteExport([note({ content_html: html })], id).files[0].content

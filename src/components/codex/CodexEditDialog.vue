@@ -6,12 +6,15 @@ import { refreshAccounts } from '../../services/codexState'
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
 import { useEscapeClose } from '../../composables/useEscapeClose'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import AppIcon from '../shared/AppIcon.vue'
 
 const props = defineProps<{ account: CodexAccount }>()
 const emit = defineEmits<{ close: [] }>()
 const toastStore = useToastStore()
 const confirmStore = useConfirmStore()
+const dialog = ref<HTMLElement | null>(null)
+const { trapFocus } = useDialogFocus(dialog, { initialFocus: '#cx-name' })
 useEscapeClose(close)
 let active = true
 onUnmounted(() => { active = false })
@@ -89,7 +92,7 @@ function save() {
 
 <template>
   <div class="dialog-overlay" @click.self="close">
-    <div class="dialog edit-dialog" role="dialog" aria-modal="true" aria-label="编辑账号信息">
+    <div ref="dialog" class="dialog edit-dialog" role="dialog" aria-modal="true" aria-label="编辑账号信息" :aria-busy="busy" tabindex="-1" @keydown.tab="trapFocus">
       <div class="dialog-header">
         <h3>编辑账号信息</h3>
         <span class="sub mono" :title="account.email">{{ account.email }}</span>

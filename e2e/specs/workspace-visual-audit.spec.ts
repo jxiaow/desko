@@ -71,7 +71,16 @@ test('墨色卡片的分类和账号小字在常态与悬停时均达到项目�
           return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4
         }).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0)
         const foreground = luminance(rgb(getComputedStyle(element).color))
-        const background = luminance(rgb(getComputedStyle(element.closest('.entry-card, .mfa-card')!).backgroundColor))
+        const surfaces: string[] = []
+        for (let node = element.closest('.entry-card, .mfa-card'); node; node = node.parentElement) {
+          surfaces.unshift(getComputedStyle(node).backgroundColor)
+        }
+        context.clearRect(0, 0, 1, 1)
+        for (const surface of surfaces) {
+          context.fillStyle = surface
+          context.fillRect(0, 0, 1, 1)
+        }
+        const background = luminance([...context.getImageData(0, 0, 1, 1).data].slice(0, 3))
         return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05)
       })).toBeGreaterThanOrEqual(5.8)
     }

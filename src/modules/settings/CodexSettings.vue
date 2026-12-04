@@ -24,7 +24,6 @@ import { codexApi } from '../../services/api/codex'
 import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
 import AppIcon from '../../components/shared/AppIcon.vue'
-import OptionSelect from '../../components/shared/OptionSelect.vue'
 import CodexHudSprite from '../../components/codex/hud/CodexHudSprite.vue'
 import { isWebRuntime } from '../../services/runtime'
 import { appearance, polarityOf } from '../../services/theme'
@@ -127,6 +126,12 @@ const refreshDesc = computed(() =>
 )
 
 const hudSaving = ref(false)
+const hudPreviewMode = ref<'normal' | 'low' | 'locked'>('normal')
+const hudPreviewChoices = [
+  { id: 'normal', label: '充沛' },
+  { id: 'low', label: '低额' },
+  { id: 'locked', label: '锁定' },
+] as const
 
 const previewTheme = computed(() => ({
   theme: appearance.theme,
@@ -135,16 +140,19 @@ const previewTheme = computed(() => ({
   atmosphere: appearance.backgroundAtmosphere,
 }))
 
+const selectedHudPreview = computed(() => hudPreviews.value.find(item => item.id === hudSkin.value)?.state)
+
 const hudPreviews = computed(() =>
   HUD_SKINS.map((skin) => ({
     ...skin,
     state: {
       skin: skin.id,
       theme: previewTheme.value,
-      primary: { label: '5h', percentage: 68 },
-      secondary: { label: 'w', percentage: 42 },
+      primary: hudPreviewMode.value === 'locked' ? null : { label: '5h', percentage: hudPreviewMode.value === 'low' ? 8 : 68 },
+      secondary: hudPreviewMode.value === 'locked' ? null : { label: 'w', percentage: 42 },
       placeholder: null,
-      severe: false,
+      locked: hudPreviewMode.value === 'locked',
+      severe: hudPreviewMode.value === 'low',
       stale: false,
       placeholderAlert: false,
       today: { tokens: 1_942_000, costUsd: 12.34 },
@@ -205,12 +213,15 @@ async function pickHudSkin(skin: CodexHudSkin) {
   }
 }
 
-async function pickRefresh(minutes: string | number) {
-  await saveQuotaSettings(Number(minutes), quotaAlertThreshold.value)
-}
-
-async function pickAlert(threshold: string | number) {
-  await saveQuotaSettings(quotaRefreshMinutes.value, Number(threshold))
+const quotaSaving = ref(false)
+async function saveQuota(minutes: number, threshold: number) {
+  if (quotaSaving.value || (minutes === quotaRefreshMinutes.value && threshold === quotaAlertThreshold.value)) return
+  quotaSaving.value = true
+  try {
+    await saveQuotaSettings(minutes, threshold)
+  } finally {
+    quotaSaving.value = false
+  }
 }
 
 void loadStoragePaths()
@@ -226,7 +237,7 @@ if (!isWebRuntime()) {
   <div class="codex-pane">
     <p class="pane-hint">Codex 备份与迁移仅含账号及配置，不含会话、历史和用量。</p>
 
-    <h4 class="settings-section-label">凭据与文件</h4>
+    <h4 class="settings-section-label">{{ isWebRuntime() ? '凭据与会话' : '凭据与会话（桌面）' }}</h4>
     <div class="group-content">
       <div v-if="storagePaths?.authPath" class="setting-item">
         <div class="setting-info">
@@ -250,11 +261,7 @@ if (!isWebRuntime()) {
           <button class="action-btn" type="button" @click="openCodexConfig">打开 config.toml</button>
         </div>
       </div>
-    </div>
-
-    <template v-if="!isWebRuntime()">
-      <h4 class="settings-section-label">切换账号</h4>
-      <div class="group-content">
+      <template v-if="!isWebRuntime()">
         <div class="setting-item codex-restart-setting">
           <div class="setting-info">
             <span class="setting-name">切换账号时重启 Codex</span>
@@ -264,9 +271,6 @@ if (!isWebRuntime()) {
           </div>
           <label class="switch"><input type="checkbox" role="switch" aria-label="切换账号时重启 Codex" :checked="switchRestartWindows" :disabled="!switchRestartReady || switchRestartSaving || !!switchingId" @change="toggleSwitchRestart" /><span class="switch-slider"></span></label>
         </div>
-      </div>
-      <h4 class="settings-section-label">会话统计</h4>
-      <div class="group-content">
         <div class="setting-item codex-wsl-setting">
           <div class="setting-info">
             <span class="setting-name">自动统计 WSL 会话</span>
@@ -278,73 +282,70 @@ if (!isWebRuntime()) {
           </label>
         </div>
 
-        <div class="setting-item stacked-row codex-usage-dirs">
-          <div class="row-head">
-            <div class="setting-info">
-              <label class="setting-name" for="codex-usage-extra-dirs">额外统计目录</label>
-              <span id="codex-usage-dirs-desc" class="setting-desc">每行一个 Codex 目录的绝对路径，自动识别的目录无需填写。</span>
-            </div>
+      </template>
+    </div>
+    <div v-if="!isWebRuntime()" class="group-content codex-dirs-panel">
+      <div class="setting-item stacked-row codex-usage-dirs">
+        <div class="row-head">
+          <div class="setting-info">
+            <label class="setting-name" for="codex-usage-extra-dirs">额外统计目录</label>
+            <span id="codex-usage-dirs-desc" class="setting-desc">每行一个 Codex 目录的绝对路径，自动识别的目录无需填写。</span>
           </div>
-          <div class="row-detail">
-            <textarea
-              id="codex-usage-extra-dirs"
-              v-model="extraDirs"
-              class="codex-dirs-input"
-              rows="3"
-              :placeholder="wslExample"
-              :disabled="!dirsReady || dirsSaving"
-              aria-describedby="codex-usage-dirs-desc"
-              spellcheck="false"
-            />
-            <span class="codex-dirs-example">目录需包含 sessions 或 archived_sessions。WSL 路径请替换发行版与用户名。</span>
-            <span v-if="dirsError" class="codex-dirs-error" role="alert">{{ dirsError }}</span>
-            <div class="row-actions">
-              <button v-if="!dirsReady && dirsError" type="button" class="action-btn" @click="loadDirs">重新读取目录配置</button>
-              <button type="button" class="action-btn" :disabled="!dirsReady || dirsSaving || extraDirs === savedExtraDirs" @click="saveDirs">{{ dirsSaving ? '保存中…' : '保存统计目录' }}</button>
-            </div>
+        </div>
+        <div class="row-detail">
+          <textarea
+            id="codex-usage-extra-dirs"
+            v-model="extraDirs"
+            class="codex-dirs-input"
+            rows="3"
+            :placeholder="wslExample"
+            :disabled="!dirsReady || dirsSaving"
+            aria-describedby="codex-usage-dirs-desc"
+            spellcheck="false"
+          />
+          <span class="codex-dirs-example">目录需包含 sessions 或 archived_sessions。WSL 路径请替换发行版与用户名。</span>
+          <span v-if="dirsError" class="codex-dirs-error" role="alert">{{ dirsError }}</span>
+          <div class="row-actions">
+            <button v-if="!dirsReady && dirsError" type="button" class="action-btn" @click="loadDirs">重新读取目录配置</button>
+            <button type="button" class="action-btn" :disabled="!dirsReady || dirsSaving || extraDirs === savedExtraDirs" @click="saveDirs">{{ dirsSaving ? '保存中…' : '保存统计目录' }}</button>
           </div>
         </div>
       </div>
-    </template>
+    </div>
 
-    <h4 class="settings-section-label">配额</h4>
+    <h4 class="settings-section-label">配额与提醒</h4>
     <div class="group-content">
       <div class="setting-item">
         <div class="setting-info">
           <span class="setting-name">配额自动刷新</span>
           <span class="setting-desc">{{ refreshDesc }}</span>
         </div>
-        <div class="setting-control">
-          <OptionSelect
-            :model-value="quotaRefreshMinutes"
-            :options="refreshOptions"
-            @update:model-value="pickRefresh"
-          />
+        <div class="seg" role="group" aria-label="配额自动刷新">
+          <button v-for="option in refreshOptions" :key="option.value" type="button"
+            :class="{ on: quotaRefreshMinutes === option.value }" :aria-pressed="quotaRefreshMinutes === option.value"
+            :disabled="quotaSaving" @click="saveQuota(option.value, quotaAlertThreshold)">{{ option.label }}</button>
         </div>
       </div>
-
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-name">配额预警</span>
+          <span class="setting-name">低配额预警阈值</span>
           <span class="setting-desc">当前账号的 5 小时或周额度低于阈值时提醒，同一档位仅提醒一次</span>
         </div>
-        <div class="setting-control">
-          <OptionSelect
-            :model-value="quotaAlertThreshold"
-            :options="alertOptions"
-            @update:model-value="pickAlert"
-          />
+        <div class="seg" role="group" aria-label="低配额预警阈值">
+          <button v-for="option in alertOptions" :key="option.value" type="button"
+            :class="{ on: quotaAlertThreshold === option.value }" :aria-pressed="quotaAlertThreshold === option.value"
+            :disabled="quotaSaving" @click="saveQuota(quotaRefreshMinutes, option.value)">{{ option.label }}</button>
         </div>
       </div>
     </div>
 
     <div v-if="!isWebRuntime()" class="codex-hud-group">
-      <h4 class="settings-section-label">桌面挂件</h4>
+      <h4 class="settings-section-label">桌面额度挂件</h4>
       <div class="group-content">
         <div class="setting-item">
           <div class="setting-info">
             <span class="setting-name">桌面额度挂件</span>
-            <span class="setting-desc">锁定后显示最近额度，解锁后恢复更新。</span>
+            <span class="setting-desc">锁定时显示打盹状态，解锁后显示额度与今日用量。</span>
           </div>
           <label class="switch">
             <input
@@ -387,32 +388,42 @@ if (!isWebRuntime()) {
             <span class="switch-slider"></span>
           </label>
         </div>
-      </div>
+        <div class="hud-preview">
+          <div class="hud-preview-heading">
+            <h5>皮肤与状态预览</h5>
+            <div class="seg" role="group" aria-label="挂件预览状态">
+              <button v-for="choice in hudPreviewChoices" :key="choice.id" class="seg-btn" :class="{ on: hudPreviewMode === choice.id }" :aria-pressed="hudPreviewMode === choice.id" type="button" @click="hudPreviewMode = choice.id">{{ choice.label }}</button>
+            </div>
+          </div>
+          <div class="hud-skin-picker" role="radiogroup" aria-label="挂件皮肤">
+            <button
+              v-for="item in hudPreviews"
+              :key="item.id"
+              type="button"
+              class="hud-skin"
+              :class="{ active: hudSkin === item.id }"
+              role="radio"
+              :aria-checked="hudSkin === item.id"
+              @click="pickHudSkin(item.id)"
+            >
+              <span class="hud-skin-frame">
+                <CodexHudSprite :state="item.state" idle />
+                <span v-if="hudSkin === item.id" class="hud-skin-check" aria-hidden="true">
+                  <AppIcon name="check" :size="9" />
+                </span>
+              </span>
+              <span class="hud-skin-name">{{ item.name }}</span>
+              <span class="hud-skin-desc">{{ item.desc }}</span>
+            </button>
+          </div>
 
-      <div class="hud-skin-picker" role="radiogroup" aria-label="挂件皮肤">
-        <button
-          v-for="item in hudPreviews"
-          :key="item.id"
-          type="button"
-          class="hud-skin"
-          :class="{ active: hudSkin === item.id }"
-          role="radio"
-          :aria-checked="hudSkin === item.id"
-          @click="pickHudSkin(item.id)"
-        >
-          <span class="hud-skin-frame">
-            <CodexHudSprite :state="item.state" expanded idle />
-            <span v-if="hudSkin === item.id" class="hud-skin-check" aria-hidden="true">
-              <AppIcon name="check" :size="9" />
-            </span>
-          </span>
-          <span class="hud-skin-name">{{ item.name }}</span>
-          <span class="hud-skin-desc">{{ item.desc }}</span>
-        </button>
+          <div v-if="selectedHudPreview" class="hud-expanded-preview">
+            <CodexHudSprite :state="selectedHudPreview" idle expanded />
+          </div>
+          <p class="hud-note">预览使用示例数据。额度来自当前账号，今日用量汇总本机全部账号。</p>
+          <p v-if="quotaRefreshMinutes === 0" class="hud-warning">配额自动刷新已关闭，挂件额度不会自动更新。</p>
+        </div>
       </div>
-
-      <p class="hud-note">预览使用示例数据。额度来自当前账号，今日用量汇总本机全部账号。</p>
-      <p v-if="quotaRefreshMinutes === 0" class="hud-warning">配额自动刷新已关闭，挂件额度不会自动更新。</p>
     </div>
   </div>
 </template>
@@ -444,23 +455,32 @@ if (!isWebRuntime()) {
 }
 .codex-dirs-example code { font-family: var(--font-mono); font-size: var(--text-2xs); }
 .codex-dirs-error { color: var(--danger); font-size: var(--text-description); overflow-wrap: anywhere; }
-/* 这一组被 .codex-hud-group 包着，组题成了父级的首子，
-   全局「首子组题去掉上边距」会顺手吃掉组间 26px——留白改由包装器出。 */
-.codex-hud-group { margin-top: 26px; }
+.codex-pane { min-width: 0; }
+.codex-pane .pane-hint { margin-bottom: 14px; }
+.codex-dirs-panel, .codex-hud-group { margin-top: 14px; }
+.hud-preview { padding: 12px 14px; }
+.hud-skin-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(152px, 100%), 1fr)); gap: 8px; margin: 2px 0 10px; }
+@media (max-width: 760px) {
+  .codex-pane .setting-item:has(> .seg) { flex-wrap: wrap; }
+  .codex-pane .setting-item:has(> .seg) .setting-info { flex-basis: 100%; }
+}
 /* 路径直接吃 .setting-mono 的单行省略；code 只是语义标签，别退回 UA 的 monospace */
 .codex-path code { font-family: inherit; }
-.hud-skin-picker { display: flex; gap: 10px; margin: 2px 0 10px; }
+.hud-preview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block: 12px 6px; }
+.hud-preview-heading h5 { margin: 0; font-size: 13px; font-weight: 600; }
+.hud-expanded-preview { display: grid; place-items: center; padding: 8px 0; overflow: auto; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--shell-bg); }
 .hud-skin {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  width: 136px;
-  padding: 0;
-  border: 0;
-  background: none;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
 }
 .hud-skin-frame {
@@ -468,16 +488,15 @@ if (!isWebRuntime()) {
   display: grid;
   place-items: center;
   width: 136px;
-  height: 144px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--fill);
+  height: 72px;
+  border: 0;
   overflow: hidden;
 }
-.hud-skin.active .hud-skin-frame { border-color: var(--accent); }
-.hud-skin:not(.active):hover .hud-skin-frame { border-color: var(--border-hover); }
-.hud-skin:focus-visible { outline: none; }
-.hud-skin:focus-visible .hud-skin-frame { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.hud-skin.active { border-color: var(--accent-border); background: var(--accent-soft); }
+.hud-skin.active .hud-skin-name { color: var(--accent); }
+.hud-preview-heading .seg-btn { white-space: nowrap; flex-shrink: 0; }
+.hud-skin:not(.active):hover { border-color: var(--border-hover); }
+.hud-skin:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hud-skin-check {
   position: absolute;
   top: 4px;

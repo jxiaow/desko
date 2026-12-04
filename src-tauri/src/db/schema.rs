@@ -60,6 +60,7 @@ pub fn run_schema(conn: &Connection) -> Result<(), AppError> {
             name TEXT NOT NULL,
             path TEXT NOT NULL,
             shortcut_type TEXT NOT NULL DEFAULT 'file',
+            notes TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_file_shortcuts_name ON file_shortcuts(name);
@@ -113,6 +114,15 @@ pub fn run_schema(conn: &Connection) -> Result<(), AppError> {
             updated_at INTEGER NOT NULL
         );
     ")?;
+
+    let has_shortcut_notes: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('file_shortcuts') WHERE name='notes')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_shortcut_notes {
+        conn.execute_batch("ALTER TABLE file_shortcuts ADD COLUMN notes TEXT NOT NULL DEFAULT '';")?;
+    }
 
     // 迁移：为 notes 表添加 pinned 和 starred 字段（如果不存在）
     let has_pinned: bool = conn.query_row(

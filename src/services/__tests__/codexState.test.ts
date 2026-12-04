@@ -216,6 +216,23 @@ function account(over: Partial<CodexAccount> = {}): CodexAccount {
   } as CodexAccount
 }
 
+it('连续相同的配额读数保留此前的下降，锁定后清除采样', async () => {
+  const s = await loadState()
+  const snapshot = (remaining: number, updatedAt: number) => {
+    const base = account()
+    return { ...base, quota: { ...base.quota!, hourly_percentage: remaining }, usage_updated_at: updatedAt }
+  }
+  const first = snapshot(100, 1)
+  s.accounts.value = [first]
+  for (let updatedAt = 2; updatedAt < 20; updatedAt++) {
+    s.accounts.value = [snapshot(47, updatedAt)]
+  }
+  const samples = s.quotaTrendSamples.value.get(first.id)?.get('hourly:5 小时额度')
+  expect(samples?.map(sample => sample.remaining)).toEqual([100, 47, 47])
+  s.clearCodexSession()
+  expect(s.quotaTrendSamples.value.size).toBe(0)
+})
+
 describe('Codex 刷新竞态与恢复', () => {
   beforeEach(() => { setActivePinia(createPinia()); vi.clearAllMocks() })
   afterEach(() => { vi.useRealTimers() })

@@ -1,16 +1,23 @@
-/* 新布局的底色、强调色与光照。经典布局继续消费原有配方。
-   采用 Featherlight 极致轻盈设计：温润字阶、绝不锐利、透气呼吸留白。 */
+/* 双色工作区令牌及现有组件使用的兼容变量。 */
 :root[data-layout="workspace"], .workspace-theme-prev[data-base] {
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-  --workspace-accent-source: #1b76c4;
-  --accent: var(--workspace-accent-source);
+  --font-ui: "HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "SF Mono", Consolas, "HarmonyOS Sans SC", monospace;
+  --scrollbar-track: 7px;
+  --text-base: 13px;
+  --text-content: 13px;
+  --text-sm: 13px;
+  --text-xs: 12px;
+  --bg-lock: var(--stage-bg);
+  --usage-fresh: #3b82f6;
+  --usage-cached: var(--accent);
+  --usage-output: var(--warning);
+  --usage-cache-hatch: repeating-linear-gradient(135deg, transparent 0 3px, rgb(0 0 0 / 14%) 3px 4px);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --workspace-accent-source: #2c5e8f;
   --accent-hover: color-mix(in srgb, var(--accent) 86%, #000000);
-  --accent-active: color-mix(in srgb, var(--accent) 72%, #000000);
+  --accent-active: color-mix(in srgb, var(--accent) 76%, #000000);
   --accent-on: #ffffff;
-  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-light: color-mix(in srgb, var(--accent) 18%, transparent);
-  --accent-ring: color-mix(in srgb, var(--accent) 30%, transparent);
   --text-brand: oklch(from var(--accent) min(l, 0.48) c h);
   --text-url: var(--text-brand);
   --text-url-hover: oklch(from var(--accent) min(l, 0.43) c h);
@@ -19,83 +26,130 @@
   --brand-g1: color-mix(in srgb, var(--accent) 80%, #ffffff);
   --brand-g2: var(--accent);
   --brand-g3: var(--accent-active);
-  --lock-orb-1: color-mix(in srgb, var(--accent) 10%, transparent);
-  --lock-orb-2: color-mix(in srgb, var(--accent) 5%, transparent);
-  --selection: color-mix(in srgb, var(--accent) 26%, transparent);
+  --selection: color-mix(in srgb, var(--accent) 24%, transparent);
   --toast-info: var(--accent);
-  --bg-workspace-primary: oklch(from var(--accent) min(l, 0.54) c h);
-  --bg-workspace-primary-hover: color-mix(in srgb, var(--bg-workspace-primary) 90%, #000000);
-  --bg-workspace-primary-active: color-mix(in srgb, var(--bg-workspace-primary) 82%, #000000);
-  --text-workspace-primary: #ffffff;
-  --bg-aura: none;
+  --bg-workspace-primary-hover: #292c33;
+  --bg-workspace-primary-active: #0c0d10;
 
-  /* Fluent 2 精工案头核心发丝边、微高光与卡片质感 */
-  --border-card: rgba(0, 0, 0, 0.06);
-  --border-card-hover: color-mix(in srgb, var(--accent) 30%, rgba(0, 0, 0, 0.08));
-  --shadow-card-rest: inset 0 1px 0 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 0 rgba(0, 0, 0, 0.02), 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px -2px rgba(0, 0, 0, 0.04);
-  --shadow-card-hover: inset 0 1px 0 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(0, 0, 0, 0.04), 0 8px 24px -4px rgba(0, 0, 0, 0.08);
-  --card-line-hover: var(--accent);
-  --radius-slip: 8px;
-  --workspace-button-height: 28px;
-  --workspace-search-width: 188px;
+  --border-card: var(--border);
+  --shadow-card-rest: none;
+  --shadow-card-hover: none;
+
+  /* 内容面分隔线 */
+  --border-card-hover: color-mix(in srgb, var(--text) 13%, transparent);
+  --card-line-hover: color-mix(in srgb, var(--text) 13%, transparent);
+  --radius-slip: 10px;
+  --workspace-button-height: 26px;
+  --workspace-search-width: 224px;
   --text-meta: var(--text-muted);
-  --weight-card-title: var(--weight-medium);
+  --weight-card-title: var(--weight-semibold);
   --badge-cat-border: transparent;
+  --bg-card: var(--surface);
+  --bg-input: var(--input-bg);
+  --border-strong: var(--border-hi);
+  --text: var(--text-1);
+  --text-secondary: var(--text-2);
+  --text-faint: var(--text-3);
+  --warning: var(--warn);
+  --success: var(--ok);
+  --danger-soft: var(--danger-bg);
+  --hover: var(--hover-bg);
+  --bg-hover: var(--hover-bg);
+  --sidebar-hover: var(--hover-bg);
+  --sidebar-active: var(--nav-active);
+  --sidebar-active-shadow: var(--nav-active-shadow);
+  --workspace-list-head: var(--head-bg);
+  --workspace-list-selected: var(--selected-bg);
+  --bg-workspace-primary: var(--btn-primary-bg);
+  --text-workspace-primary: var(--btn-primary-text);
+  --border-search: var(--border);
+  --scrollbar: var(--border-hi);
+  --scrollbar-hover: var(--text-3);
+  --bg-popover: var(--surface-2);
+  --bg-menu: var(--surface-2);
+  --accent-ring: var(--accent-border);
 }
 
-:root[data-layout="workspace"][data-theme="paper"], .workspace-theme-prev[data-theme="paper"] {
-  /* 浅色通透三阶体系：柔和外框 (#eff1f5) → 洁净轻贴舞台 → 纯白实体卡片 */
-  --bg: #eff1f5;
-  --panel-bg: #ffffff;
-  --sunken: #e7eaf0;
-  --fill: #eaedf3;
-  --hover: rgba(15, 23, 42, 0.045);
+:root[data-layout="workspace"]:is([data-theme="light"], [data-theme="paper"]), .workspace-theme-prev[data-theme="paper"] {
+  --shell-bg: linear-gradient(135deg, rgba(238, 242, 248, 0.94) 0%, rgba(244, 245, 248, 0.98) 100%);
+  --stage-bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f8f9fb;
+  --input-bg: #ffffff;
+  --border: rgba(15, 23, 42, 0.08);
+  --border-hi: rgba(15, 23, 42, 0.15);
+  --rim: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --text-1: #101318;
+  --text-2: #586174;
+  --text-3: #8c95a6;
+  --accent: var(--workspace-accent-source);
+  --accent-soft: rgba(5, 150, 105, 0.10);
+  --accent-border: rgba(5, 150, 105, 0.25);
+  --btn-primary-bg: #14161b;
+  --btn-primary-text: #ffffff;
+  --ok: #059669;
+  --warn: #d97706;
+  --danger: #e11d48;
+  --danger-bg: rgba(225, 29, 72, 0.10);
+  --hover-bg: #f6f8fa;
+  --selected-bg: #eef7f4;
+  --nav-active: #ffffff;
+  --nav-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  --chip-bg: #f0f2f6;
+  --track-bg: rgba(15, 23, 42, 0.085);
+  --head-bg: #f8f9fb;
+  --seg-bg: #eef0f4;
+  --hero-bg: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  --workspace-accent-source: #059669;
+  --bg-surface: var(--surface);
+  --bg: var(--stage-bg);
+  --panel-bg: var(--surface);
+  --sunken: rgba(15, 23, 42, 0.045);
+  --bg-sunken: rgba(15, 23, 42, 0.045);
+  --bg-sunken-hover: rgba(15, 23, 42, 0.075);
+  --bg-code: #f4f6f9;
+  --code-bg: #f4f6f9;
+  --code-bd: rgba(15, 23, 42, 0.065);
+  --fill: rgba(15, 23, 42, 0.045);
   --active: rgba(15, 23, 42, 0.075);
-  --border: rgba(15, 23, 42, 0.075);
-  --border-strong: rgba(15, 23, 42, 0.14);
-  --border-subtle: rgba(15, 23, 42, 0.04);
-  --border-hover: rgba(15, 23, 42, 0.17);
-  --border-card: rgba(15, 23, 42, 0.075);
-  --card-line-soft: rgba(15, 23, 42, 0.045);
-  --card-line-strong: rgba(15, 23, 42, 0.09);
-  --card-line-hover: color-mix(in srgb, var(--accent) 32%, rgba(15, 23, 42, 0.1));
-  --border-search: rgba(15, 23, 42, 0.09);
-  --bg-input: #ffffff;
-  --bg-input-focus: var(--bg-input);
-  --bg-sheet: #fdfdfe;
-  --border-sheet: rgba(15, 23, 42, 0.06);
-  --shadow-sheet: 0 1px 2px rgba(15, 23, 42, 0.03);
-  --bg-card: var(--panel-bg);
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-card-rest: inset 0 1px 0 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(15, 23, 42, 0.035), 0 2px 8px -3px rgba(15, 23, 42, 0.045);
-  --shadow-card-hover: inset 0 1px 0 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(15, 23, 42, 0.05), 0 6px 16px -6px rgba(15, 23, 42, 0.08);
+  --border-subtle: rgba(15, 23, 42, 0.06);
+  --border-hover: rgba(15, 23, 42, 0.16);
+  --border-input: rgba(15, 23, 42, 0.1);
+  --card-line-soft: rgba(15, 23, 42, 0.05);
+  --card-line-strong: rgba(15, 23, 42, 0.1);
+  --card-line-hover: color-mix(in srgb, var(--text) 14%, transparent);
+  --bg-input-focus: var(--input-bg);
+  --bg-sheet-solid: var(--stage-bg);
+  --bg-sheet: var(--stage-bg);
+  --bg-sheet-head: var(--stage-bg);
+  --border-sheet: var(--border);
+  --rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-sheet: none;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.035);
+  --shadow-input: inset 0 1px 2px rgba(15, 23, 42, 0.035);
   --shadow-card: var(--shadow-card-rest);
+  --shadow-btn-primary: none;
   --shadow-sm: 0 2px 4px rgba(15, 23, 42, 0.04);
   --shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.06);
 
-  /* 温润自然墨色字阶系统 */
-  --text: #1c1f26;
-  --text-secondary: #515763;
-  --text-muted: #666d7a;
-  --text-faint: #848c99;
+  /* 清透高对比度墨色字阶（杜绝发灰发淡） */
+  --text-muted: #586070;
+
 
   --badge-cat-bg: rgba(15, 23, 42, 0.045);
   --badge-cat-border: transparent;
   --badge-cat-text: var(--text-secondary);
 
   --sidebar-bg: transparent;
-  --sidebar-hover: rgba(15, 23, 42, 0.045);
-  --sidebar-active: #ffffff;
-  --sidebar-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
-  --workspace-frame: #eff1f5;
-  --frame-base: #eff1f5;
+  --workspace-frame: var(--shell-bg);
+  --frame-base: var(--shell-bg);
 
-  --material-mica: #eff1f5;
-  --bg-workspace: #eff1f5;
+  --material-mica: var(--shell-bg);
+  --bg-workspace: var(--shell-bg);
 
-  /* Fluent 2 Acrylic 磨砂材质系统 (浅色) */
-  --fluent-acrylic-bg: rgba(255, 255, 255, 0.82);
-  --fluent-acrylic-blur: blur(20px) saturate(180%);
+  /* 磨砂浮层材质系统 (浅色) */
+  --fluent-acrylic-bg: rgba(255, 255, 255, 0.86);
+  --fluent-acrylic-blur: blur(20px) saturate(160%);
   --fluent-acrylic-border: rgba(15, 23, 42, 0.08);
   --fluent-acrylic-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
   --fluent-acrylic-shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
@@ -106,120 +160,135 @@
   --material-acrylic-rim: var(--fluent-acrylic-rim);
   --material-acrylic-shadow: var(--fluent-acrylic-shadow);
   --shadow-pop: var(--fluent-acrylic-shadow);
-  --bg-dialog-solid: var(--panel-bg);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.55), var(--rim);
+  --bg-dialog-solid: var(--stage-bg);
   --bg-dialog: var(--bg-dialog-solid);
-  --bg-popover: var(--fluent-acrylic-bg);
-  --bg-menu: var(--fluent-acrylic-bg);
 
   --chrome-bg: transparent;
-  --overlay: rgba(15, 23, 42, 0.34);
-  --scrollbar: rgba(15, 23, 42, 0.13);
-  --scrollbar-hover: rgba(15, 23, 42, 0.24);
+  --overlay: rgba(0, 0, 0, 0.56);
 
-  --success: #107c10;
-  --success-soft: rgba(16, 124, 16, 0.1);
-  --warning: #b75e00;
-  --warning-soft: rgba(183, 94, 0, 0.1);
-  --danger: #c42b1c;
-  --danger-soft: rgba(196, 43, 28, 0.1);
+  --success-soft: color-mix(in srgb, var(--success) 13%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 13%, transparent);
   --danger-hover: #a82315;
   --danger-active: #8f1b0f;
   --danger-border: rgba(196, 43, 28, 0.25);
 
   --toast-bg: #ffffff;
-  --toast-fg: #1e293b;
-  --toast-ok: #15803d;
-  --toast-err: #dc2626;
+  --toast-fg: var(--text);
+  --toast-ok: #1f7a5a;
+  --toast-err: #c42b1c;
   --toast-info: var(--accent);
 }
 
 :root[data-layout="workspace"][data-base="dark"], .workspace-theme-prev[data-base="dark"] {
-  --sidebar-hover: var(--hover);
   --chrome-bg: color-mix(in srgb, var(--bg) 90%, transparent);
-  --accent-hover: color-mix(in srgb, var(--accent) 90%, #d4d7df);
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, #eef0f5);
   --accent-active: color-mix(in srgb, var(--accent) 80%, #000000);
-  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   --accent-light: color-mix(in srgb, var(--accent) 22%, transparent);
-  --accent-ring: color-mix(in srgb, var(--accent) 28%, transparent);
-  --accent-on: #eef0f6;
-  --text-brand: var(--accent);
-  --text-url-hover: color-mix(in srgb, var(--accent) 85%, #d4d7df);
-  --tip-bg: #272b34;
-  --tip-fg: #d4d7df;
-  --toast-bg: #272b34;
-  --toast-fg: #d4d7df;
-  --toast-ok: #5da97c;
+  --accent-on: #eef0f5;
+  --text-brand: oklch(from var(--accent) max(l, 0.66) c h);
+  --text-url-hover: color-mix(in srgb, var(--accent) 85%, #eef0f5);
+  --tip-bg: #1d2027;
+  --tip-fg: #eef0f5;
+  --toast-bg: var(--surface-2);
+  --toast-fg: var(--text);
+  --toast-ok: #34b386;
   --toast-err: #cf726d;
   --toast-info: var(--accent);
-  --brand-knob: #16181e;
-  --lock-wash-a: #16181e;
-  --lock-wash-b: #1e2128;
-  --frost-bg: rgba(30, 33, 40, 0.94);
+  --brand-knob: #0f1116;
+  --lock-wash-a: #0f1116;
+  --lock-wash-b: #15171d;
+  --frost-bg: rgba(20, 22, 27, 0.94);
   --frost-border: var(--border);
-  --border-card-hover: color-mix(in srgb, var(--accent) 36%, rgba(255, 255, 255, 0.1));
-  --bg-workspace-primary: oklch(from var(--accent) min(l, 0.50) calc(c * 0.9) h);
-  --bg-workspace-primary-hover: oklch(from var(--accent) min(l, 0.515) calc(c * 0.92) h);
-  --bg-workspace-primary-active: oklch(from var(--accent) min(l, 0.47) calc(c * 0.9) h);
-  --text-workspace-primary: #eef0f6;
+  --border-card-hover: color-mix(in srgb, var(--text) 14%, transparent);
+  --bg-workspace-primary-hover: var(--accent-hover);
+  --bg-workspace-primary-active: color-mix(in srgb, var(--accent) 86%, #000000);
 }
 
-:root[data-layout="workspace"][data-theme="ink"], .workspace-theme-prev[data-theme="ink"] {
-  /* 平衡炭墨四阶体系：
-     L-1 输入凹槽 (#16181f) ≈ L0 窗框 (#16181e) < L1 大圆角舞台 (#1e2128) < L2 业务卡片 (#272b34) */
-  --bg: #16181e;
-  --panel-bg: #272b34;
-  --sunken: #12141a;
+:root[data-layout="workspace"]:is([data-theme="dark"], [data-theme="ink"]), .workspace-theme-prev[data-theme="ink"] {
+  --shell-bg: linear-gradient(135deg, rgba(24, 30, 44, 0.92) 0%, rgba(12, 13, 18, 0.96) 100%);
+  --stage-bg: #12141a;
+  --surface: #171a22;
+  --surface-2: #1d212b;
+  --input-bg: #0f1117;
+  --border: rgba(255, 255, 255, 0.075);
+  --border-hi: rgba(255, 255, 255, 0.14);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.075);
+  --text-1: #f4f6fb;
+  --text-2: #949db2;
+  --text-3: #5d667a;
+  --accent: var(--workspace-accent-source);
+  --accent-soft: rgba(45, 212, 191, 0.13);
+  --accent-border: rgba(45, 212, 191, 0.26);
+  --btn-primary-bg: #2dd4bf;
+  --btn-primary-text: #051412;
+  --ok: #2dd4bf;
+  --warn: #fbbf24;
+  --danger: #fb7185;
+  --danger-bg: rgba(251, 113, 133, 0.14);
+  --hover-bg: rgba(255, 255, 255, 0.04);
+  --selected-bg: rgba(45, 212, 191, 0.09);
+  --nav-active: rgba(255, 255, 255, 0.085);
+  --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --chip-bg: rgba(255, 255, 255, 0.06);
+  --track-bg: rgba(255, 255, 255, 0.085);
+  --head-bg: rgba(0, 0, 0, 0.22);
+  --seg-bg: rgba(0, 0, 0, 0.34);
+  --hero-bg: linear-gradient(135deg, rgba(45, 212, 191, 0.09) 0%, #171a22 46%, #171a22 100%);
+  --workspace-accent-source: #2dd4bf;
+  --bg-surface: var(--surface);
+  --bg: var(--stage-bg);
+  --panel-bg: var(--surface);
+  --sunken: rgba(255, 255, 255, 0.05);
+  --bg-sunken: rgba(255, 255, 255, 0.05);
+  --bg-sunken-hover: rgba(255, 255, 255, 0.08);
+  --bg-code: #14171d;
+  --code-bg: #14171d;
+  --code-bd: rgba(255, 255, 255, 0.065);
   --sidebar-bg: transparent;
-  --sidebar-hover: rgba(255, 255, 255, 0.055);
-  --sidebar-active: rgba(255, 255, 255, 0.085);
-  --sidebar-active-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 2px 10px rgba(0, 0, 0, 0.28);
-  --fill: #2a2e39;
-  --hover: rgba(255, 255, 255, 0.055);
+  --fill: rgba(255, 255, 255, 0.05);
   --active: rgba(255, 255, 255, 0.095);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-subtle: rgba(255, 255, 255, 0.045);
-  --border-hover: rgba(255, 255, 255, 0.2);
-  --card-line-soft: rgba(255, 255, 255, 0.05);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-hover: rgba(255, 255, 255, 0.18);
+  --border-input: rgba(255, 255, 255, 0.095);
+  --card-line-soft: rgba(255, 255, 255, 0.06);
   --card-line-strong: rgba(255, 255, 255, 0.12);
-  --border-search: rgba(255, 255, 255, 0.09);
-  --bg-input: #16181f;
-  --bg-input-focus: #14161c;
+  --bg-input-focus: var(--input-bg);
   --shadow-xs: none;
+  --shadow-input: inset 0 1px 2px rgba(0, 0, 0, 0.28);
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
   --shadow: 0 8px 24px -2px rgba(0, 0, 0, 0.45);
 
-  /* 柔和护眼四级柔白字阶（压低纯白眩光，长时间阅读不刺眼） */
-  --text: #d4d7df;
-  --text-secondary: #abb3c1;
-  --text-muted: #99a1b0;
-  --text-faint: #8c94a3;
-  --code-fg: #d4d7df;
+  /* 清晰高对比度柔白字阶 */
+  --text-muted: #929ab0;
+  --code-fg: #eef0f5;
+
+
   --badge-cat-bg: rgba(255, 255, 255, 0.06);
   --badge-cat-border: transparent;
   --badge-cat-text: var(--text-secondary);
-  --workspace-frame: #16181e;
-  --frame-base: #16181e;
+  --workspace-frame: var(--shell-bg);
+  --frame-base: var(--shell-bg);
 
-  --material-mica: #16181e;
-  --bg-workspace: #16181e;
-  --bg-sheet: #1e2128;
-  --border-sheet: rgba(255, 255, 255, 0.055);
-  --shadow-sheet: inset 0 1px 0 0 rgba(255, 255, 255, 0.03);
+  --material-mica: var(--shell-bg);
+  --bg-workspace: var(--shell-bg);
+  --bg-sheet-solid: var(--stage-bg);
+  --bg-sheet: var(--stage-bg);
+  --bg-sheet-head: var(--stage-bg);
+  --border-sheet: var(--border);
+  --rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --shadow-sheet: none;
 
-  /* Fluent 2 实体卡片暗色基底与轻柔微高光边 */
-  --bg-card: #262a33;
-  --border-card: rgba(255, 255, 255, 0.065);
-  --shadow-card-rest: inset 0 1px 0 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.22);
-  --shadow-card-hover: inset 0 1px 0 0 rgba(255, 255, 255, 0.07), 0 3px 10px -2px rgba(0, 0, 0, 0.3);
+  /* 内容面 */
   --shadow-card: var(--shadow-card-rest);
-  --card-line-hover: color-mix(in srgb, var(--accent) 36%, rgba(255, 255, 255, 0.1));
+  --shadow-btn-primary: none;
+  --card-line-hover: color-mix(in srgb, var(--text) 16%, transparent);
 
-  /* Fluent 2 Acrylic 磨砂材质系统 (暗色) */
-  --fluent-acrylic-bg: rgba(34, 38, 48, 0.86);
-  --fluent-acrylic-blur: blur(20px) saturate(160%);
+  /* 磨砂浮层材质系统 (暗色) */
+  --fluent-acrylic-bg: rgba(26, 29, 36, 0.88);
+  --fluent-acrylic-blur: blur(20px) saturate(150%);
   --fluent-acrylic-border: rgba(255, 255, 255, 0.08);
-  --fluent-acrylic-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  --fluent-acrylic-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   --fluent-acrylic-shadow: 0 18px 40px -6px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.36);
 
   --material-acrylic-bg: var(--fluent-acrylic-bg);
@@ -228,119 +297,67 @@
   --material-acrylic-rim: var(--fluent-acrylic-rim);
   --material-acrylic-shadow: var(--fluent-acrylic-shadow);
   --shadow-pop: var(--fluent-acrylic-shadow);
-  --bg-dialog-solid: #22252e;
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.55), var(--rim);
+  --bg-dialog-solid: var(--stage-bg);
   --bg-dialog: var(--bg-dialog-solid);
-  --bg-popover: var(--fluent-acrylic-bg);
-  --bg-menu: var(--fluent-acrylic-bg);
 
   --chrome-bg: transparent;
-  --overlay: rgba(0, 0, 0, 0.54);
-  --scrollbar: rgba(255, 255, 255, 0.14);
-  --scrollbar-hover: rgba(255, 255, 255, 0.24);
+  --overlay: rgba(0, 0, 0, 0.56);
 
   /* 低饱和护眼状态色 */
-  --success: #5da97c;
-  --success-soft: rgba(93, 169, 124, 0.13);
-  --warning: #c9a156;
-  --warning-soft: rgba(201, 161, 86, 0.13);
-  --danger: #cf726d;
-  --danger-soft: rgba(207, 114, 109, 0.13);
+  --success-soft: color-mix(in srgb, var(--success) 13%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 13%, transparent);
   --danger-border: rgba(207, 114, 109, 0.25);
   --danger-hover: #da847f;
   --danger-active: #bc605b;
-  --toast-bg: #262a33;
-  --toast-fg: #d4d7df;
-  --toast-ok: #5da97c;
+  --toast-bg: var(--surface-2);
+  --toast-fg: var(--text);
+  --toast-ok: #34b386;
   --toast-err: #cf726d;
   --toast-info: var(--accent);
 }
 
-/* Web 工作区、外观预览与对话框的柔光。 */
-:root[data-layout="workspace"]:is([data-base="light"], [data-theme="paper"])[data-atmosphere="on"],
-.workspace-theme-prev:is([data-base="light"], [data-theme="paper"])[data-atmosphere="on"] {
-  --bg-workspace: #eff1f5;
-  --bg-sheet: rgba(255, 255, 255, 0.95);
-  --bg-aura:
-    radial-gradient(ellipse 82% 70% at 14% -12%, color-mix(in oklab, var(--accent) 9.5%, transparent) 0%, transparent 74%),
-    radial-gradient(ellipse 60% 60% at 2% 102%, color-mix(in oklab, var(--accent) 6%, transparent) 0%, transparent 74%);
-  --dialog-aura: radial-gradient(120% 85% at 50% -20%, color-mix(in oklab, var(--accent) 7.5%, var(--bg-dialog-solid)) 0%, transparent 72%);
-  --bg-dialog: var(--dialog-aura), var(--bg-dialog-solid);
+/* 主色变体沿用已保存的强调色，默认色使用原型中的精确透明度。 */
+:root[data-layout="workspace"][data-base="light"][data-accent]:not([data-accent="celadon"]) {
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+:root[data-layout="workspace"][data-base="dark"][data-accent]:not([data-accent="teal"]) {
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 26%, transparent);
+  --btn-primary-bg: var(--accent);
 }
 
-:root[data-layout="workspace"]:is([data-base="dark"], [data-theme="ink"])[data-atmosphere="on"],
-.workspace-theme-prev:is([data-base="dark"], [data-theme="ink"])[data-atmosphere="on"] {
-  --bg-workspace: #16181e;
-  --bg-sheet: rgba(30, 33, 40, 0.96);
-  --bg-aura:
-    radial-gradient(ellipse 82% 70% at 14% -12%, color-mix(in oklab, var(--accent) 11%, transparent) 0%, transparent 72%),
-    radial-gradient(ellipse 60% 58% at 2% 102%, color-mix(in oklab, var(--accent) 7%, transparent) 0%, transparent 74%);
-  --dialog-aura: radial-gradient(120% 85% at 50% -20%, color-mix(in oklab, var(--accent) 9.5%, var(--bg-dialog-solid)) 0%, transparent 72%);
-  --bg-dialog: var(--dialog-aura), var(--bg-dialog-solid);
-}
-
-/* 桌面柔光：轻柔的双角主题漫射光（左上主光 + 左下侧栏伴光），
-   落在外层窗框上提供温润色温，不喧宾夺主。 */
-:root[data-layout="workspace"][data-atmosphere="on"]:not(.web-runtime) {
-  --workspace-light-top: oklch(from var(--accent) 0.972 min(calc(c * 0.24), 0.022) h);
-  --workspace-light-bottom: oklch(from var(--accent) 0.942 min(calc(c * 0.24), 0.022) calc(h + 18));
-  --bg-aura:
-    radial-gradient(ellipse 76% 68% at 14% -10%, var(--workspace-light-top), transparent 80%),
-    radial-gradient(ellipse 54% 58% at 0% 100%, var(--workspace-light-bottom), transparent 76%);
-}
-
-:root[data-layout="workspace"][data-base="dark"][data-atmosphere="on"]:not(.web-runtime) {
-  --workspace-light-top: oklch(from var(--accent) 0.34 min(calc(c * 0.44), 0.042) h);
-  --workspace-light-bottom: oklch(from var(--accent) 0.29 min(calc(c * 0.38), 0.034) calc(h + 18));
-  --bg-aura:
-    radial-gradient(ellipse 76% 68% at 14% -10%, var(--workspace-light-top), transparent 78%),
-    radial-gradient(ellipse 54% 58% at 0% 100%, var(--workspace-light-bottom), transparent 74%);
-}
-
-:root[data-layout="workspace"][data-atmosphere="off"],
-.workspace-theme-prev[data-atmosphere="off"] {
-  --bg-aura: none;
-  --bg-sheet: #fdfdfe;
-  --dialog-aura: none;
-  --bg-dialog: var(--bg-dialog-solid);
-}
-:root[data-layout="workspace"][data-base="dark"][data-atmosphere="off"],
-.workspace-theme-prev[data-base="dark"][data-atmosphere="off"] {
-  --bg-aura: none;
-  --bg-sheet: #1e2128;
-  --dialog-aura: none;
-  --bg-dialog: var(--bg-dialog-solid);
-}
-
-/* 强调色色盘规范（现代高纯度、高对比度与轻盈活力色阶） */
-:root[data-layout="workspace"][data-base="light"][data-accent="ink"], .workspace-theme-prev[data-base="light"][data-accent="ink"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="ink"] { --workspace-accent-source: #2563eb; }
-:root[data-layout="workspace"][data-base="light"][data-accent="indigo"], .workspace-theme-prev[data-base="light"][data-accent="indigo"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="indigo"] { --workspace-accent-source: #4f46e5; }
-:root[data-layout="workspace"][data-base="light"][data-accent="plum"], .workspace-theme-prev[data-base="light"][data-accent="plum"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="plum"] { --workspace-accent-source: #7c3aed; }
-:root[data-layout="workspace"][data-base="light"][data-accent="rose"], .workspace-theme-prev[data-base="light"][data-accent="rose"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="rose"] { --workspace-accent-source: #db2777; }
-:root[data-layout="workspace"][data-base="light"][data-accent="brick"], .workspace-theme-prev[data-base="light"][data-accent="brick"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="brick"] { --workspace-accent-source: #b91c1c; }
-:root[data-layout="workspace"][data-base="light"][data-accent="clay"], .workspace-theme-prev[data-base="light"][data-accent="clay"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="clay"] { --workspace-accent-source: #ea580c; }
-:root[data-layout="workspace"][data-base="light"][data-accent="amber"], .workspace-theme-prev[data-base="light"][data-accent="amber"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="amber"] { --workspace-accent-source: #d97706; }
-:root[data-layout="workspace"][data-base="light"][data-accent="olive"], .workspace-theme-prev[data-base="light"][data-accent="olive"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="olive"] { --workspace-accent-source: #4d7c0f; }
+/* 保留已保存的强调色 ID。 */
+:root[data-layout="workspace"][data-base="light"][data-accent="ink"], .workspace-theme-prev[data-base="light"][data-accent="ink"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="ink"] { --workspace-accent-source: #2563ab; }
+:root[data-layout="workspace"][data-base="light"][data-accent="indigo"], .workspace-theme-prev[data-base="light"][data-accent="indigo"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="indigo"] { --workspace-accent-source: #4f46ba; }
+:root[data-layout="workspace"][data-base="light"][data-accent="plum"], .workspace-theme-prev[data-base="light"][data-accent="plum"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="plum"] { --workspace-accent-source: #7e40a9; }
+:root[data-layout="workspace"][data-base="light"][data-accent="rose"], .workspace-theme-prev[data-base="light"][data-accent="rose"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="rose"] { --workspace-accent-source: #ae315c; }
+:root[data-layout="workspace"][data-base="light"][data-accent="brick"], .workspace-theme-prev[data-base="light"][data-accent="brick"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="brick"] { --workspace-accent-source: #b23a34; }
+:root[data-layout="workspace"][data-base="light"][data-accent="clay"], .workspace-theme-prev[data-base="light"][data-accent="clay"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="clay"] { --workspace-accent-source: #ad4c16; }
+:root[data-layout="workspace"][data-base="light"][data-accent="amber"], .workspace-theme-prev[data-base="light"][data-accent="amber"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="amber"] { --workspace-accent-source: #96620b; }
+:root[data-layout="workspace"][data-base="light"][data-accent="olive"], .workspace-theme-prev[data-base="light"][data-accent="olive"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="olive"] { --workspace-accent-source: #577623; }
 :root[data-layout="workspace"][data-base="light"][data-accent="celadon"], .workspace-theme-prev[data-base="light"][data-accent="celadon"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="celadon"] { --workspace-accent-source: #059669; }
-:root[data-layout="workspace"][data-base="light"][data-accent="teal"], .workspace-theme-prev[data-base="light"][data-accent="teal"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="teal"] { --workspace-accent-source: #0891b2; }
-:root[data-layout="workspace"][data-base="light"][data-accent="graphite"], .workspace-theme-prev[data-base="light"][data-accent="graphite"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="graphite"] { --workspace-accent-source: #334155; }
-:root[data-layout="workspace"][data-base="light"][data-accent="sand"], .workspace-theme-prev[data-base="light"][data-accent="sand"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="sand"] { --workspace-accent-source: #92400e; }
-:root[data-layout="workspace"][data-base="light"][data-accent="forest"], .workspace-theme-prev[data-base="light"][data-accent="forest"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="forest"] { --workspace-accent-source: #4d7c0f; }
-:root[data-layout="workspace"][data-base="light"][data-accent="coral"], .workspace-theme-prev[data-base="light"][data-accent="coral"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="coral"] { --workspace-accent-source: #b91c1c; }
+:root[data-layout="workspace"][data-base="light"][data-accent="teal"], .workspace-theme-prev[data-base="light"][data-accent="teal"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="teal"] { --workspace-accent-source: #087870; }
+:root[data-layout="workspace"][data-base="light"][data-accent="graphite"], .workspace-theme-prev[data-base="light"][data-accent="graphite"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="graphite"] { --workspace-accent-source: #526276; }
+:root[data-layout="workspace"][data-base="light"][data-accent="sand"], .workspace-theme-prev[data-base="light"][data-accent="sand"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="sand"] { --workspace-accent-source: #80644b; }
+:root[data-layout="workspace"][data-base="light"][data-accent="forest"], .workspace-theme-prev[data-base="light"][data-accent="forest"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="forest"] { --workspace-accent-source: #577623; }
+:root[data-layout="workspace"][data-base="light"][data-accent="coral"], .workspace-theme-prev[data-base="light"][data-accent="coral"], :root[data-layout="workspace"] .accent-dot[data-base="light"][data-accent="coral"] { --workspace-accent-source: #b23a34; }
 
-:root[data-layout="workspace"][data-base="dark"][data-accent="ink"], .workspace-theme-prev[data-base="dark"][data-accent="ink"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="ink"] { --workspace-accent-source: #6c97d6; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="indigo"], .workspace-theme-prev[data-base="dark"][data-accent="indigo"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="indigo"] { --workspace-accent-source: #7f8cd9; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="plum"], .workspace-theme-prev[data-base="dark"][data-accent="plum"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="plum"] { --workspace-accent-source: #9b86cf; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="rose"], .workspace-theme-prev[data-base="dark"][data-accent="rose"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="rose"] { --workspace-accent-source: #cc7a9e; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="brick"], .workspace-theme-prev[data-base="dark"][data-accent="brick"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="brick"] { --workspace-accent-source: #d17773; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="clay"], .workspace-theme-prev[data-base="dark"][data-accent="clay"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="clay"] { --workspace-accent-source: #d48d59; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="amber"], .workspace-theme-prev[data-base="dark"][data-accent="amber"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="amber"] { --workspace-accent-source: #cfa555; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="olive"], .workspace-theme-prev[data-base="dark"][data-accent="olive"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="olive"] { --workspace-accent-source: #8fb35a; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="celadon"], .workspace-theme-prev[data-base="dark"][data-accent="celadon"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="celadon"] { --workspace-accent-source: #58ad88; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="teal"], .workspace-theme-prev[data-base="dark"][data-accent="teal"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="teal"] { --workspace-accent-source: #53a7b8; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="graphite"], .workspace-theme-prev[data-base="dark"][data-accent="graphite"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="graphite"] { --workspace-accent-source: #8b96a8; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="sand"], .workspace-theme-prev[data-base="dark"][data-accent="sand"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="sand"] { --workspace-accent-source: #c4996c; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="forest"], .workspace-theme-prev[data-base="dark"][data-accent="forest"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="forest"] { --workspace-accent-source: #8fb35a; }
-:root[data-layout="workspace"][data-base="dark"][data-accent="coral"], .workspace-theme-prev[data-base="dark"][data-accent="coral"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="coral"] { --workspace-accent-source: #d17773; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="ink"], .workspace-theme-prev[data-base="dark"][data-accent="ink"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="ink"] { --workspace-accent-source: #60a5fa; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="indigo"], .workspace-theme-prev[data-base="dark"][data-accent="indigo"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="indigo"] { --workspace-accent-source: #818cf8; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="plum"], .workspace-theme-prev[data-base="dark"][data-accent="plum"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="plum"] { --workspace-accent-source: #c084fc; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="rose"], .workspace-theme-prev[data-base="dark"][data-accent="rose"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="rose"] { --workspace-accent-source: #fb7185; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="brick"], .workspace-theme-prev[data-base="dark"][data-accent="brick"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="brick"] { --workspace-accent-source: #f87171; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="clay"], .workspace-theme-prev[data-base="dark"][data-accent="clay"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="clay"] { --workspace-accent-source: #fb923c; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="amber"], .workspace-theme-prev[data-base="dark"][data-accent="amber"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="amber"] { --workspace-accent-source: #fbbf24; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="olive"], .workspace-theme-prev[data-base="dark"][data-accent="olive"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="olive"] { --workspace-accent-source: #a3e635; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="celadon"], .workspace-theme-prev[data-base="dark"][data-accent="celadon"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="celadon"] { --workspace-accent-source: #34d399; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="teal"], .workspace-theme-prev[data-base="dark"][data-accent="teal"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="teal"] { --workspace-accent-source: #2dd4bf; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="graphite"], .workspace-theme-prev[data-base="dark"][data-accent="graphite"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="graphite"] { --workspace-accent-source: #94a3b8; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="sand"], .workspace-theme-prev[data-base="dark"][data-accent="sand"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="sand"] { --workspace-accent-source: #c9ad91; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="forest"], .workspace-theme-prev[data-base="dark"][data-accent="forest"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="forest"] { --workspace-accent-source: #a3e635; }
+:root[data-layout="workspace"][data-base="dark"][data-accent="coral"], .workspace-theme-prev[data-base="dark"][data-accent="coral"], :root[data-layout="workspace"] .accent-dot[data-base="dark"][data-accent="coral"] { --workspace-accent-source: #f87171; }
 
 /* 工作区分类徽标与强调色圆点 */
 :root[data-layout="workspace"] .grid-card .grid-slot--hue,
@@ -350,7 +367,6 @@
 }
 
 :root[data-layout="workspace"] .accent-dot {
-  --accent: var(--workspace-accent-source);
   --workspace-accent-swatch: var(--workspace-accent-source);
   background: var(--workspace-accent-swatch);
 }
@@ -360,10 +376,13 @@
   background-color: var(--bg-card);
 }
 :root[data-layout="workspace"][data-base="dark"] :is(.grid-card, .mfa-card):where(:not(.selected, .is-sel, .editing)):hover {
-  background-color: #2c313b;
+  background-color: var(--surface-2);
+}
+:root[data-layout="workspace"][data-base="dark"] :is(.entry-card:not(.selected):not(.entry-current) .ec-cat, .mfa-card .card-label) {
+  color: color-mix(in srgb, var(--text-secondary) 88%, var(--text));
 }
 :root[data-layout="workspace"] .composer {
-  background-color: color-mix(in srgb, var(--bg-card) 72%, var(--bg-sheet));
+  background-color: var(--bg-card);
 }
 
 /* 网址收藏与快捷方式卡片标题色彩软化，消除刺眼生硬的粗纯黑 */
@@ -375,132 +394,24 @@
   color: var(--text);
 }
 
+:root[data-layout="workspace"] .entry-card:is(.selected, .entry-current) :is(.ec-name, .ec-cat) { color: var(--text-brand); }
+
 /* 链接使用适合当前底色的品牌前景色。 */
 :root[data-layout="workspace"] :is(
-  a:not(.btn-primary):not(.btn-secondary):not(.action-btn):not(.tag-chip):not(.nav-item),
+  a:not(.btn-primary, .btn-secondary, .action-btn, .tag-chip, .nav-item, .web-tabbar-item, .web-drawer-item, .ec-domain),
   .detail-link,
-  .ec-domain,
   .shortcut-row .row2,
   .ProseMirror a
 ) {
   color: var(--text-url);
 }
 :root[data-layout="workspace"] :is(
-  a:not(.btn-primary):not(.btn-secondary):not(.action-btn):not(.tag-chip):not(.nav-item),
+  a:not(.btn-primary, .btn-secondary, .action-btn, .tag-chip, .nav-item, .web-tabbar-item, .web-drawer-item, .ec-domain),
   .detail-link,
-  .ec-domain,
   .shortcut-row .row2,
   .ProseMirror a
 ):hover {
   color: var(--text-url-hover);
-}
-
-/* Fluent 2 实体主按钮 (Accent Button) */
-:root[data-layout="workspace"] .btn-primary:not(:disabled):not(.ghost-danger):not(:where(.dialog *)),
-:root[data-layout="workspace"] .create-action,
-:root[data-layout="workspace"] .go {
-  background: var(--bg-workspace-primary);
-  color: var(--text-workspace-primary);
-  border: 1px solid transparent;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.25);
-  border-radius: var(--radius-sm);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.25), 0 1px 3px rgba(0, 0, 0, 0.08);
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-xs);
-  height: var(--workspace-button-height);
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-:root[data-layout="workspace"] .btn-primary:hover:not(:disabled):not(.ghost-danger):not(:where(.dialog *)),
-:root[data-layout="workspace"] .create-action:hover:not(:disabled),
-:root[data-layout="workspace"] .go:hover:not(:disabled) {
-  background: var(--bg-workspace-primary-hover);
-  color: var(--text-workspace-primary);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.32), 0 2px 6px rgba(0, 0, 0, 0.12);
-  filter: none;
-  transform: none;
-}
-:root[data-layout="workspace"] .btn-primary:active:not(:disabled):not(.ghost-danger):not(:where(.dialog *)),
-:root[data-layout="workspace"] .create-action:active:not(:disabled),
-:root[data-layout="workspace"] .go:active:not(:disabled) {
-  background: var(--bg-workspace-primary-active);
-  transform: scale(0.97) !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2) !important;
-}
-
-/* Fluent 2 标准次级按钮 (Standard / Secondary Button) */
-:root[data-layout="workspace"] .btn-secondary:not(:disabled):not(:where(.dialog *)),
-:root[data-layout="workspace"] .action-btn:not(.primary):not(.danger) {
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--text);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-bottom-color: rgba(0, 0, 0, 0.18);
-  border-radius: var(--radius-sm);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 1), 0 1px 2px rgba(0, 0, 0, 0.04);
-  font-weight: var(--weight-medium);
-  font-size: var(--text-xs);
-  height: var(--workspace-button-height);
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-:root[data-layout="workspace"][data-base="dark"] .btn-secondary:not(:disabled):not(:where(.dialog *)),
-:root[data-layout="workspace"][data-base="dark"] .action-btn:not(.primary):not(.danger) {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.25);
-  color: var(--text);
-}
-:root[data-layout="workspace"] .btn-secondary:hover:not(:disabled):not(:where(.dialog *)),
-:root[data-layout="workspace"] .action-btn:not(.primary):not(.danger):hover:not(:disabled) {
-  background: #ffffff;
-  border-color: rgba(0, 0, 0, 0.14);
-  border-bottom-color: rgba(0, 0, 0, 0.24);
-  color: var(--text);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(0, 0, 0, 0.06);
-  transform: none;
-}
-:root[data-layout="workspace"][data-base="dark"] .btn-secondary:hover:not(:disabled):not(:where(.dialog *)),
-:root[data-layout="workspace"][data-base="dark"] .action-btn:not(.primary):not(.danger):hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: var(--text);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), 0 2px 4px rgba(0, 0, 0, 0.35);
-  transform: none;
-}
-:root[data-layout="workspace"] .btn-secondary:active:not(:disabled):not(:where(.dialog *)),
-:root[data-layout="workspace"] .action-btn:not(.primary):not(.danger):active:not(:disabled) {
-  background: rgba(0, 0, 0, 0.03);
-  transform: scale(0.97) !important;
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .btn-secondary:active:not(:disabled):not(:where(.dialog *)),
-:root[data-layout="workspace"][data-base="dark"] .action-btn:not(.primary):not(.danger):active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.04);
-  transform: scale(0.97) !important;
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.2) !important;
-}
-
-/* Fluent 2 统一精巧按钮尺寸 */
-:root[data-layout="workspace"] :is(.btn-primary, .btn-secondary, .create-action, .action-btn, .go):not(:where(.dialog *, .settings-dialog *)) {
-  height: var(--workspace-button-height) !important;
-  padding: 0 11px !important;
-  font-size: var(--text-xs) !important;
-  border-radius: var(--radius-sm) !important;
-}
-:root[data-layout="workspace"] :is(.btn-secondary, .action-btn:not(.primary)):not(:where(.dialog *, .settings-dialog *)) {
-  box-shadow: none;
-  font-weight: var(--weight-medium);
 }
 
 /* Featherlight 编辑态带文字按钮（默认通透无白底） */
@@ -520,39 +431,6 @@
 :root[data-layout="workspace"][data-base="dark"] .eb:not(.primary):hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.18);
-}
-
-/* Featherlight 顶部操作栏小按钮（微型工具栏胶囊，默认完全通透透明，去除白底） */
-:root[data-layout="workspace"] .bar-btn {
-  height: 26px;
-  min-width: 26px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-secondary);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  padding: 0 5px;
-}
-:root[data-layout="workspace"][data-base="dark"] .bar-btn {
-  background: transparent;
-  border-color: transparent;
-}
-:root[data-layout="workspace"] .bar-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.05);
-  border-color: rgba(0, 0, 0, 0.04);
-  color: var(--text);
-  transform: translateY(-0.5px);
-}
-:root[data-layout="workspace"][data-base="dark"] .bar-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-:root[data-layout="workspace"] .bar-btn.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 /* Featherlight 新建底栏小芯片按钮 (mini-btn) */
@@ -579,57 +457,26 @@
   background: var(--accent-soft);
 }
 
-/* Featherlight 空气感轻搜胶囊 (小巧精炼，默认轻柔微底无厚白，聚焦时凸显) */
-:root[data-layout="workspace"] .search-box {
-  background: rgba(0, 0, 0, 0.03);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: var(--radius-md);
-  color: var(--text);
-  box-shadow: none;
-  transition: border-color var(--transition), background-color var(--transition);
-  padding: 0 8px 0 10px;
-  height: 26px;
+/* 搜索宽度由工作区分配，控件外观由 global.css 定义。 */
+:where([data-layout="workspace"]) .search-box {
   width: var(--workspace-search-width);
-  min-width: 110px;
-  max-width: 200px;
-}
-:root[data-layout="workspace"][data-base="dark"] .search-box {
-  background: var(--bg-input);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-:root[data-layout="workspace"] .search-box:hover {
-  background: rgba(0, 0, 0, 0.05);
-  border-color: rgba(0, 0, 0, 0.12);
-}
-:root[data-layout="workspace"]:where([data-base="dark"]) .search-box:hover {
-  background: #1a1d26;
-  border-color: rgba(255, 255, 255, 0.15);
-}
-:root[data-layout="workspace"] .search-box:focus-within {
-  background: var(--bg-input-focus);
-  border-color: var(--accent);
-  box-shadow: none;
-}
-:root[data-layout="workspace"] .search-box input {
-  color: var(--text);
-  font-size: var(--text-xs);
-}
-:root[data-layout="workspace"] .search-box input::placeholder {
-  color: var(--text-muted);
-  opacity: 1;
-  font-size: var(--text-xs);
+  min-width: 140px;
+  max-width: 240px;
 }
 :root[data-layout="workspace"] .search-kbd {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--bg-card);
   color: var(--text-muted);
-  border-radius: var(--radius-xs);
+  border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  border: none;
-  padding: 1px 3px;
+  font-size: 10px;
+  line-height: 1;
+  border: 1px solid var(--border-card);
+  box-shadow: 0 1px 0 var(--border-subtle);
+  padding: 3px 5px;
+  white-space: nowrap;
 }
 :root[data-layout="workspace"][data-base="dark"] .search-kbd {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-card);
 }
 
 /* Codex 会话专属复合搜索胶囊：范围分段切换 + 搜索图标 + 流式输入 */
@@ -668,53 +515,31 @@
   background: var(--bg-input-focus) !important;
 }
 
-/* 内置微型范围分段轨道 */
+/* 内置范围切换胶囊（标题 / 正文） */
 :root[data-layout="workspace"] .session-search-box .session-search-mode {
-  display: inline-flex !important;
-  align-items: center !important;
-  flex-shrink: 0 !important;
-  padding: 2px !important;
-  gap: 2px !important;
-  border-radius: var(--radius-md) !important;
-  background: rgba(0, 0, 0, 0.05) !important;
-  border: none !important;
-  margin-right: 7px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 19px;
+  padding: 0 7px;
+  margin-inline-end: -2px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
-:root[data-layout="workspace"][data-base="dark"] .session-search-box .session-search-mode {
-  background: rgba(255, 255, 255, 0.08) !important;
-}
-:root[data-layout="workspace"] .session-search-box .session-search-mode > button {
-  height: 20px !important;
-  padding: 0 8px !important;
-  font-size: var(--text-xs) !important;
-  line-height: 20px !important;
-  border: none !important;
-  border-radius: var(--radius-slip) !important;
-  color: var(--text-muted) !important;
-  background: transparent !important;
-  cursor: pointer !important;
-  font-weight: var(--weight-medium) !important;
-  transition: all 0.15s ease !important;
-  white-space: nowrap !important;
-  user-select: none !important;
-}
-:root[data-layout="workspace"] .session-search-box .session-search-mode > button:hover:not(.on) {
-  color: var(--text) !important;
-  background: rgba(0, 0, 0, 0.04) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .session-search-box .session-search-mode > button:hover:not(.on) {
-  background: rgba(255, 255, 255, 0.06) !important;
-}
-:root[data-layout="workspace"] .session-search-box .session-search-mode > button.on {
-  background: #ffffff !important;
-  color: var(--accent) !important;
-  font-weight: var(--weight-semibold) !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .session-search-box .session-search-mode > button.on {
-  background: rgba(255, 255, 255, 0.18) !important;
-  color: #ffffff !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3) !important;
+:root[data-layout="workspace"] .session-search-box .session-search-mode:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
 }
 
 /* 搜索图标：通透微显，聚焦高亮强调色 */
@@ -781,95 +606,49 @@
   color: #ffffff !important;
 }
 
-/* Fluent 2 侧栏导航与底部按钮激活态：精致微岛胶囊 + 经典左缘竖向指示标 */
+/* 侧栏导航与底部按钮激活态：沉稳实体微岛，图标承接强调色，文字保持克制深墨/柔白 */
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item) {
   position: relative;
-  border-radius: var(--radius-sm);
-  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+  border-radius: 7px;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
 }
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item):active {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item).active {
-  background: #ffffff;
-  color: var(--accent);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.95), 0 1px 3px rgba(0, 0, 0, 0.04);
-  border-radius: var(--radius-sm);
+  background: var(--sidebar-active);
+  color: var(--text);
+  border: 0;
+  box-shadow: var(--sidebar-active-shadow);
+  border-radius: 7px;
 }
 :root[data-layout="workspace"][data-base="dark"] .sidebar :is(.nav-item, .foot-item).active {
   background: var(--sidebar-active);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 0;
   box-shadow: var(--sidebar-active-shadow);
-  border-radius: var(--radius-sm);
-}
-:root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item).active::before {
-  content: '';
-  display: block !important;
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--accent);
+  border-radius: 7px;
 }
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item).active :is(.nav-text, .foot-text) {
-  font-weight: var(--weight-semibold);
-  color: var(--text-brand);
+  font-weight: 500;
+  color: var(--text);
 }
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item).active :is(.nav-icon, .foot-icon) {
   color: var(--accent);
 }
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item).active:hover {
-  background: #ffffff;
-  color: var(--text-brand);
+  background: var(--sidebar-active);
+  color: var(--text);
 }
 :root[data-layout="workspace"][data-base="dark"] .sidebar :is(.nav-item, .foot-item).active:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background: var(--sidebar-active);
 }
 :root[data-layout="workspace"] .sidebar :is(.nav-item, .foot-item):hover:not(.active) {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--bg-hover);
   color: var(--text);
-  border-radius: var(--radius-sm);
+  border-radius: 7px;
 }
 :root[data-layout="workspace"][data-base="dark"] .sidebar :is(.nav-item, .foot-item):hover:not(.active) {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-/* Windows 11 弹窗与开关 */
-:root[data-layout="workspace"] .switch-slider:before {
-  background-color: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-}
-:root[data-layout="workspace"] .switch input:checked + .switch-slider {
-  background-color: var(--accent);
-}
-
-/* Fluent 2 质感浮层与弹窗系统（对话框、设置弹窗、磨砂微透与景深） */
-:root[data-layout="workspace"] .dialog-overlay {
-  background: var(--overlay);
-}
-
-:root[data-layout="workspace"] :is(.dialog, .settings-dialog) {
-  background: var(--bg-dialog-solid);
-  border: 1px solid rgba(0, 0, 0, 0.08) !important;
-  box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
-    0 24px 54px -12px rgba(15, 23, 42, 0.22),
-    0 6px 16px -2px rgba(15, 23, 42, 0.06) !important;
-  border-radius: var(--radius-md) !important;
-  overflow: hidden;
-  transition: none !important;
-}
-:root[data-layout="workspace"][data-base="dark"] :is(.dialog, .settings-dialog) {
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
-  box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
-    0 28px 64px -16px rgba(0, 0, 0, 0.75),
-    0 8px 24px rgba(0, 0, 0, 0.5) !important;
-  transition: none !important;
+  background: var(--bg-hover);
 }
 
 /* Fluent 2 Acrylic 磨砂动作浮岛 (网格卡片/书签/文件快捷方式 hover 时显形) */
@@ -894,244 +673,6 @@
   transform: scale(0.92);
 }
 
-/* 弹窗保持 Fluent 2 天光漫射背景柔光与精工多重景深阴影 */
-:root[data-layout="workspace"] .dialog:not(.settings-dialog) {
-  background: var(--bg-dialog);
-  background-attachment: scroll !important;
-  border-radius: var(--radius-md) !important;
-  border: 1px solid rgba(0, 0, 0, 0.08) !important;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.04), 0 18px 40px -6px rgba(0, 0, 0, 0.16), 0 6px 14px -2px rgba(0, 0, 0, 0.06) !important;
-  overflow: hidden;
-}
-:root[data-layout="workspace"][data-base="dark"] .dialog:not(.settings-dialog) {
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 24px 50px -8px rgba(0, 0, 0, 0.65), 0 8px 20px -3px rgba(0, 0, 0, 0.45) !important;
-  overflow: hidden;
-}
-
-/* 弹窗头部：自然透气首栏，去除僵硬表格横切底线 */
-:root[data-layout="workspace"] .dialog-header {
-  min-height: 50px;
-  height: auto;
-  padding: 16px 20px 8px 20px;
-  border-bottom: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-:root[data-layout="workspace"] .dialog-header h3 {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-  letter-spacing: -0.01em;
-  margin: 0;
-}
-:root[data-layout="workspace"] .dialog-close {
-  width: 28px;
-  height: var(--workspace-button-height);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  margin-left: auto;
-}
-:root[data-layout="workspace"] .dialog-close:hover {
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--text);
-}
-:root[data-layout="workspace"][data-base="dark"] .dialog-close:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
-}
-:root[data-layout="workspace"] .dialog-close:active {
-  transform: scale(0.92);
-}
-
-/* 弹窗正文与表单空间：舒适行距与排版 */
-:root[data-layout="workspace"] .dialog-body {
-  padding: 8px 20px 18px 20px;
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  color: var(--text);
-}
-:root[data-layout="workspace"] .dialog-body .lead {
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  color: var(--text-secondary);
-  margin-bottom: 14px;
-}
-:root[data-layout="workspace"] .dialog .form-group {
-  margin-bottom: 14px;
-}
-:root[data-layout="workspace"] .dialog .form-group label {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  color: var(--text-secondary);
-  margin-bottom: 6px;
-  display: block;
-}
-:root[data-layout="workspace"] .dialog :is(input, select, textarea) {
-  font-size: var(--text-sm);
-  border-radius: var(--radius-sm);
-}
-
-/* 确认与退出小弹窗特别优化：无框体切割感，呼吸感卡片 */
-:root[data-layout="workspace"] :is(.confirm-dialog, .quit-dialog) {
-  width: min(390px, calc(100vw - 32px)) !important;
-}
-:root[data-layout="workspace"] :is(.confirm-dialog, .quit-dialog) .dialog-header {
-  padding-bottom: 4px;
-}
-:root[data-layout="workspace"] :is(.confirm-dialog, .quit-dialog) .dialog-body {
-  padding-top: 4px;
-  padding-bottom: 12px;
-}
-:root[data-layout="workspace"] :is(.confirm-dialog, .quit-dialog) .dialog-body p {
-  font-size: var(--text-base);
-  line-height: 1.6;
-  color: var(--text-secondary);
-  margin: 0;
-}
-:root[data-layout="workspace"] :is(.confirm-dialog, .quit-dialog) .dialog-body p + p {
-  margin-top: 6px;
-}
-:root[data-layout="workspace"] .quit-hint {
-  font-size: var(--text-xs) !important;
-  color: var(--text-muted) !important;
-}
-:root[data-layout="workspace"] .dialog-err {
-  font-size: var(--text-xs) !important;
-  line-height: 1.5 !important;
-  color: var(--danger) !important;
-  margin-top: 8px !important;
-}
-:root[data-layout="workspace"] .dialog-ok {
-  font-size: var(--text-xs) !important;
-  line-height: 1.5 !important;
-  color: var(--success) !important;
-  margin-top: 8px !important;
-}
-:root[data-layout="workspace"] :is(.confirm-dialog, .quit-dialog) .dialog-footer {
-  border-top: none;
-  padding-top: 4px;
-  padding-bottom: 18px;
-}
-
-/* 弹窗底栏与按钮组（清晰的主、次、危险按钮层级） */
-:root[data-layout="workspace"] .dialog-footer {
-  min-height: 52px;
-  padding: 12px 20px 16px 20px;
-  border-top: 1px solid rgba(0, 0, 0, 0.04);
-  background: transparent;
-  gap: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-:root[data-layout="workspace"][data-base="dark"] .dialog-footer {
-  border-top-color: rgba(255, 255, 255, 0.05);
-}
-
-/* 对话框和工作区按钮使用同一高度、字号与圆角。 */
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) :is(.btn-primary, .btn-secondary, .btn-danger) {
-  height: var(--workspace-button-height);
-  font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
-}
-
-/* 弹窗主按钮：尺寸与比例优雅均衡 */
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-primary {
-  padding: 0 16px !important;
-  font-weight: var(--weight-semibold) !important;
-  background: var(--bg-workspace-primary) !important;
-  color: var(--text-workspace-primary) !important;
-  border: none !important;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent) !important;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-primary:hover:not(:disabled) {
-  background: var(--bg-workspace-primary-hover) !important;
-  transform: translateY(-0.5px) !important;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 36%, transparent) !important;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-primary:active:not(:disabled) {
-  background: var(--bg-workspace-primary-active) !important;
-  transform: translateY(0) !important;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-primary:disabled {
-  opacity: 0.45 !important;
-  cursor: not-allowed !important;
-  transform: none !important;
-  box-shadow: none !important;
-}
-
-/* 弹窗次级/取消按钮：通透微描边，轻盈悬停 */
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-secondary {
-  padding: 0 14px !important;
-  font-weight: var(--weight-medium) !important;
-  background: transparent !important;
-  border: 1px solid rgba(0, 0, 0, 0.1) !important;
-  color: var(--text-secondary) !important;
-  box-shadow: none !important;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-:root[data-layout="workspace"][data-base="dark"] :is(.dialog-footer, .dialog-body, .dialog) .btn-secondary {
-  border-color: rgba(255, 255, 255, 0.12) !important;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-secondary:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.04) !important;
-  color: var(--text) !important;
-  border-color: rgba(0, 0, 0, 0.18) !important;
-  transform: translateY(-0.5px) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] :is(.dialog-footer, .dialog-body, .dialog) .btn-secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.06) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
-  color: var(--text) !important;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) .btn-secondary:active:not(:disabled) {
-  transform: translateY(0) !important;
-}
-
-/* 弹窗危险/删除按钮 */
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) :is(.btn-danger, .btn-secondary.danger) {
-  padding: 0 16px !important;
-  font-weight: var(--weight-semibold) !important;
-  background: var(--danger) !important;
-  color: #ffffff !important;
-  border: none !important;
-  box-shadow: 0 2px 8px rgba(184, 58, 48, 0.25) !important;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) :is(.btn-danger, .btn-secondary.danger):hover:not(:disabled) {
-  filter: brightness(1.06) !important;
-  transform: translateY(-0.5px) !important;
-  box-shadow: 0 4px 14px rgba(184, 58, 48, 0.35) !important;
-}
-:root[data-layout="workspace"] :is(.dialog-footer, .dialog-body, .dialog) :is(.btn-danger, .btn-secondary.danger):active:not(:disabled) {
-  transform: translateY(0) !important;
-}
-
 /* 快捷键提示微芯片 */
 :root[data-layout="workspace"] .footer-hints {
   font-size: var(--text-xs);
@@ -1154,165 +695,39 @@
   border-color: rgba(255, 255, 255, 0.1);
 }
 
-/* 全局及弹窗分段选择控制器 (.seg) Fluent 2 精工药丸式控件 */
-:root[data-layout="workspace"] :is(.seg, .dialog .seg):not(.session-search-mode) {
-  display: inline-flex !important;
-  align-items: center !important;
-  padding: 3px !important;
-  border-radius: var(--radius-slip) !important;
-  background: rgba(0, 0, 0, 0.04) !important;
-  gap: 2px !important;
-  border: 1px solid rgba(0, 0, 0, 0.04) !important;
-  box-sizing: border-box !important;
+/* 全局及弹窗分段选择控制器 (.seg) */
+:root[data-layout="workspace"] .seg:not(.session-search-mode) {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--seg-bg);
+  border: 1px solid var(--border);
 }
-:root[data-layout="workspace"][data-base="dark"] :is(.seg, .dialog .seg):not(.session-search-mode) {
-  background: rgba(255, 255, 255, 0.06) !important;
-  border-color: rgba(255, 255, 255, 0.06) !important;
-}
-:root[data-layout="workspace"] :is(.seg, .dialog .seg):not(.session-search-mode) > :is(button, .seg-btn) {
-  height: 26px !important;
-  padding: 0 12px !important;
-  border-radius: var(--radius-sm) !important;
-  font-size: var(--text-xs) !important;
-  border: none !important;
-  background: transparent !important;
-  color: var(--text-muted) !important;
-  cursor: pointer !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  line-height: 1 !important;
-  box-sizing: border-box !important;
-  transition: all 0.18s cubic-bezier(0.2, 0, 0, 1) !important;
-  white-space: nowrap !important;
-}
-:root[data-layout="workspace"] :is(.seg, .dialog .seg):not(.session-search-mode) > :is(button, .seg-btn):hover {
-  color: var(--text) !important;
-}
-:root[data-layout="workspace"] :is(.seg, .dialog .seg):not(.session-search-mode) > :is(button, .seg-btn):is(.on, [aria-selected="true"]) {
-  background: #ffffff !important;
-  color: var(--text) !important;
-  font-weight: var(--weight-semibold) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] :is(.seg, .dialog .seg):not(.session-search-mode) > :is(button, .seg-btn):is(.on, [aria-selected="true"]) {
-  background: #2e3340 !important;
-  color: var(--text) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.3) !important;
-}
-
-/* SettingsDialog Fluent 2 精工双栏分层结构与背景柔光 */
-:root[data-layout="workspace"] .settings-dialog {
-  display: flex !important;
-  border-radius: var(--radius-md) !important;
-  background-color: var(--bg-dialog-solid) !important;
-  background-image: var(--dialog-aura) !important;
-  overflow: hidden !important;
-  transition: none !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .settings-dialog {
-  background-color: var(--bg-dialog-solid) !important;
-  background-image: var(--dialog-aura) !important;
-  transition: none !important;
-}
-
-/* 侧边导航栏：Fluent 2 Mica Alt 沉静质感基底 */
-:root[data-layout="workspace"] .settings-dialog .settings-nav {
-  background: #eef1f6 !important;
-  border-right: 1px solid rgba(15, 23, 42, 0.07) !important;
-  padding: 16px 10px !important;
-  width: 184px;
-}
-:root[data-layout="workspace"][data-base="dark"] .settings-dialog .settings-nav {
-  background: #181a21 !important;
-  border-right-color: rgba(255, 255, 255, 0.07) !important;
-}
-
-/* 内容区域：柔光漫射高品质阅读面 */
-:root[data-layout="workspace"] .settings-dialog .settings-main {
-  background-color: var(--bg-dialog-solid) !important;
-  background-image: var(--dialog-aura) !important;
-  background-attachment: scroll !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .settings-dialog .settings-main {
-  background-color: var(--bg-dialog-solid) !important;
-  background-image: var(--dialog-aura) !important;
-  background-attachment: scroll !important;
-}
-:root[data-layout="workspace"] .settings-dialog .settings-head {
-  height: 52px;
-  padding: 0 24px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-}
-:root[data-layout="workspace"][data-base="dark"] .settings-dialog .settings-head {
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-:root[data-layout="workspace"] .settings-dialog .settings-head h3 {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-}
-:root[data-layout="workspace"] .settings-dialog .settings-pane {
-  padding: 18px 24px 28px 24px;
-}
-:root[data-layout="workspace"] .settings-dialog :is(button.nav-item, .nav-tab) {
-  position: relative;
-  height: 32px;
-  border-radius: var(--radius-sm);
+:root[data-layout="workspace"] .seg:not(.session-search-mode) > :is(button, .seg-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
   padding: 0 10px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
-  font-weight: var(--weight-medium);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
 }
-:root[data-layout="workspace"] .settings-dialog :is(button.nav-item, .nav-tab):active {
-  transform: scale(0.98);
+:root[data-layout="workspace"] .seg:not(.session-search-mode) > :is(button, .seg-btn):hover {
+  color: var(--text-1);
 }
-:root[data-layout="workspace"] .settings-dialog :is(button.nav-item, .nav-tab):hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--text);
+:root[data-layout="workspace"] .seg:not(.session-search-mode) > :is(button, .seg-btn):is(.on, .active, [aria-selected="true"]) {
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-weight: 500;
+  box-shadow: var(--rim);
 }
-:root[data-layout="workspace"][data-base="dark"] .settings-dialog :is(button.nav-item, .nav-tab):hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-:root[data-layout="workspace"] .settings-dialog :is(button.nav-item, .nav-tab):is(.active, .on) {
-  background: #ffffff;
-  color: var(--accent);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(0, 0, 0, 0.03);
-  font-weight: var(--weight-semibold);
-}
-:root[data-layout="workspace"][data-base="dark"] .settings-dialog :is(button.nav-item, .nav-tab):is(.active, .on) {
-  background: var(--sidebar-active);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 1px 4px rgba(0, 0, 0, 0.32);
-  color: var(--accent);
-}
-:root[data-layout="workspace"] .settings-dialog :is(button.nav-item, .nav-tab):is(.active, .on)::before {
-  content: '';
-  display: block;
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-:root[data-layout="workspace"] .settings-dialog .nav-brand h2 {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-}
-:root[data-layout="workspace"] .settings-dialog .nav-group-label {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 10px 8px 3px;
-}
+
 :root[data-layout="workspace"] .settings-dialog .setting-item {
   border-radius: var(--radius-slip);
   padding: 8px 12px;
@@ -1390,43 +805,6 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
-/* 详情弹窗 (DetailDialog) 视觉修饰 */
-:root[data-layout="workspace"] .detail-dialog {
-  width: min(500px, calc(100vw - 32px)) !important;
-}
-:root[data-layout="workspace"] .detail-identity {
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-  padding: 6px 0 14px;
-}
-:root[data-layout="workspace"][data-base="dark"] .detail-identity {
-  border-bottom-color: rgba(255, 255, 255, 0.06);
-}
-:root[data-layout="workspace"] .detail-row {
-  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-  padding: 9px 0;
-}
-:root[data-layout="workspace"][data-base="dark"] .detail-row {
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-:root[data-layout="workspace"] .detail-key {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-muted);
-}
-:root[data-layout="workspace"] .detail-val {
-  font-size: var(--text-sm);
-  color: var(--text);
-}
-:root[data-layout="workspace"] .detail-path {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 /* 弹窗副标题（headCount / 身份邮箱） */
 :root[data-layout="workspace"] .dialog-header .sub {
   font-size: var(--text-xs);
@@ -1478,131 +856,41 @@
 }
 
 /* 凭据/授权分段栏容器留白与垂直居中对齐 */
-:root[data-layout="workspace"] :is(.auth-tabs, .import-tabs) {
-  padding: 0 20px 10px 20px !important;
-  display: flex !important;
-  align-items: center !important;
-}
-
-/* Fluent 2 Acrylic 磨砂悬浮菜单与下拉气泡 */
+/* 菜单与筛选面板共用抬升表面。 */
 :root[data-layout="workspace"] :is(.popover, .category-dropdown-teleported, .slash-menu) {
-  background: var(--fluent-acrylic-bg) !important;
-  backdrop-filter: var(--fluent-acrylic-blur) !important;
-  -webkit-backdrop-filter: var(--fluent-acrylic-blur) !important;
-  border: 1px solid var(--fluent-acrylic-border) !important;
-  box-shadow: var(--fluent-acrylic-shadow), var(--fluent-acrylic-rim) !important;
-  border-radius: var(--radius-slip) !important;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hi);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52), var(--rim);
 }
-:root[data-layout="workspace"][data-base="dark"] :is(.popover, .category-dropdown-teleported, .slash-menu) {
-  background: var(--fluent-acrylic-bg) !important;
-  backdrop-filter: var(--fluent-acrylic-blur) !important;
-  -webkit-backdrop-filter: var(--fluent-acrylic-blur) !important;
-  border: 1px solid var(--fluent-acrylic-border) !important;
-  box-shadow: var(--fluent-acrylic-shadow), var(--fluent-acrylic-rim) !important;
+:root[data-layout="workspace"] .popover {
+  min-width: min(176px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  border-radius: 9px;
+  padding: 5px;
 }
-
+:root[data-layout="workspace"] .popover.fixed { min-width: 0; }
+:root[data-layout="workspace"] .popover.tag-popover {
+  border-radius: 10px;
+  padding: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48), var(--rim);
+}
 :root[data-layout="workspace"] .pop-item {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+  min-height: 28px;
+  padding-inline: 9px;
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 12px;
 }
 :root[data-layout="workspace"] .pop-item:hover {
-  background: var(--hover-chrome);
-  color: var(--text);
+  background: var(--hover-bg);
+  color: var(--text-1);
 }
-:root[data-layout="workspace"] .pop-item:active {
-  transform: scale(0.98);
-}
-
-/* Fluent 2 Acrylic 磨砂微胶囊通知 (Toast) */
-:root[data-layout="workspace"] .toast {
-  background: var(--fluent-acrylic-bg) !important;
-  backdrop-filter: var(--fluent-acrylic-blur) !important;
-  -webkit-backdrop-filter: var(--fluent-acrylic-blur) !important;
-  color: var(--text) !important;
-  border: 1px solid var(--fluent-acrylic-border) !important;
-  box-shadow: var(--fluent-acrylic-shadow), var(--fluent-acrylic-rim) !important;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  padding: 5px 16px 5px 7px;
-}
-:root[data-layout="workspace"][data-base="dark"] .toast {
-  background: var(--fluent-acrylic-bg) !important;
-  color: var(--text) !important;
-  border-color: var(--fluent-acrylic-border) !important;
-  box-shadow: var(--fluent-acrylic-shadow), var(--fluent-acrylic-rim) !important;
-}
-
-/* Fluent 2 表单输入控件 (TextBox / ComboBox / NumberBox 经典下压指示线与精细收边，覆盖全站输入框与弹窗字段) */
-:root[data-layout="workspace"] :is(.form-group input, .form-group select, .form-group textarea, .text-input, .select-input, .dialog input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([hidden]), .dialog textarea, .dialog select, .unlock-input, .setup-input) {
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.3);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
-}
-:root[data-layout="workspace"]:where([data-base="dark"]) :is(.form-group input, .form-group select, .form-group textarea, .text-input, .select-input, .dialog input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([hidden]), .dialog textarea, .dialog select, .unlock-input, .setup-input) {
-  background: var(--bg-input);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
-  color: var(--text);
-}
-:root[data-layout="workspace"] :is(.form-group input, .form-group select, .form-group textarea, .text-input, .select-input, .dialog input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([hidden]), .dialog textarea, .dialog select, .unlock-input, .setup-input):hover {
-  border-color: rgba(0, 0, 0, 0.16);
-  border-bottom-color: rgba(0, 0, 0, 0.45);
-}
-:root[data-layout="workspace"]:where([data-base="dark"]) :is(.form-group input, .form-group select, .form-group textarea, .text-input, .select-input, .dialog input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([hidden]), .dialog textarea, .dialog select, .unlock-input, .setup-input):hover {
-  background: #1a1d26;
-  border-color: rgba(255, 255, 255, 0.14);
-  border-bottom-color: rgba(255, 255, 255, 0.34);
-}
-:root[data-layout="workspace"] :is(.form-group input, .form-group select, .form-group textarea, .text-input, .select-input, .dialog input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([hidden]), .dialog textarea, .dialog select, .unlock-input, .setup-input):focus {
-  background: var(--bg-input-focus);
-  border-bottom-color: var(--accent);
-  box-shadow: inset 0 -1px 0 var(--accent);
-}
-
-/* Fluent 2 锁屏与首启建码页精细材质 */
-:root[data-layout="workspace"] :is(.lock-tile, .setup-tile) {
-  border-radius: var(--radius-md) !important;
-  border: 1px solid var(--border-card) !important;
-  background: var(--panel-bg) !important;
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.95), 0 2px 6px rgba(0, 0, 0, 0.04) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] :is(.lock-tile, .setup-tile) {
-  background: var(--bg-card) !important;
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 4px 14px rgba(0, 0, 0, 0.4) !important;
-}
-:root[data-layout="workspace"] :is(.unlock-btn, .setup-submit) {
-  border-radius: var(--radius-sm) !important;
-  transition: all var(--transition-fast) !important;
-}
-:root[data-layout="workspace"] :is(.unlock-btn, .setup-submit):active:not(:disabled) {
-  transform: translateY(-50%) scale(0.92) !important;
-}
+:root[data-layout="workspace"] .pop-item.danger { color: var(--danger); }
 
 /* Fluent 2 事实徽标与等级标签 */
 :root[data-layout="workspace"] :is(.badge, .tier) {
   border-radius: var(--radius-xs) !important;
   letter-spacing: 0.02em;
-}
-
-/* 输入框占位符：采用统一规范 UI 字体与优雅温润中性弱化色 */
-:root[data-layout="workspace"] :is(.form-group input, .form-group textarea, .text-input, .select-input, .dialog input, .dialog textarea)::placeholder {
-  color: var(--text-muted);
-  opacity: 1;
-  font-family: var(--font-ui) !important;
-  font-size: var(--text-sm);
 }
 
 /* 组合路径输入控件：外层容器统一度量，内层 input 与动作区融合，去除多余右边框与内边框 */
@@ -1679,10 +967,10 @@
   color: var(--accent) !important;
 }
 
-/* 键盘焦点轮廓统一：只给非文本输入类控件加外框，文本输入/搜索框/书写卡自带单线边框高亮，避免出现双层边框。 */
+/* 键盘焦点轮廓统一：只给非文本输入类控件加内嵌框，文本输入/搜索框/书写卡自带单线边框高亮，避免出现双层边框。 */
 :root[data-layout="workspace"] :where(button, a[href], input[type="checkbox"], input[type="radio"], input[type="range"], [tabindex]):not(.composer):focus-visible {
-  outline: 2px solid var(--text-brand);
-  outline-offset: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 :root[data-layout="workspace"] :is(
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
@@ -1708,94 +996,71 @@
   box-shadow: none;
 }
 
-/* Linear / Raycast 极简工作台基础底色 */
-:root[data-layout="workspace"] .app-root.codex-layout:not(.locked-bg) {
-  background-color: var(--bg-workspace);
-  background-image: var(--bg-aura);
-  background-attachment: fixed;
-}
-
-/* ==========================================================================
-   Fluent 2 方案 B：岛屿内嵌主舞台 (The Inset Island Stage)
-   启发自 Windows 11 文件资源管理器与新版画图，以悬浮圆角面板包裹核心工作流
-   ========================================================================== */
-
-/* 1. 外层 Mica 沉静外框与顶栏自然融底 */
-:root[data-layout="workspace"]:not(.web-runtime) .app-root.codex-layout {
-  --sheet-inset-left: 6px;
-  --sheet-inset-right: var(--sheet-inset-left);
-  --sheet-gutter: calc(var(--sheet-inset-left) + var(--sheet-inset-right));
-}
-:root[data-layout="workspace"]:not(.web-runtime) .titlebar.titlebar-outer {
-  background: transparent !important;
-  border-bottom: none !important;
-}
-:root[data-layout="workspace"]:not(.web-runtime) .titlebar-brandcell {
-  background: transparent !important;
-  border-right: none !important;
-}
-
-/* 2. 侧边导航栏：轻盈置于外层 Mica 框架，右侧由岛屿舞台自身构成物理边界 */
-:root[data-layout="workspace"]:not(.web-runtime) .sidebar {
-  background: transparent !important;
-  border-right: none !important;
-  padding-right: 4px !important;
-}
-
-/* 舞台面板：浅色微透纯白、暗色深邃曜石，配合发丝边框与克制贴地影建立清晰物理分层。 */
-:root[data-layout="workspace"]:not(.web-runtime) .workspace-surface {
-  margin: 0 var(--sheet-inset-right) var(--sheet-inset-left) var(--sheet-inset-left);
-  border-radius: var(--radius-md);
-  background: var(--bg-sheet);
-  border: 1px solid var(--border-sheet);
-  box-shadow: var(--shadow-sheet);
-}
-
-/* 4. 舞台顶沿工具栏：在岛屿内部吸顶，并带有微型发丝分割底线 */
-:root[data-layout="workspace"] .workspace-head {
-  background: transparent !important;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.04) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .workspace-head {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
-}
-
-/* 5. 辅助目录抽屉 (便签标签/分类)：岛屿内部右侧 Dock 栏 */
-:root[data-layout="workspace"] .workspace-directory {
-  background: rgba(0, 0, 0, 0.015) !important;
-  border-left: 1px solid rgba(0, 0, 0, 0.06) !important;
-}
-:root[data-layout="workspace"][data-base="dark"] .workspace-directory {
-  background: rgba(255, 255, 255, 0.02) !important;
-  border-left: 1px solid rgba(255, 255, 255, 0.06) !important;
-}
-
-/* 原生窗体物理收边：精工微反光刃线与托盘内嵌景深 */
-:root[data-layout="workspace"]:not(.web-runtime) .app-root {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    inset 0 0 0 1px var(--border-card, rgba(0, 0, 0, 0.05)),
-    inset 0 2px 14px rgba(0, 0, 0, 0.02);
-}
-:root[data-layout="workspace"][data-base="dark"]:not(.web-runtime) .app-root {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-    inset 0 2px 20px rgba(0, 0, 0, 0.35);
-}
-
-/* 顶栏控制组：去除生硬竖向分割线，视野通畅 */
-:root[data-layout="workspace"] .titlebar-outer .titlebar-buttons::before {
-  display: none;
-}
-
+/* 温润文房：底层漫反射柔光层 + L 型左上单角内嵌纸面（不叠加整窗噪点遮罩、不对整面主内容加 backdrop-filter，保证字体与白卡清透通亮） */
 /* 小记视图药丸：去除旧版下划线，采用纯粹悬浮胶囊 */
 :root[data-layout="workspace"] :is(.notes-workbar, .view-pills-wrap) :is(.pill-tab, .wb-tab)::after {
   display: none !important;
 }
 
-/* 小记便签页面：顶栏动作栏与主舞台宽度保持一致的 760px 呼吸轴线 */
+/* 小记便签页面：顶栏动作栏与主舞台 960px 轴线对齐 */
 :root[data-layout="workspace"] .workspace-main:has(.notes-page) .workspace-head {
-  padding-top: 10px;
-  padding-bottom: 4px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* 基础控件与现有工作台样式共用同一组表面令牌。 */
+:root[data-layout="workspace"] body { line-height: 1.5; }
+:root[data-layout="workspace"] :is(.btn, .seg, .seg > button, .chip) {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+:root[data-layout="workspace"] .btn-ghost {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+:root[data-layout="workspace"] .btn-ghost:hover { border-color: var(--border-hi); color: var(--text-1); }
+:root[data-layout="workspace"] .btn-danger-soft { background: var(--danger-bg); color: var(--danger); }
+:root[data-layout="workspace"] .btn:disabled { opacity: .45; }
+:root[data-layout="workspace"] .seg {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--seg-bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+:root[data-layout="workspace"] .seg > button {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+}
+:root[data-layout="workspace"] .seg > button:is(.on, .active) {
+  background: var(--surface-2);
+  color: var(--text-1);
+  box-shadow: var(--rim);
+}
+:root[data-layout="workspace"] .chip {
+  height: 22px;
+  padding-inline: 8px;
+  border-radius: 5px;
+  background: var(--chip-bg);
+  font-size: 11px;
+}
+:root[data-layout="workspace"] .chip:is(.on, .active) { background: var(--accent-soft); color: var(--accent); }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--rim); overflow: hidden; }
+.t-head, .t-row { display: grid; align-items: center; gap: 12px; padding-inline: 16px; border-bottom: 1px solid var(--border); }
+.t-head { height: 32px; background: var(--head-bg); color: var(--text-3); font-size: 11px; }
+.t-row { min-height: 46px; padding-block: 7px; }
+.t-row:last-child { border-bottom: 0; }
+.t-row:hover { background: var(--hover-bg); }
+.t-row.selected { background: var(--selected-bg); }
+:root[data-layout="workspace"] :is(.dialog, .settings-dialog, .modal:not(.popover)) { border-color: var(--border-hi); }
+@media (max-width: 760px) {
+  :root.desko-web[data-layout="workspace"] .stage .btn { height: 32px; border-radius: 8px; }
 }

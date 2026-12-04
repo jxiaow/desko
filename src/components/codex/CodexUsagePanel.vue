@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CodexUsageBucket } from '../../services/api/codex'
 import { loadUsage, usageBusy, usageError, usageHistoryEmpty, usageRange, usageReportRange, usageReport, usageUpdatedAt } from '../../services/codexState'
 import { formatTokenCount as compact, formatUsageCost, formatUsageCostDetail, localDayKey } from '../../utils/codexUsage'
@@ -12,16 +12,19 @@ import CodexLoadingSkeleton from './CodexLoadingSkeleton.vue'
 import CodexDailyUsageChart from './CodexDailyUsageChart.vue'
 import CodexTodayUsageChart from './CodexTodayUsageChart.vue'
 import { usePageAutoRefresh } from '../../composables/usePageAutoRefresh'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
+import { useEscapeClose } from '../../composables/useEscapeClose'
 
 const emit = defineEmits<{ openSession: [sessionId: string] }>()
 const toast = useToastStore()
+const { copied, showCopied } = useCopyFeedback()
 async function copySessionId(id: string) {
   try {
     await writeClipboardText(id)
+    showCopied(id)
     toast.showToast('会话 ID 已复制')
   } catch (error) { toast.showToast(errText(error), 'error') }
 }
-const shortSessionId = (id: string) => id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
 
 onMounted(() => {
   scheduleDayRefresh()
@@ -46,9 +49,55 @@ const days = computed(() => usageReport.value?.byDay.slice(-30) ?? [])
 const dailyRows = computed(() => [...days.value].reverse())
 const models = computed(() => usageReport.value?.byModel ?? [])
 const openModel = ref('')
-const modelSessions = (model: string) => usageReport.value?.modelSessions?.[model] ?? []
+const drillQuery = ref('')
+const drillBack = ref<HTMLButtonElement | null>(null)
+const selectedModel = computed(() => models.value.find(model => model.key === openModel.value))
+const drillSessions = computed(() => usageReport.value?.modelSessions?.[openModel.value] ?? [])
+const visibleDrillSessions = computed(() => {
+  const needle = drillQuery.value.trim().toLocaleLowerCase()
+  return needle ? drillSessions.value.filter(session => [session.label, session.cwd, session.key]
+    .some(value => value?.toLocaleLowerCase().includes(needle))) : drillSessions.value
+})
+let drillTrigger: HTMLButtonElement | null = null
+let usageScroller: HTMLElement | null = null
+let overviewScrollTop = 0
+
+async function showModel(key: string, event: MouseEvent) {
+  drillTrigger = event.currentTarget as HTMLButtonElement
+  usageScroller = drillTrigger.closest<HTMLElement>('.content-inner')
+  overviewScrollTop = usageScroller?.scrollTop ?? 0
+  drillQuery.value = ''
+  openModel.value = key
+  await nextTick()
+  if (usageScroller) usageScroller.scrollTop = 0
+  drillBack.value?.focus({ preventScroll: true })
+}
+
+async function closeModel() {
+  openModel.value = ''
+  await nextTick()
+  if (usageScroller) usageScroller.scrollTop = overviewScrollTop
+  drillTrigger?.focus({ preventScroll: true })
+  drillTrigger = null
+  usageScroller = null
+}
+
+useEscapeClose(closeModel, () => !!openModel.value, { afterTarget: true })
+const hasDailyTab = computed(() => usageReportRange.value !== 'today' && days.value.length > 0)
+const breakdownTab = ref<'models' | 'daily'>('models')
+const showAllDays = ref(false)
+watch([hasDailyTab, () => models.value.length], ([dailyOk, modelLen]) => {
+  if (breakdownTab.value === 'daily' && !dailyOk) breakdownTab.value = 'models'
+  else if (breakdownTab.value === 'models' && !modelLen && dailyOk) breakdownTab.value = 'daily'
+})
+watch(usageReportRange, () => { showAllDays.value = false })
+const visibleDailyRows = computed(() => showAllDays.value ? dailyRows.value : dailyRows.value.slice(0, 10))
 const sessionTime = (timestamp: number) => new Date(timestamp * 1000).toLocaleString('zh-CN', { hour12: false })
 const totals = computed(() => usageReport.value?.totals ?? null)
+const cacheHitRate = computed(() => {
+  const input = totals.value?.inputTokens ?? 0
+  return input > 0 ? (totals.value?.cachedInputTokens ?? 0) / input * 100 : 0
+})
 const parts = computed(() => totals.value ? [
   { key: 'fresh', label: '净输入', value: freshInput(totals.value) },
   { key: 'cached', label: '缓存命中', value: totals.value.cachedInputTokens },
@@ -84,123 +133,213 @@ function pct(part: number, whole: number): number {
 
 <template>
   <div class="usg-view" :aria-busy="usageBusy">
-    <div v-if="usageError && (!totals || usageHistoryEmpty)" class="empty-state module-empty-state">
-      <div class="empty-icon"><AppIcon name="alert" :size="24" /></div>
-      <h1 class="empty-title">读不到用量</h1>
-      <div class="empty-desc" :title="usageError">{{ usageError }}</div>
-      <button class="action-btn primary" type="button" @click="loadUsage()">重试</button>
-    </div>
+    <div v-show="!openModel" class="usg-overview-page">
+      <div v-if="usageError && (!totals || usageHistoryEmpty)" class="empty-state module-empty-state">
+        <slot name="ranges" v-if="!openModel" />
+        <div class="empty-icon"><AppIcon name="alert" :size="24" /></div>
+        <h1 class="empty-title">读不到用量</h1>
+        <div class="empty-desc" :title="usageError">{{ usageError }}</div>
+        <button class="action-btn primary" type="button" @click="loadUsage()">重试</button>
+      </div>
 
-    <CodexLoadingSkeleton v-else-if="!totals" variant="usage" />
+      <CodexLoadingSkeleton v-else-if="!totals" variant="usage" />
 
-    <div v-else-if="usageHistoryEmpty" class="empty-state module-empty-state">
-      <div class="empty-icon"><AppIcon name="clock" :size="24" /></div>
-      <h1 class="empty-title">还没有用量记录</h1>
-      <p class="empty-desc">在 Codex 中完成一次对话，用量会自动显示在这里。</p>
-    </div>
-
-    <template v-else>
-      <p v-if="usageBusy && usageReportRange !== usageRange" class="page-note" role="status">正在读取{{ ranges[usageRange] }}，暂显示{{ scope }}。</p>
-      <p v-if="usageError" class="page-note" role="status">刷新失败，显示上次统计：{{ usageError }}</p>
-      <section class="rcard usg-sum" :aria-label="scope">
-        <div class="usg-heading">
-          <h1>{{ scope }}</h1>
-          <span class="usg-period">{{ period }}</span>
-        </div>
-        <div class="usg-overview">
-          <div class="usg-sum-main">
-            <span class="usg-num" :title="`${num(totals.totalTokens)} Token`">{{ compact(totals.totalTokens) }}</span>
-            <span class="usg-sum-label">总 Token</span>
-            <span class="usg-cost">估算金额 <b :title="formatUsageCostDetail(totals.estimatedCostUsd)">{{ formatUsageCost(totals.estimatedCostUsd) }}</b></span>
-          </div>
-          <dl class="usg-metrics composition-legend">
-            <div v-for="part in parts" :key="part.key" class="usg-metric" :data-metric="part.key">
-              <dt>{{ part.label }} <span class="metric-share">{{ share(part.value).toFixed(1) }}%</span></dt>
-              <dd :title="`${num(part.value)} Token`">{{ compact(part.value) }}</dd>
-            </div>
-          </dl>
-        </div>
-        <div class="composition-track" role="img" :aria-label="parts.map(part => `${part.label} ${num(part.value)}，${share(part.value).toFixed(1)}%`).join('；')">
-          <span v-for="part in parts" :key="part.key" :class="`part-${part.key}`" :data-part="part.key" :style="{ width: `${share(part.value)}%` }" :title="`${part.label} ${compact(part.value)} · ${share(part.value).toFixed(1)}%`"></span>
-        </div>
-        <div class="usg-facts">
-          <span class="usg-count">{{ num(totals.requestCount) }} 次请求 · {{ num(totals.sessionCount) }} 条会话</span>
-          <span>其中推理 <b class="mono-ish" :title="`${num(totals.reasoningOutputTokens)} Token`">{{ compact(totals.reasoningOutputTokens) }}</b></span>
-          <span class="usg-updated">{{ usageBusy ? '更新中…' : `更新于 ${updatedTime}` }}</span>
-        </div>
-      </section>
-
-      <!-- 今日的空态由下面那张图表自己说，不再叠一块同样的白板。 -->
-      <div v-if="!days.length && usageReportRange !== 'today'" class="empty-state module-empty-state compact-empty-state">
+      <div v-else-if="usageHistoryEmpty" class="empty-state module-empty-state">
         <div class="empty-icon"><AppIcon name="clock" :size="24" /></div>
-        <div class="empty-title">这段时间没有用量记录</div>
-        <div class="empty-desc">切换时间范围查看其他日期。</div>
+        <h1 class="empty-title">还没有用量记录</h1>
+        <p class="empty-desc">在 Codex 中完成一次对话，用量会自动显示在这里。</p>
       </div>
 
-      <div v-if="usageReportRange === 'today' || days.length" class="usage-chart-stage">
-        <Transition name="usage-chart">
-          <CodexTodayUsageChart v-if="usageReportRange === 'today' && usageReport" key="today" :report="usageReport" :updated-at="usageUpdatedAt ?? Date.now()" />
-          <CodexDailyUsageChart v-else :key="usageReportRange" :buckets="usageReport!.byDay" :range="usageReportRange" :updated-at="usageUpdatedAt ?? Date.now()" />
-        </Transition>
-      </div>
+      <template v-else>
+        <p v-if="usageBusy && usageReportRange !== usageRange" class="page-note" role="status">正在读取{{ ranges[usageRange] }}，暂显示{{ scope }}。</p>
+        <p v-if="usageError" class="page-note" role="status">刷新失败，显示上次统计：{{ usageError }}</p>
+        <section class="usg-sum" :aria-label="scope">
+          <div class="usg-heading">
+            <slot name="ranges" v-if="!openModel" />
+            <span class="usg-period">{{ period }}</span>
+          </div>
+          <div class="usg-overview">
+            <div class="usg-kpi">
+              总 Token <strong class="usg-num" :title="`${num(totals.totalTokens)} Token`">{{ compact(totals.totalTokens) }}</strong>
+            </div>
+            <div class="usg-kpi usg-cost">
+              估算金额 <strong :title="formatUsageCostDetail(totals.estimatedCostUsd)">{{ formatUsageCost(totals.estimatedCostUsd) }}</strong>
+            </div>
+            <div class="usg-kpi">
+              缓存命中率 <strong class="usg-rate">{{ cacheHitRate.toFixed(1) }}%</strong>
+            </div>
+            <div class="usg-kpi">
+              活跃会话 <strong>{{ num(totals.sessionCount) }}</strong>
+            </div>
+          </div>
+        </section>
 
-      <section v-if="models.length" class="rcard usg-models" aria-label="模型用量">
-        <div class="usg-heading"><h3>按模型</h3></div>
-        <div v-for="m in models" :key="m.key" class="usg-model">
-          <button type="button" class="usg-model-row" :data-model="m.key" :aria-expanded="openModel === m.key" :aria-controls="`model-sessions-${m.key}`" :title="`${m.label}：合计 ${compact(m.totalTokens)} · 净输入 ${compact(freshInput(m))} · 缓存 ${compact(m.cachedInputTokens)} · 输出 ${compact(m.outputTokens)}；展开查看会话明细`" @click="openModel = openModel === m.key ? '' : m.key">
-            <span class="usg-model-name">{{ m.label }}</span>
-            <span class="usg-track"><span class="usg-fill" :style="{ width: `${pct(m.totalTokens, totals.totalTokens)}%` }"></span></span>
-            <span class="usg-model-num mono-ish" :title="`${num(m.totalTokens)} Token`">{{ compact(m.totalTokens) }}</span>
-            <span class="usg-model-pct mono-ish">{{ pct(m.totalTokens, totals.totalTokens).toFixed(1) }}%</span>
-            <span class="usg-model-requests mono-ish">{{ num(m.requestCount) }} 次请求</span>
-            <span class="usg-model-cost mono-ish" :title="formatUsageCostDetail(m.estimatedCostUsd)">{{ formatUsageCost(m.estimatedCostUsd) }}</span>
-            <AppIcon class="usg-model-caret" name="chevDown" :size="12" />
-          </button>
-          <div v-if="openModel === m.key" :id="`model-sessions-${m.key}`" class="usg-model-detail" role="region" :aria-label="`${m.label} 会话用量`">
-            <p class="usg-period">{{ modelSessions(m.key).length }} 条会话</p>
+        <section v-if="usageReportRange === 'today' || days.length" class="rcard usage-trend">
+          <header class="usage-trend-head">
+            <h2>{{ usageReportRange === 'today' ? '今日 Token 用量趋势' : `${scope}趋势` }}</h2>
+            <dl class="usg-metrics composition-legend">
+              <div v-for="part in parts" :key="part.key" class="usg-metric" :data-metric="part.key">
+                <dt>{{ part.label }} <span class="metric-share">{{ share(part.value).toFixed(1) }}%</span></dt>
+                <dd :title="`${num(part.value)} Token`">{{ compact(part.value) }}</dd>
+              </div>
+            </dl>
+          </header>
+          <div class="composition-track" role="img" :aria-label="parts.map(part => `${part.label} ${num(part.value)}，${share(part.value).toFixed(1)}%`).join('；')">
+            <span v-for="part in parts" :key="part.key" :class="`part-${part.key}`" :data-part="part.key" :style="{ width: `${share(part.value)}%` }" :title="`${part.label} ${compact(part.value)} · ${share(part.value).toFixed(1)}%`"></span>
+          </div>
+          <div class="usg-facts">
+            <span class="usg-count">{{ num(totals.requestCount) }} 次请求 · {{ num(totals.sessionCount) }} 条会话</span>
+            <span>其中推理 <b class="mono-ish" :title="`${num(totals.reasoningOutputTokens)} Token`">{{ compact(totals.reasoningOutputTokens) }}</b></span>
+            <span class="usg-updated">{{ usageBusy ? '更新中…' : `更新于 ${updatedTime}` }}</span>
+          </div>
+          <div class="usage-chart-stage">
+            <Transition name="usage-chart">
+              <CodexTodayUsageChart v-if="usageReportRange === 'today' && usageReport" key="today" :report="usageReport" :updated-at="usageUpdatedAt ?? Date.now()" />
+              <CodexDailyUsageChart v-else :key="usageReportRange" :buckets="usageReport!.byDay" :range="usageReportRange" :updated-at="usageUpdatedAt ?? Date.now()" />
+            </Transition>
+          </div>
+        </section>
+
+        <div v-else class="empty-state module-empty-state compact-empty-state">
+          <div class="empty-icon"><AppIcon name="clock" :size="24" /></div>
+          <div class="empty-title">这段时间没有用量记录</div>
+          <div class="empty-desc">切换时间范围查看其他日期。</div>
+        </div>
+
+        <section v-if="models.length || hasDailyTab" class="rcard usg-breakdown" aria-label="用量明细">
+          <div class="usg-breakdown-head">
+            <div v-if="models.length && hasDailyTab" class="usg-tabs" role="tablist" aria-label="明细维度">
+              <button
+                type="button"
+                role="tab"
+                class="usg-tab"
+                :class="{ active: breakdownTab === 'models' }"
+                :aria-selected="breakdownTab === 'models'"
+                @click="breakdownTab = 'models'"
+              >
+                按模型 <span class="usg-tab-count">{{ models.length }}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="usg-tab"
+                :class="{ active: breakdownTab === 'daily' }"
+                :aria-selected="breakdownTab === 'daily'"
+                @click="breakdownTab = 'daily'"
+              >
+                每日明细 <span class="usg-tab-count">{{ dailyRows.length }}</span>
+              </button>
+            </div>
+            <div v-else class="usg-heading">
+              <h3>{{ models.length ? '按模型' : '每日明细' }}</h3>
+            </div>
+          </div>
+
+          <div class="usg-breakdown-body">
+          <div v-if="breakdownTab === 'models' && models.length" class="usg-models-body">
+            <div class="usg-breakdown-grid usg-column-head" aria-hidden="true">
+              <span>模型</span><span>总 Token</span><span>净输入 / 缓存 / 输出</span><span>请求</span><span>估算金额</span>
+            </div>
+            <div v-for="m in models" :key="m.key" class="usg-model">
+              <button type="button" class="usg-model-row" :data-model="m.key" :aria-expanded="openModel === m.key" :aria-controls="`model-sessions-${m.key}`" :title="`${m.label}：合计 ${compact(m.totalTokens)} · 净输入 ${compact(freshInput(m))} · 缓存 ${compact(m.cachedInputTokens)} · 输出 ${compact(m.outputTokens)}；查看会话明细`" @click="showModel(m.key, $event)">
+                <span class="usg-model-label"><span class="usg-model-name">{{ m.label }}</span>
+                  <span class="usg-model-pct">{{ pct(m.totalTokens, totals.totalTokens).toFixed(1) }}%</span>
+                  <span class="usg-track" :title="`${pct(m.totalTokens, totals.totalTokens).toFixed(1)}%`"><span class="usg-fill" :style="{ width: `${pct(m.totalTokens, totals.totalTokens)}%` }"></span></span>
+                </span>
+                <span class="usg-model-num mono-ish" :title="`${num(m.totalTokens)} Token`">{{ compact(m.totalTokens) }}</span>
+                <span class="usg-composition mono-ish">{{ compact(freshInput(m)) }} / <em>{{ compact(m.cachedInputTokens) }}</em> / {{ compact(m.outputTokens) }}</span>
+                <span class="usg-model-requests mono-ish">{{ num(m.requestCount) }} 次请求</span>
+                <span class="usg-cost-link"><span class="usg-model-cost mono-ish" :title="formatUsageCostDetail(m.estimatedCostUsd)">{{ formatUsageCost(m.estimatedCostUsd) }}</span><AppIcon name="arrowRight" :size="12" /></span>
+              </button>
+            </div>
+          </div>
+
+          <div v-else-if="hasDailyTab" class="usg-daily-body">
             <div class="usg-table-scroll">
-              <table>
-                <thead><tr><th scope="col">会话</th><th scope="col">总 Token</th><th scope="col">净输入</th><th scope="col">缓存命中</th><th scope="col">输出</th><th scope="col">请求数</th><th scope="col">估算金额（USD）</th></tr></thead>
+              <table class="usg-daily-table">
+                <thead><tr class="usg-breakdown-grid usg-column-head"><th scope="col">日期</th><th scope="col">总 Token</th><th scope="col">净输入 / 缓存 / 输出</th><th scope="col">请求</th><th scope="col">估算金额</th></tr></thead>
                 <tbody>
-                  <tr v-for="s in modelSessions(m.key)" :key="s.key" :data-session="s.key">
-                    <th scope="row" class="usg-session">
-                      <button class="usg-session-title usg-session-open" type="button" :aria-label="`查看会话：${s.label}`" title="查看会话详情" @click="emit('openSession', s.key)">{{ s.label }}</button>
-                      <span class="usg-session-meta"><span v-if="s.wsl" class="badge off">WSL</span> {{ s.cwd || '未知目录' }}</span>
-                      <span class="usg-session-meta">最近使用 {{ sessionTime(s.lastUsedAt) }}</span>
-                      <button v-if="s.label !== s.key" class="usg-session-copy" type="button" :title="s.key" :aria-label="`复制会话 ID：${s.key}`" @click="copySessionId(s.key)">{{ shortSessionId(s.key) }}<AppIcon name="copy" :size="13" /></button>
-                    </th>
-                    <td data-label="总 Token" :title="num(s.totalTokens)">{{ compact(s.totalTokens) }}</td><td data-label="净输入" :title="num(freshInput(s))">{{ compact(freshInput(s)) }}</td><td data-label="缓存命中" :title="num(s.cachedInputTokens)">{{ compact(s.cachedInputTokens) }}</td><td data-label="输出" :title="num(s.outputTokens)">{{ compact(s.outputTokens) }}</td><td data-label="请求数">{{ num(s.requestCount) }}</td><td data-label="估算金额（USD）" :title="formatUsageCostDetail(s.estimatedCostUsd)">{{ formatUsageCost(s.estimatedCostUsd) }}</td>
+                  <tr v-for="d in visibleDailyRows" :key="d.key" class="usg-day-row usg-breakdown-grid" :data-day="d.key">
+                    <th scope="row">{{ d.key }}<span v-if="d.key === updatedDay" class="usg-today-mark">今天</span></th>
+                    <td data-label="总 Token" class="usg-day-total" :title="num(d.totalTokens)">{{ compact(d.totalTokens) }}</td>
+                    <td data-label="净输入 / 缓存 / 输出" class="usg-composition" :title="`${num(freshInput(d))} / ${num(d.cachedInputTokens)} / ${num(d.outputTokens)}`">{{ compact(freshInput(d)) }} / <em>{{ compact(d.cachedInputTokens) }}</em> / {{ compact(d.outputTokens) }}</td>
+                    <td data-label="请求数">{{ num(d.requestCount) }}</td>
+                    <td data-label="估算金额" class="usg-day-cost" :title="formatUsageCostDetail(d.estimatedCostUsd)">{{ formatUsageCost(d.estimatedCostUsd) }}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            <button v-if="dailyRows.length > 10" type="button" class="usg-more-btn" @click="showAllDays = !showAllDays">
+              {{ showAllDays ? '收起明细' : `展开全部 ${dailyRows.length} 天` }}
+            </button>
           </div>
-        </div>
-      </section>
-
-      <template v-if="usageReportRange !== 'today' && days.length">
-        <section class="rcard usg-daily" aria-label="每日用量明细">
-          <div class="usg-heading"><h3>每日明细</h3></div>
-          <div class="usg-table-scroll">
-            <table>
-              <thead><tr><th scope="col">日期</th><th scope="col">总 Token</th><th scope="col">净输入</th><th scope="col">缓存命中</th><th scope="col">输出</th><th scope="col">请求数</th><th scope="col">估算金额（USD）</th></tr></thead>
-              <tbody>
-                <tr v-for="d in dailyRows" :key="d.key" class="usg-day-row" :data-day="d.key">
-                  <th scope="row">{{ d.key }}<span v-if="d.key === updatedDay" class="usg-today-mark">今天</span></th>
-                  <td data-label="总 Token" class="usg-day-total" :title="num(d.totalTokens)">{{ compact(d.totalTokens) }}</td><td data-label="净输入" :title="num(freshInput(d))">{{ compact(freshInput(d)) }}</td><td data-label="缓存命中" :title="num(d.cachedInputTokens)">{{ compact(d.cachedInputTokens) }}</td><td data-label="输出" :title="num(d.outputTokens)">{{ compact(d.outputTokens) }}</td><td data-label="请求数">{{ num(d.requestCount) }}</td>
-                  <td data-label="估算金额（USD）" class="usg-day-cost" :title="formatUsageCostDetail(d.estimatedCostUsd)">{{ formatUsageCost(d.estimatedCostUsd) }}</td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </section>
-      </template>
 
-      <div class="usg-foot">
-        <CodexUsageNotes />
-        <span class="usg-scan">{{ num(totals.fileCount) }} 个文件 · {{ scanSeconds }} s</span>
-      </div>
-    </template>
+        <div class="usg-foot">
+          <CodexUsageNotes />
+          <span class="usg-scan">{{ num(totals.fileCount) }} 个文件 · {{ scanSeconds }} s</span>
+        </div>
+      </template>
+    </div>
+    <section
+        v-if="openModel"
+        :id="`model-sessions-${openModel}`"
+        class="usg-model-detail"
+        :aria-label="`${selectedModel?.label ?? openModel} 会话用量`"
+        role="region"
+      >
+        <header class="usg-drill-bar">
+          <div class="usg-drill-nav">
+            <button ref="drillBack" type="button" class="btn-secondary" aria-label="返回用量概览" @click="closeModel">
+              <span class="usg-drill-back-desktop">← 返回用量概览</span>
+              <span class="usg-drill-back-mobile" aria-hidden="true">‹ 返回</span>
+            </button>
+            <span class="usg-drill-separator" aria-hidden="true">/</span>
+            <h1>{{ selectedModel?.label ?? openModel }}</h1>
+          </div>
+          <span class="usg-drill-count chip">共 {{ num(drillSessions.length) }} 条会话<span v-if="selectedModel"> · {{ compact(selectedModel.totalTokens) }} · {{ formatUsageCost(selectedModel.estimatedCostUsd) }}</span></span>
+          <label class="search-box usg-drill-search">
+            <AppIcon name="search" :size="14" />
+            <input v-model="drillQuery" type="search" aria-label="搜索模型会话" placeholder="搜索此模型的会话" />
+          </label>
+        </header>
+        <p v-if="usageBusy && usageReportRange !== usageRange" class="page-note" role="status">正在读取{{ ranges[usageRange] }}，暂显示{{ scope }}。</p>
+        <p v-if="usageError" class="page-note" role="status">刷新失败，显示上次统计：{{ usageError }}</p>
+        <div class="usg-range-controls"><slot name="ranges" /></div>
+        <div v-if="visibleDrillSessions.length" class="rcard usg-table-scroll">
+          <table aria-label="模型会话统计">
+            <thead>
+              <tr><th scope="col">会话 / 目录 / 时间</th><th scope="col">总 Token</th><th scope="col">净输入</th><th scope="col">缓存命中</th><th scope="col">输出</th><th scope="col">请求数</th><th scope="col">估算金额</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in visibleDrillSessions" :key="s.key" class="usg-ms-row" :data-session="s.key">
+                <th scope="row">
+                  <div class="usg-ms-main">
+                    <button class="usg-session-title usg-session-open" type="button" :aria-label="`查看会话：${s.label}`" title="查看会话详情" @click="emit('openSession', s.key)">{{ s.label }}</button>
+                    <button v-if="s.label !== s.key" class="usg-ms-copy" type="button" :title="`复制会话 ID：${s.key}`" :aria-label="`复制会话 ID：${s.key}`"  :class="{ 'copy-confirmed': copied === s.key }" @click="copySessionId(s.key)"><template v-if="copied === s.key">✓ 已复制</template><AppIcon v-else name="copy" :size="13" /></button>
+                    <div class="usg-ms-meta">
+                      <span v-if="s.wsl" class="badge off">WSL</span>
+                      <span :title="s.cwd">{{ s.cwd || '未知目录' }}</span>
+                      <span>{{ sessionTime(s.lastUsedAt) }}</span>
+                    </div>
+                  </div>
+                </th>
+                <td data-label="总 Token" :title="num(s.totalTokens)">{{ compact(s.totalTokens) }}</td>
+                <td data-label="净输入" :title="num(freshInput(s))">{{ compact(freshInput(s)) }}</td>
+                <td data-label="缓存命中" :title="num(s.cachedInputTokens)">{{ compact(s.cachedInputTokens) }}</td>
+                <td data-label="输出" :title="num(s.outputTokens)">{{ compact(s.outputTokens) }}</td>
+                <td data-label="请求数">{{ num(s.requestCount) }}</td>
+                <td data-label="估算金额" :title="formatUsageCostDetail(s.estimatedCostUsd)">{{ formatUsageCost(s.estimatedCostUsd) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="empty-state module-empty-state">
+          <div class="empty-title">{{ drillQuery.trim() ? '没有匹配的会话' : '此时间范围内没有该模型的会话记录' }}</div>
+          <button v-if="drillQuery.trim()" class="btn-secondary" type="button" @click="drillQuery = ''">清除搜索</button>
+        </div>
+    </section>
   </div>
 </template>
 
@@ -218,94 +357,179 @@ function pct(part: number, whole: number): number {
 }
 .usg-session-open { display: block; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .usg-session-open:hover { color: var(--text-brand); text-decoration: underline; text-underline-offset: 3px; }
-.usg-view { --usage-fresh: #2563eb; --usage-cached: #10b981; --usage-output: #7c3aed; display: flex; flex-direction: column; gap: var(--space-3); }
-[data-base='dark'] .usg-view { --usage-fresh: #60a5fa; --usage-cached: #34d399; --usage-output: #a78bfa; }
-.usg-sum { padding: 10px 18px; }
-.usg-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; }
-.usg-heading :is(h1, h3) { margin: 0; font-size: var(--text-base); font-weight: 600; color: var(--text); }
-.usg-period { font-size: var(--text-xs); color: var(--text-muted); }
-.usg-overview { display: flex; align-items: center; gap: 32px; padding: 4px 0; }
-.usg-sum-main { display: grid; grid-template-columns: max-content auto; align-items: baseline; flex: 0 0 25%; gap: 4px 8px; }
-.usg-num { font-size: var(--text-2xl); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; letter-spacing: normal; color: var(--text); }
-.usg-sum-label { font-size: var(--text-xs); color: var(--text-muted); }
-.usg-cost { grid-column: 1 / -1; font-size: var(--text-sm); color: var(--text-muted); }
-.usg-cost b { font-family: var(--font-ui); font-weight: 500; color: var(--text); }
-.usg-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 1; gap: 12px; margin: 0; }
-.usg-metric dt { font-size: var(--text-sm); color: var(--text-muted); }
-.metric-share { margin-left: 4px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.usg-metric dt::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: var(--usage-fresh); }
+.usg-view {
+  container: codex-usage / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.usg-sum { padding: 0; }
+.usg-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.usg-heading :deep(.usage-ranges) { margin-inline-start: 0; }
+.usg-period { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.usg-sum { container-type: inline-size; }
+.usg-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 10px 0 0; }
+.usg-kpi {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  min-height: 76px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.usg-kpi strong { font-family: var(--font-mono); font-size: 20px; line-height: 1.1; color: var(--text); }
+.usg-kpi .usg-rate { color: var(--text-brand); }
+.usage-trend { padding: 14px 18px 0; }
+.usage-trend-head { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
+.usage-trend-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.usg-metrics { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; }
+.usg-metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.usg-metric dt { font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.metric-share { margin-left: 0; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usg-metric dt::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; background: var(--usage-fresh); }
 .usg-metric[data-metric='cached'] dt::before { background: var(--usage-cached); }
 .usg-metric[data-metric='output'] dt::before { background: var(--usage-output); }
-.usg-metric dd { margin: 6px 0 0; font-size: var(--text-md); font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: normal; color: var(--text-secondary); }
-.composition-track { display: flex; height: 6px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--border) 60%, transparent); margin: 2px 0 8px; }
-.composition-track > span + span { box-shadow: inset 1px 0 0 var(--bg-surface); } /* taste-skill-ignore: 数据分段描线，零值仍保持零宽度 */
+.usg-metric dd { margin: 0; font-size: 11px; font-weight: 600; font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--text); }
+.composition-track { display: flex; height: 7px; overflow: hidden; border-radius: 999px; background: var(--track-bg); margin: 0 0 8px; }
+.composition-track > span { height: 100%; border-radius: 2px; transition: width 260ms var(--ease-out, ease); }
+.composition-track > span:first-child { border-radius: 999px 2px 2px 999px; }
+.composition-track > span:last-child { border-radius: 2px 999px 999px 2px; }
 .part-fresh { background: var(--usage-fresh); }
-.part-cached, .usg-metric[data-metric='cached'] dt::before { background: var(--usage-cached); }
+.part-cached { background: var(--usage-cache-hatch), var(--usage-cached); }
 .part-output { background: var(--usage-output); }
-.usg-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding-top: 8px; border-top: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-muted); }
-.usg-facts b { font-weight: 500; color: var(--text-secondary); }
+.usg-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding-top: 0; border-top: none; font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.usg-facts b { font-weight: 500; color: var(--text-muted); }
 .usg-updated { margin-left: auto; }
-/* 浮片吃掉了下沿 10px 的窗框：用量页把三段内距各收一点，
-   670px 窗口下「按模型」首行仍然完整落在首屏。 */
-.usg-daily, .usg-models { padding: 10px 18px 8px; }
-.usg-table-scroll { overflow: auto; max-height: 236px; margin-top: 10px; scrollbar-gutter: stable; }
+.usg-facts { margin-bottom: 4px; }
+.usage-trend :deep(.daily-chart), .usage-trend :deep(.today-chart) { padding: 0; }
+@media (max-width: 760px) {
+  .usage-trend { padding-inline: 12px; }
+}
+.usg-breakdown { padding: 14px 20px; }
+.usg-breakdown-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.usg-tabs { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: var(--bg-sunken, var(--fill)); border: 1px solid var(--border-subtle); }
+.usg-tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.usg-tab:hover { color: var(--text); }
+.usg-tab.active { background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-card); }
+.usg-tab-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-faint); }
+.usg-tab.active .usg-tab-count { color: var(--text-muted); }
+.usg-table-scroll { overflow-x: auto; margin-top: 2px; }
 .usg-table-scroll table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); white-space: nowrap; }
-.usg-table-scroll th, .usg-table-scroll td { padding: 9px 8px; text-align: right; border-top: 1px solid var(--border); }
-.usg-table-scroll thead th { border-top: 0; font-size: var(--text-xs); font-weight: 500; color: var(--text-muted); }
+.usg-table-scroll th, .usg-table-scroll td { padding: 9px 8px; text-align: right; border-top: 1px solid var(--border-subtle); }
+.usg-table-scroll thead th { border-top: 0; font-size: 11px; font-weight: 400; color: var(--text-faint); }
 .usg-table-scroll th:first-child { text-align: left; padding-left: 0; }
 .usg-table-scroll tbody th { font-weight: 400; color: var(--text-secondary); }
 .usg-table-scroll td { font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: normal; color: var(--text-secondary); }
-.usg-daily td.usg-day-total { color: var(--text); font-weight: 600; }
+.usg-daily-body td.usg-day-total { color: var(--text); font-weight: 600; }
+.usg-more-btn { display: block; width: 100%; margin-top: 10px; padding: 7px 12px; border: 1px solid var(--border-subtle); border-radius: 7px; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.usg-more-btn:hover { background: var(--bg-hover, var(--hover)); color: var(--text); }
 .usg-today-mark { margin-left: 6px; font-size: var(--text-xs); color: var(--accent); }
-.usg-models .usg-heading { padding-bottom: 8px; }
-.usg-model-row { display: flex; width: 100%; padding: 0; background: transparent; color: inherit; text-align: left; border: 0; align-items: center; gap: var(--space-3); min-height: 40px; border-top: 1px solid var(--border); font: inherit; font-size: var(--text-sm); cursor: pointer; }
-.usg-model-row:hover { background: var(--hover-chrome); }
+.usg-model-row { width: 100%; background: transparent; color: inherit; text-align: left; border: 0; border-top: 1px solid var(--border-subtle); font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; transition: background-color 140ms ease; }
+.usg-model:first-child .usg-model-row { border-top: 0; }
+.usg-model-row:hover { background: var(--bg-hover, var(--hover-chrome)); }
 .usg-model-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.usg-model-caret { flex-shrink: 0; color: var(--text-muted); transition: transform 150ms; }
-.usg-model-row[aria-expanded='true'] .usg-model-caret { transform: rotate(180deg); }
-.usg-model-detail { padding: 4px 0 12px; }
-.usg-model-detail > p { margin: 4px 0; }
-.usg-session { min-width: 160px; max-width: 280px; white-space: normal; overflow-wrap: anywhere; }
-.usg-session-title, .usg-session-meta { display: block; }
-.usg-session-title { color: var(--text); }
-.usg-session-meta { margin-top: 4px; font-size: var(--text-xs); color: var(--text-muted); }
-.usg-session-copy { display: inline-flex; align-items: center; gap: 6px; padding: 3px 0; margin-top: 2px; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-.usg-session-copy:hover { color: var(--text-brand); }
-.usg-model-name { flex: 0 0 26%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.usg-track { flex: 1 1 auto; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--border) 60%, transparent); overflow: hidden; }
-.usg-fill { display: block; height: 100%; border-radius: 3px; background: var(--usage-output); }
-.usg-model-num { flex-shrink: 0; min-width: 76px; text-align: right; color: var(--text-secondary); }
-.usg-model-pct { flex-shrink: 0; min-width: 46px; text-align: right; color: var(--text-muted); }
-.usg-model-requests, .usg-model-cost { flex-shrink: 0; min-width: 76px; text-align: right; color: var(--text-secondary); }
-.usg-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 14px; }
+.usg-range-controls:not(:empty) { display: flex; padding-block-end: 8px; }
+.usg-range-controls :deep(.usage-ranges) { margin-inline-start: 0; }
+.usg-breakdown-body { height: auto; overflow-x: auto; }
+.usg-daily-table, .usg-daily-table :is(thead, tbody) { display: block; }
+.usg-breakdown-grid, .usg-model-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 1.5fr) 90px minmax(110px, 1.4fr) 104px 88px;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 46px;
+  padding-inline: 16px;
+}
+.usg-breakdown-grid > :not(:first-child), .usg-model-row > :not(:first-child) { text-align: right; }
+.usg-column-head { min-height: 32px; background: var(--head-bg); color: var(--text-3); font-size: 11px; }
+.usg-daily-body .usg-table-scroll { margin: 0; }
+.usg-daily-table tr { border-top: 1px solid var(--border-subtle); }
+.usg-daily-table :is(th, td) { border: 0; padding: 0; }
+.usg-composition em { font-style: normal; color: var(--text-brand); }
+.usg-cost-link { display: inline-flex; justify-content: flex-end; align-items: center; gap: 3px; }
+.usg-cost-link svg { flex-shrink: 0; }
+.usg-ms-copy.copy-confirmed { width: auto; white-space: nowrap; }
+
+.usg-view:has(.usg-overview-page > .module-empty-state:not(.compact-empty-state)),
+.usg-overview-page:has(> .module-empty-state:not(.compact-empty-state)) { flex: 1; }
+.usg-overview-page > .module-empty-state:not(.compact-empty-state) { flex: 1; }
+.usg-model-detail, .usg-overview-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+@media (min-width: 761px) and (max-height: 700px) {
+  .usg-overview-page { gap: 10px; }
+  .usg-overview { margin-block: 8px; }
+  .usg-kpi { padding-block: 7px; }
+  .usg-breakdown { padding-block: 12px; }
+}
+.usg-drill-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 12px; border-bottom: 1px solid var(--border); }
+.usg-drill-nav { display: contents; }
+.usg-drill-back-mobile { display: none; }
+.usg-drill-bar h1 { font: 600 13px var(--font-mono); overflow-wrap: anywhere; }
+.usg-drill-bar button { white-space: nowrap; }
+.usg-drill-count { color: var(--text-brand); background: var(--accent-soft); }
+.usg-drill-separator { color: var(--text-3); }
+.usg-drill-bar :is(.chip, .btn-secondary), .usg-breakdown :deep(.seg-btn) { white-space: nowrap; flex-shrink: 0; }
+.usg-drill-search { margin-inline-start: auto; min-width: min(175px, 100%); }
+.usg-ms-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; min-width: 0; }
+.usg-session-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usg-ms-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; font-size: 11px; color: var(--text-muted); }
+.usg-ms-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.usg-ms-copy { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.usg-ms-copy:hover { color: var(--text); background: var(--hover); }
+.usg-model-detail .usg-table-scroll { padding: 0 12px; }
+.usg-ms-row th { width: 38%; white-space: normal; }
+@media (max-width: 760px) {
+  .usg-drill-search { margin-inline-start: 0; width: 100%; }
+  .usg-drill-separator { display: none; }
+  .usg-ms-row th { width: auto; }
+}
+.usg-model-label { min-width: 0; }
+.usg-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--text); }
+.usg-model-pct { margin-inline-start: 5px; color: var(--text-muted); font-size: 10px; }
+.usg-track { display: block; max-width: 96px; height: 3px; margin-top: 3px; border-radius: 999px; background: var(--bg-sunken, var(--fill)); overflow: hidden; }
+.usg-fill { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 260ms var(--ease-out, ease); }
+.usg-model:nth-of-type(2) .usg-fill { opacity: 0.62; }
+.usg-model:nth-of-type(3) .usg-fill { opacity: 0.44; }
+.usg-model:nth-of-type(n+4) .usg-fill { opacity: 0.30; }
+.usg-model-num { text-align: right; color: var(--text-secondary); font-size: 13px; white-space: nowrap; }
+.usg-model-requests, .usg-model-cost { text-align: right; color: var(--text-secondary); font-size: 13px; white-space: nowrap; }
+.usg-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 14px; margin-top: -6px; }
+.usg-foot :deep(.usage-notes) { padding: 0 2px; }
 .usg-scan { padding-top: 4px; font-size: var(--text-xs); line-height: calc(var(--text-description) * var(--leading-ui)); color: var(--text-muted); white-space: nowrap; }
 @media (max-width: 600px) {
   .usg-foot { grid-template-columns: minmax(0, 1fr); }
   .usg-scan { padding-top: 0; }
 }
 .mono-ish { font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: normal; }
-@media (max-width: 700px) {
-  .usg-overview { flex-wrap: wrap; gap: 18px; }
-  .usg-sum-main { flex-basis: 100%; }
-  .usg-metrics { flex-basis: 100%; }
-  .usg-model-row { flex-wrap: wrap; gap: 6px 12px; padding: 8px 0; }
-  .usg-model-name { flex-basis: 32%; }
-  .usg-model-requests { margin-left: auto; }
+@container (max-width: 470px) {
+  .usg-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container codex-usage (max-width: 590px) {
+  .usg-breakdown { padding-inline: 10px; }
+  .usg-breakdown-grid, .usg-model-row {
+    grid-template-columns: minmax(58px, 1.5fr) minmax(38px, .8fr) minmax(54px, 1.4fr) minmax(25px, .5fr) minmax(42px, .8fr);
+    column-gap: 5px;
+    padding-inline: 0;
+  }
+  .usg-breakdown-grid > *, .usg-model-row > * { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  .usg-column-head, .usg-model-requests, .usg-model-cost, .usg-composition { font-size: 11px; }
 }
 @media (max-width: 600px) {
   .usg-metric dt { font-size: var(--text-xs); }
-  .metric-share { display: block; margin: 4px 0 0 14px; }
   .usg-metric dd { font-size: var(--text-base); }
-  .usg-model-name { flex-basis: 30%; }
   .usg-session-copy { min-height: 44px; }
   .usg-table-scroll { max-height: 360px; }
-  .usg-table-scroll table, .usg-table-scroll tbody { display: block; }
-  .usg-table-scroll thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .usg-table-scroll tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 8px; padding: 12px 0; border-top: 1px solid var(--border); }
-  .usg-table-scroll tbody th { grid-column: 1 / -1; min-width: 0; max-width: none; white-space: normal; }
-  .usg-table-scroll tbody :is(th, td) { padding: 0; border: 0; text-align: left; }
-  .usg-table-scroll td { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; white-space: normal; }
-  .usg-table-scroll tbody td { align-items: flex-end; text-align: right; }
-  .usg-table-scroll td::before { content: attr(data-label); font-family: var(--font-ui); font-size: var(--text-xs); color: var(--text-muted); }
+  .usg-model-detail .usg-table-scroll table, .usg-model-detail .usg-table-scroll tbody { display: block; }
+  .usg-model-detail .usg-table-scroll thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .usg-model-detail .usg-table-scroll tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+  .usg-model-detail .usg-table-scroll tbody th { grid-column: 1 / -1; min-width: 0; max-width: none; white-space: normal; }
+  .usg-model-detail .usg-table-scroll tbody :is(th, td) { padding: 0; border: 0; text-align: left; }
+  .usg-model-detail .usg-table-scroll td { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; white-space: normal; }
+  .usg-model-detail .usg-table-scroll tbody td { align-items: flex-end; text-align: right; }
+  .usg-model-detail .usg-table-scroll td::before { content: attr(data-label); font-family: var(--font-ui); font-size: var(--text-xs); color: var(--text-muted); }
 }
 </style>

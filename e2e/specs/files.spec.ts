@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, waitForToastGone, tipButton } from '../helpers'
+import { selectModule, webApp } from '../web-helpers'
 
 const SEED = {
   fileShortcuts: [
@@ -12,8 +13,8 @@ function shortcutRow(page: Page, name: string) {
   return page.locator('.shortcut-row').filter({ has: page.locator(`.row-name:text-is("${name}")`) })
 }
 
-async function gotoFiles(page: Page) {
-    await bootUnlocked(page, SEED)
+async function gotoFiles(page: Page, theme?: string) {
+  await bootUnlocked(page, { ...SEED, settings: theme ? { theme } : undefined })
   // Files 数据只在路由切换时拉取（App watch 非 immediate），必须走导航而非直接 goto
   await page.locator('a.nav-item[href="/files"]').click()
   await expect(page.locator('.shortcut-row')).toHaveCount(2)
@@ -23,19 +24,22 @@ test.describe('Files 文件快捷', () => {
   test('导航进入后渲染 seed 快捷方式', async ({ page }) => {
     await gotoFiles(page)
     const pdf = shortcutRow(page, '月度报告')
-    // 路径列只留尾部两段，完整路径挂在 title 上
-    await expect(shortcutRow(page, '项目资料').locator('.path-chip')).toHaveText('…/e2e/project')
-    await expect(pdf.locator('.path-chip')).toHaveText('…/e2e/report.pdf')
-    await expect(pdf.locator('.ft-ico')).toHaveText('pdf')
+    // 路径列显示原始路径，空间不足时由 CSS 截断。
+    await expect(shortcutRow(page, '项目资料').locator('.shortcut-path')).toHaveText(/e2e[\\/]project$/)
+    await expect(pdf.locator('.shortcut-path')).toHaveText(/e2e[\\/]report\.pdf$/)
+    await expect(pdf.locator('.avatar')).toHaveText('PDF')
+    await expect(pdf.locator('.row-acts button')).toHaveText(['打开', '复制', '终端', '···'])
     expect(await e2e.count(page, 'list_file_shortcuts')).toBe(1)
   })
 
-  test('点击行调用 open_file', async ({ page }) => {
+  test('点击整行和行内打开按钮均调用 open_file', async ({ page }) => {
     await gotoFiles(page)
     await shortcutRow(page, '月度报告').click()
     await expect
       .poll(() => e2e.count(page, 'open_file'))
       .toBe(1)
+    await shortcutRow(page, '月度报告').getByRole('button', { name: '打开', exact: true }).click()
+    await expect.poll(() => e2e.count(page, 'open_file')).toBe(2)
   })
 
   test('⋯ 菜单：在终端中打开', async ({ page }) => {
@@ -43,7 +47,7 @@ test.describe('Files 文件快捷', () => {
     const row = shortcutRow(page, '项目资料')
     await row.hover()
     await tipButton(row, '更多操作').click()
-    await page.locator('.popover .pop-item', { hasText: '在终端中打开' }).click()
+    await page.getByRole('menuitem', { name: '在终端中打开' }).click()
     const calls = await page.evaluate(() =>
       (window as any).__E2E__.invocations
         .filter((i: any) => i.cmd === 'open_terminal')
@@ -73,10 +77,15 @@ test.describe('Files 文件快捷', () => {
   test('搜索过滤', async ({ page }) => {
     await gotoFiles(page)
     await expect(page.locator('.shortcut-row')).toHaveCount(2)
-    await page.locator('.search-box input').fill('报告')
+    await page.locator('.search-wrap input').fill('报告')
     await expect(page.locator('.shortcut-row')).toHaveCount(1)
-    await page.locator('.search-box input').fill('xxx')
+    await page.getByRole('group', { name: '快捷方式类型' }).getByRole('button', { name: '目录' }).click()
+    await expect(page.locator('.shortcut-row')).toHaveCount(0)
     await expect(page.locator('.empty-title')).toHaveText('未找到匹配结果')
+    await page.getByRole('button', { name: '清除筛选' }).click()
+    await expect(page.locator('.shortcut-row')).toHaveCount(2)
+    await page.locator('.search-wrap input').fill('e2e/report.pdf')
+    await expect(page.locator('.shortcut-row')).toHaveCount(1)
   })
 
   test('行内动作：复制地址', async ({ page }) => {
@@ -91,44 +100,45 @@ test.describe('Files 文件快捷', () => {
 
   test('浏览按钮回填路径（mock dialog）', async ({ page }) => {
     await gotoFiles(page)
-    await page.locator('.page-bar button.btn-primary').click()
-    const dialog = page.locator('.dialog-overlay .dialog')
+    await page.locator('.files-stage-bar button.btn-primary').click()
+    const dialog = page.locator('.shortcut-dialog')
     await expect(dialog.locator('h3')).toHaveText('添加快捷方式')
 
     await e2e.queueDialog(page, 'C:/e2e/queued-folder')
-    await tipButton(dialog, '选择文件夹').click()
+    await dialog.getByRole('button', { name: '选择文件夹' }).click()
     await expect(dialog.locator('input[placeholder="文件或文件夹路径"]')).toHaveValue('C:/e2e/queued-folder')
     // 选中文件夹后类型自动切到文件夹
-    await expect(dialog.locator('button.seg-btn.on')).toHaveText('文件夹')
+    await expect(dialog.locator('button.active')).toHaveText('文件夹')
   })
 
   test('从剪贴板粘贴路径并自动判型', async ({ page }) => {
     await gotoFiles(page)
-    await page.locator('.page-bar button.btn-primary').click()
-    const dialog = page.locator('.dialog-overlay .dialog')
+    await page.locator('.files-stage-bar button.btn-primary').click()
+    const dialog = page.locator('.shortcut-dialog')
 
     await page.evaluate(() => navigator.clipboard.writeText('C:/e2e/pasted/archive'))
-    await tipButton(dialog, '从剪贴板粘贴').click()
+    await dialog.getByRole('button', { name: '从剪贴板粘贴' }).click()
     await expect(dialog.locator('input[placeholder="文件或文件夹路径"]')).toHaveValue('C:/e2e/pasted/archive')
     // 无扩展名 → 自动判为文件夹；段控件的选中块落在「文件夹」
-    await expect(dialog.locator('button.seg-btn.on')).toHaveText('文件夹')
+    await expect(dialog.locator('button.active')).toHaveText('文件夹')
   })
 
   test('新增快捷方式', async ({ page }) => {
     await gotoFiles(page)
-    await page.locator('.page-bar button.btn-primary').click()
-    const dialog = page.locator('.dialog-overlay .dialog')
+    await page.locator('.files-stage-bar button.btn-primary').click()
+    const dialog = page.locator('.shortcut-dialog')
 
     // 名称为空 -> toast 校验
-    await dialog.locator('button.btn-primary:text-is("添加")').click()
+    await dialog.locator('button.btn-primary:text-is("保存")').click()
     await expectToast(page, '请填写名称和路径')
     await waitForToastGone(page)
 
-    // 先填名称再填路径：路径输入框 @blur 的 onPathInput 只在名称为空时用文件名覆盖，反序会竞态
+    // 手动填写的名称优先于路径派生名称。
     await dialog.locator('input[placeholder="快捷方式名称"]').fill('E2E 笔记')
     await dialog.locator('input[placeholder="文件或文件夹路径"]').fill('C:/e2e/notes.txt')
-    await dialog.locator('button.seg-btn:text-is("文件")').click()
-    await dialog.locator('button.btn-primary:text-is("添加")').click()
+    await dialog.getByLabel('备注').fill('新增时填写的备注')
+    await dialog.locator('button:text-is("文件")').click()
+    await dialog.locator('button.btn-primary:text-is("保存")').click()
 
     await expect(page.locator('.shortcut-row')).toHaveCount(3)
     await expect(shortcutRow(page, 'E2E 笔记')).toBeVisible()
@@ -136,28 +146,50 @@ test.describe('Files 文件快捷', () => {
     const created = snap.fileShortcuts.find((f: any) => f.name === 'E2E 笔记')
     expect(created.path).toBe('C:/e2e/notes.txt')
     expect(created.shortcut_type).toBe('file')
+    expect(created.notes).toBe('新增时填写的备注')
   })
 
-  test('行内编辑改路径', async ({ page }) => {
+  test('从行内菜单编辑名称和备注', async ({ page }) => {
     await gotoFiles(page)
     const row = shortcutRow(page, '月度报告')
     await row.hover()
-    await tipButton(row, '编辑').click()
-    const dialog = page.locator('.dialog-overlay .dialog')
+    await tipButton(row, '更多操作').click()
+    await page.getByRole('menuitem', { name: '编辑' }).click()
+    const dialog = page.locator('.shortcut-dialog')
     await expect(dialog.locator('h3')).toHaveText('编辑快捷方式')
+    await expect(dialog.getByPlaceholder('文件或文件夹路径')).toBeFocused()
+    await dialog.getByLabel('备注').fill('编辑后的备注')
     await dialog.locator('input[placeholder="快捷方式名称"]').fill('月度报告 v2')
     await dialog.locator('button.btn-primary:text-is("保存")').click()
     await expect(shortcutRow(page, '月度报告 v2')).toBeVisible()
     const snap = await e2e.snapshot(page)
-    expect(snap.fileShortcuts.find((f: any) => f.name === '月度报告 v2')).toBeTruthy()
+    expect(snap.fileShortcuts.find((f: any) => f.name === '月度报告 v2')?.notes).toBe('编辑后的备注')
+    await expect(tipButton(shortcutRow(page, '月度报告 v2'), '更多操作')).toBeFocused()
+    await tipButton(shortcutRow(page, '月度报告 v2'), '更多操作').click()
+    await page.getByRole('menuitem', { name: '编辑' }).click()
+    await expect(dialog.getByLabel('备注')).toHaveValue('编辑后的备注')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(tipButton(shortcutRow(page, '月度报告 v2'), '更多操作')).toBeFocused()
+  })
+
+  test('右键菜单复制原地反馈，并定位原始文件', async ({ page }) => {
+    await gotoFiles(page)
+    await shortcutRow(page, '月度报告').click({ button: 'right' })
+    const menu = page.getByRole('menu', { name: '快捷方式操作' })
+    await menu.getByRole('menuitem', { name: '复制路径' }).click()
+    await expect(menu.getByRole('menuitem', { name: '✓ 已复制' })).toBeVisible()
+    await menu.getByRole('menuitem', { name: '在资源管理器定位' }).click()
+    expect(await e2e.count(page, 'reveal_file_shortcut')).toBe(1)
+    await expect(menu).toBeHidden()
   })
 
   test('右键菜单删除', async ({ page }) => {
     await gotoFiles(page)
     await shortcutRow(page, '项目资料').click({ button: 'right' })
-    const menu = page.locator('.popover')
+    const menu = page.getByRole('menu', { name: '快捷方式操作' })
     await expect(menu).toBeVisible()
-    await menu.locator('.pop-item', { hasText: '删除' }).click()
+    await menu.getByRole('menuitem', { name: '删除快捷方式' }).click()
 
     const confirm = page.locator('.confirm-dialog')
     await expect(confirm.locator('.dialog-body p')).toHaveText('「项目资料」将被移除，本机文件不受影响。')
@@ -167,7 +199,7 @@ test.describe('Files 文件快捷', () => {
     expect((await e2e.snapshot(page)).fileShortcuts).toHaveLength(1)
   })
 
-  test('底部行右键：菜单不越出视口，删除项可见', async ({ page }) => {
+  test('底部行右键：菜单不越出视口，删除项可见', async ({ page }, testInfo) => {
     await bootUnlocked(page, {
       fileShortcuts: [
         { name: '项目资料', path: 'C:/e2e/project', shortcut_type: 'folder' as const },
@@ -182,10 +214,17 @@ test.describe('Files 文件快捷', () => {
     const last = page.locator('.shortcut-row').last()
     await last.scrollIntoViewIfNeeded()
     await last.click({ button: 'right', position: { x: 150, y: 40 } })
-    const menu = page.locator('.popover')
+    const menu = page.getByRole('menu', { name: '快捷方式操作' })
     await expect(menu).toBeVisible()
-    const del = menu.locator('.pop-item', { hasText: '删除' })
+    const bounds = (await menu.boundingBox())!
+    const viewport = page.viewportSize()!
+    expect(bounds.x).toBeGreaterThanOrEqual(8)
+    expect(bounds.y).toBeGreaterThanOrEqual(8)
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width - 8)
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height - 8)
+    const del = menu.getByRole('menuitem', { name: '删除快捷方式' })
     await expect(del).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath('menu.png') })
   })
 
   test('⋯ 更多菜单删除', async ({ page }) => {
@@ -193,11 +232,10 @@ test.describe('Files 文件快捷', () => {
     const row = shortcutRow(page, '项目资料')
     await row.hover()
     await tipButton(row, '更多操作').click()
-    const menu = page.locator('.popover')
+    const menu = page.getByRole('menu', { name: '快捷方式操作' })
     await expect(menu).toBeVisible()
-    // 菜单收低频动作 + 删除，不与 hover 钮重复
-    await expect(menu.locator('.pop-item')).toHaveCount(3)
-    await menu.locator('.pop-item', { hasText: '删除' }).click()
+    await expect(menu.getByRole('menuitem')).toHaveCount(6)
+    await menu.getByRole('menuitem', { name: '删除快捷方式' }).click()
 
     const confirm = page.locator('.confirm-dialog')
     await expect(confirm.locator('.dialog-body p')).toHaveText('「项目资料」将被移除，本机文件不受影响。')
@@ -205,4 +243,71 @@ test.describe('Files 文件快捷', () => {
     await expectToast(page, '已删除')
     await expect(page.locator('.shortcut-row')).toHaveCount(1)
   })
+})
+
+
+for (const theme of ['paper', 'ink']) {
+  test(`Files ${theme} 默认窗、最小窗、移动端布局`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1040, height: 670 })
+    await gotoFiles(page, theme)
+
+    for (const [width, height] of [[1040, 670], [800, 600], [390, 844]]) {
+      await page.setViewportSize({ width, height })
+      const mobile = width <= 760
+      const header = page.locator('.shortcut-list .t-head')
+      const row = shortcutRow(page, '项目资料')
+      if (mobile) {
+        await expect(header).toBeHidden()
+        await expect(row).toHaveCSS('flex-direction', 'column')
+      } else {
+        await expect(header).toHaveCSS('height', '32px')
+        await expect(row).toHaveCSS('min-height', '46px')
+      }
+      await expect(row.locator('.avatar')).toHaveCSS('width', '30px')
+      await expect(row.locator('.shortcut-path')).toHaveCSS('white-space', 'nowrap')
+      const toolbar = page.locator('.files-stage-bar')
+      for (const locator of [toolbar, row, row.locator('.row-acts')]) {
+        expect(await locator.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+        await expect(locator).toBeInViewport()
+      }
+      await page.screenshot({ path: testInfo.outputPath(`list-${width}.png`), animations: 'disabled' })
+
+      const add = toolbar.getByRole('button', { name: '添加快捷方式' })
+      await add.click()
+      const dialog = page.getByRole('dialog', { name: '添加快捷方式' })
+      await expect(dialog).toHaveCSS('width', mobile ? '390px' : '440px')
+      await expect(dialog.locator('.modal-head')).toHaveCSS('height', '48px')
+      await expect(dialog.getByRole('button', { name: '保存' })).toHaveCSS('height', '30px')
+      await expect(dialog.getByLabel('本地路径 *', { exact: true })).toBeFocused()
+      await expect(page.locator('.files-overlay')).toHaveCSS('opacity', '1')
+      await page.screenshot({ path: testInfo.outputPath(`dialog-${width}.png`), animations: 'disabled' })
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+      await expect(add).toBeFocused()
+    }
+  })
+}
+
+test('Files Web 移动端的加载骨架、错误重试与目录浏览', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const app = await webApp(page)
+  let finishRequest!: () => void
+  const loading = new Promise<void>(resolve => { finishRequest = resolve })
+  let requests = 0
+  await page.route('**/api/invoke', async route => {
+    if (route.request().postDataJSON().command !== 'list_file_shortcuts' || ++requests > 1) return route.fallback()
+    await loading
+    await route.fulfill({ status: 500, json: { error: '本地服务暂不可用' } })
+  })
+  await app.login()
+  await selectModule(page, '文件快捷')
+  await expect(page.locator('.skeleton-panel')).toBeVisible()
+  finishRequest()
+  await expect(page.getByRole('alert')).toContainText('本地服务暂不可用')
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(page.locator('.shortcut-row')).toHaveCount(2)
+  await expect(page.locator('.shortcut-path')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '添加快捷方式' })).toHaveCount(0)
+  await page.getByRole('button', { name: '浏览 Web 目录' }).click()
+  await expect(page.getByRole('dialog', { name: '浏览文件：Web 目录' })).toBeVisible()
 })

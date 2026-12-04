@@ -18,17 +18,17 @@ for (const theme of ['paper', 'ink']) {
         await page.evaluate(async ([url, message]) => (await import(/* @vite-ignore */ url)).useToastStore().showToast(message, 'error'), [toastUrl, message])
         const toast = page.locator('.toast.error')
         await expect(toast).toBeVisible()
-        await expect.poll(async () => (await toast.boundingBox())!.y).toBe(118)
         const main = (await page.locator('.workspace-body > .main-content').boundingBox())!
         const box = (await toast.boundingBox())!
         expect(box.x).toBeGreaterThanOrEqual(main.x + 10)
         expect(box.x + box.width).toBeLessThanOrEqual(main.x + main.width - 10)
-        expect(box.y).toBe(118)
+        expect(box.y + box.height).toBeCloseTo(654, 0)
+        expect(box.x + box.width).toBeCloseTo(width - 16, 0)
         expect(box.height).toBeLessThanOrEqual(240)
         expect(await toast.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
         const icon = (await toast.locator('svg').boundingBox())!
-        expect(icon.width).toBe(14)
-        expect(icon.height).toBe(14)
+        expect(icon.width).toBe(12)
+        expect(icon.height).toBe(12)
         const text = toast.locator('.toast-message')
         await expect(text).toHaveText(message)
         expect(await text.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)

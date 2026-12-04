@@ -39,7 +39,8 @@ export const useEntriesStore = defineStore('entries', () => {
       const kw = searchKeyword.value.toLowerCase()
       list = list.filter(e =>
         e.name.toLowerCase().includes(kw) ||
-        (e.url && e.url.toLowerCase().includes(kw))
+        e.url?.toLowerCase().includes(kw) ||
+        e.username?.toLowerCase().includes(kw)
       )
     }
     return list

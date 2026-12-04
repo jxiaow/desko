@@ -6,7 +6,7 @@ test.describe('导航与布局', () => {
     await expect(page).toHaveURL(/\/notes$/)
   })
 
-  test('模块名常驻侧栏，模块切换更新外层标题并保留业务数据', async ({ page }) => {
+  test('模块名常驻侧栏，模块切换更新工作区标题并保留业务数据', async ({ page }) => {
     await bootUnlocked(page)
     await expect(page.locator('.sidebar .nav-text').first()).toBeVisible()
     await expect(page.getByRole('button', { name: '收起侧栏', exact: true })).toBeVisible()
@@ -16,12 +16,12 @@ test.describe('导航与布局', () => {
     await expect(page.locator('a.nav-item[href="/notes"]')).toHaveClass(/active/)
     await expect(page.locator('a.nav-item[href="/notes"]')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     expect(await e2e.count(page, 'list_notes')).toBe(1)
-    for (const [path, title] of [['entries', '网址收藏'], ['files', '文件快捷'], ['notes', '小记']]) {
+    for (const [path, title] of [['entries', '网址收藏'], ['files', '文件快捷'], ['notes', '笔记']]) {
       await page.locator(`a.nav-item[href="/${path}"]`).click()
       await expect(page).toHaveURL(new RegExp(`/${path}$`))
-      await expect(page.locator('.titlebar-outer .titlebar-crumb')).toContainText(title)
+      await expect(page.locator(path === 'files' ? '.files-stage-bar .stage-title' : '.workspace-page-title')).toContainText(title)
       await expect(page.locator('.sidebar')).toBeVisible()
-      if (path === 'files') await expect(page.locator('.empty-title')).toHaveText('暂无快捷方式')
+      if (path === 'files') await expect(page.locator('.empty-title')).toHaveText('还没有文件快捷方式')
     }
     expect(await e2e.count(page, 'list_file_shortcuts')).toBe(1)
   })
@@ -67,7 +67,10 @@ test.describe('导航与布局', () => {
     await page.locator('a.nav-item[href="/notes"]').click()
     await expect(page.locator('.notes-page')).toBeVisible()
 
-    await page.locator('button[title="锁定"]').click()
+    const lock = page.getByRole('button', { name: '锁定', exact: true })
+    await expect(lock).toHaveAttribute('aria-keyshortcuts', 'Control+L')
+    await expect(lock.getByText('Ctrl+L')).toBeVisible()
+    await page.keyboard.press('Control+l')
     await expect(page.locator('.unlock-input')).toBeVisible()
     await expect(page).toHaveURL(/\/notes$/)
 

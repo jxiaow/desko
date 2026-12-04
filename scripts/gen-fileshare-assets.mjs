@@ -1,6 +1,6 @@
 // 局域网传输网页端的令牌与图标单一来源生成器。
-// 产出三份入库文件：templates/tokens.css（App 主题令牌逐字复制）、theme_values.rs（主题戳词表）、
-// icons.rs（Solar 描边路径）。sidecar 编译不需要 node；改了 App 配色再跑一次即可，网页端不得手抄颜色。
+// 产出三份入库文件：templates/tokens.css（独立网页原型主题令牌）、theme_values.rs（主题戳词表）、
+// icons.rs（Solar 描边路径）。sidecar 编译不需要 node；原型配色更新后重跑即可。
 // 用法：node scripts/gen-fileshare-assets.mjs [--check]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -59,61 +59,20 @@ function pickAll(rel) {
   return { rel, blocks: kept.map((r) => r.raw) }
 }
 
-function pickBySelector(rel, allowlist) {
-  const rules = topLevelRules(read(rel))
-  const blocks = []
-  for (const sel of allowlist) {
-    const hits = rules.filter((r) => r.selector === sel)
-    if (!hits.length) throw new Error(`${rel} 缺少令牌块: ${sel}`)
-    const bad = hits.filter((r) => !isTokenBlock(r))
-    if (bad.length) throw new Error(`${rel} 的 ${sel} 不是纯令牌块，生成器拒绝复制混合规则`)
-    blocks.push(...hits.map((r) => r.raw))
-  }
-  return { rel, blocks }
-}
-
-// 顺序照 App 的实际级联：材质角色 → 尺度与两档底色 → 工作区画布与强调色。
-const SOURCES = [
-  pickAll('src/styles/materials.css'),
-  pickBySelector('src/styles/global.css', [
-    ':root',
-    ':where(:root), [data-theme="paper"]',
-    '[data-theme="ink"]',
-    '[data-base="light"]',
-  ]),
-  pickAll(WORKSPACE_CSS),
-]
-
+const PROTOTYPE = 'docs/redesign/desko-redesign-prototype.html'
+const prototypeStyle = read(PROTOTYPE).match(/<style>([\s\S]*?)<\/style>/)[1]
+const prototypeRules = topLevelRules(prototypeStyle)
+const tokenBlocks = [':root', '[data-theme="light"]'].map((selector) => {
+  const rule = prototypeRules.find((r) => r.selector === selector && isTokenBlock(r))
+  if (!rule) throw new Error(`${PROTOTYPE} 缺少主题令牌块: ${selector}`)
+  return rule.raw
+})
 const TOKENS = `/* 生成物，勿手改：node scripts/gen-fileshare-assets.mjs
- * 由以下 App 样式逐字复制（不改选择器、不重命名槽位）：
-${SOURCES.map((s) => ` *   ${s.rel}`).join('\n')}
- *
- * 页面须在 <html> 上挂 data-layout="workspace" 以及 data-theme / data-base / data-accent /
- * data-atmosphere，级联才会替网页算出 --accent-soft、--text-brand、--bg-workspace。
- * 画布吃 var(--bg-workspace)，浮层吃 var(--bg-dialog)：氛围光随 data-atmosphere 自动跟上。
+ * 主题令牌取自 ${PROTOTYPE}。
  */
 
-${SOURCES.map((s) => s.blocks.join('\n\n')).join('\n\n')}
+${tokenBlocks.join('\n\n')}
 `
-
-/* 网页端的 <style> 只写 var()，不重复定义尺度：圆角/间距/字号/动效必须和 App 同源。
-   少一槽就是页面当场拿不到值（var 失效→回落继承），而截图对拍最容易把它读成"颜色不对"，
-   所以在这里按页面真正引用的槽位逐个卡死。 */
-const REQUIRED_SLOTS = [
-  '--space-2', '--space-3', '--space-4', '--radius-xs', '--radius-sm', '--radius-ib', '--radius',
-  '--radius-md', '--radius-xl', '--radius-pill', '--text-2xs', '--text-xs', '--text-sm',
-  '--text-base', '--text-md', '--transition', '--font-ui', '--font-mono', '--content-max',
-  // 11 档文件类型色：网页按 `--ft-<档>` 拼变量名，缺哪一档那一档的文件就静默失色，
-  // 而 App 与网页的分法刚统一过，只有这里能把它卡住。
-  '--ft-pdf', '--ft-doc', '--ft-sheet', '--ft-deck', '--ft-arch', '--ft-code', '--ft-mark',
-  '--ft-img', '--ft-vid', '--ft-audio', '--ft-unk',
-]
-for (const slot of REQUIRED_SLOTS) {
-  if (!new RegExp(`^\\s*${slot}\\s*:`, 'm').test(TOKENS)) {
-    throw new Error(`tokens.css 缺尺度槽 ${slot}：App 侧改了名或删除，网页端会静默丢样式，生成器拒绝产出`)
-  }
-}
-if (/@import\s/.test(TOKENS)) throw new Error('tokens.css 里混进了 @import，浏览器会去请求一个不存在的路径')
 
 /* ---------- 主题戳词表 ---------- */
 
@@ -124,9 +83,8 @@ function attrValues(text, name) {
   return [...found].sort()
 }
 
-// 只认工作区那一档：tokens.css 的画布对与强调色全出自 workspace-themes.css，
-// 词表跟着它走 = 「主题戳能接受的值」严格等价于「复制过来的令牌里真有这一块」。
-const workspaceText = SOURCES.find((s) => s.rel === WORKSPACE_CSS).blocks.join('\n')
+// 保持桌面与 sidecar 的 ThemeStamp 配置协议兼容。
+const workspaceText = pickAll(WORKSPACE_CSS).blocks.join('\n')
 const VOCAB = {
   WORKSPACE_THEMES: attrValues(workspaceText, 'data-theme'),
   WORKSPACE_BASES: attrValues(workspaceText, 'data-base'),
@@ -137,8 +95,8 @@ for (const [name, list] of Object.entries(VOCAB)) {
 }
 
 const VALUES_RS = `// 生成物，勿手改：node scripts/gen-fileshare-assets.mjs
-// 词表取自 ${WORKSPACE_CSS} 的选择器，与 templates/tokens.css 同源。
-// 主题戳只认这里列出的值——App 新增一档底色或强调色后重跑本脚本，网页端才敢跟着换。
+// 词表取自 ${WORKSPACE_CSS} 的选择器。
+// 主题戳只认这里列出的值——App 的主题词表变化后重跑本脚本。
 
 ${Object.entries(VOCAB)
   .map(([name, list]) => `pub const ${name}: &[&str] = &[${list.map((v) => JSON.stringify(v)).join(', ')}];`)
@@ -232,7 +190,7 @@ function writeIfChanged(rel, text) {
   let current = null
   try { current = readFileSync(abs, 'utf8') } catch { /* 首次生成 */ }
   if (current === text) { console.log(`= ${rel} 无变化`); return }
-  if (CHECK) { console.error(`✗ ${rel} 与 App 源不同步，请重跑 node scripts/gen-fileshare-assets.mjs`); process.exitCode = 1; return }
+  if (CHECK) { console.error(`✗ ${rel} 与源文件不同步，请重跑 node scripts/gen-fileshare-assets.mjs`); process.exitCode = 1; return }
   writeFileSync(abs, text, 'utf8')
   console.log(`✓ ${rel}`)
 }

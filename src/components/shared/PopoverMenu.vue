@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { usePageActive } from '../../composables/usePageActive'
 
@@ -8,6 +8,8 @@ const pageActive = usePageActive()
 const props = defineProps<{
   /** 锚定元素：浮层贴着它摆放，点它本身不触发「点击外部关闭」 */
   anchor: HTMLElement | null
+  point?: { x: number; y: number } | null
+  clampPoint?: boolean
   align?: 'end' | 'start'
   wide?: boolean
   /** 挂在弹窗（.dialog-overlay z-index 1000）之上时用 */
@@ -33,18 +35,21 @@ const place = () => {
   if (!pageActive.value) return
   const a = props.anchor
   const el = panel.value
-  if (!a || !el) return
-  const r = a.getBoundingClientRect()
-  const desiredWidth = props.matchWidth ? Math.min(r.width, window.innerWidth - 16) : props.width
+  const point = props.point
+  if ((!a && !point) || !el) return
+  const r = a?.getBoundingClientRect()
+  const preferredWidth = props.matchWidth ? r?.width : props.width
+  const desiredWidth = preferredWidth === undefined ? undefined : Math.min(preferredWidth, window.innerWidth - 16)
   el.style.width = desiredWidth ? `${desiredWidth}px` : ''
   const { width, height } = el.getBoundingClientRect()
-  const wantLeft = props.align === 'start' ? r.left : r.right - width
+  const wantLeft = point ? point.x : props.align === 'start' ? r!.left : r!.right - width
+  const below = point ? point.y : r!.bottom + 6
+  const above = (point ? point.y : r!.top - 6) - height
+  const wantTop = (point && props.clampPoint) || below + height <= window.innerHeight - 8 || above < 8 ? below : above
   pos.value = {
     width: desiredWidth,
     left: Math.max(8, Math.min(wantLeft, window.innerWidth - width - 8)),
-    top: window.innerHeight - r.bottom > height + 16
-      ? r.bottom + 6
-      : Math.max(8, r.top - height - 6),
+    top: Math.max(8, Math.min(wantTop, window.innerHeight - height - 8)),
   }
 }
 
@@ -64,6 +69,7 @@ useEscapeClose(() => emit('close'))
 // 原先是滚动即关闭，但点击前浏览器补发的 scroll 事件会晚于挂载一帧，
 // 弹窗里刚展开的下拉会被这记延迟 scroll 秒关。
 const onReflow = () => place()
+watch(() => props.point, place, { flush: 'post' })
 
 onMounted(() => {
   place()

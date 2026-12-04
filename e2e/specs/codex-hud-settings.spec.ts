@@ -18,7 +18,7 @@ async function openHudGroup(page: Page): Promise<Locator> {
   return group
 }
 
-test('桌面挂件默认开，三款皮肤按 1× 实际大小排开，兔子默认选中', async ({ page }) => {
+test('桌面挂件默认开，三款皮肤展示 1× 紧凑胶囊与选中皮肤的展开态，兔子默认选中', async ({ page }) => {
   await bootUnlocked(page, seed)
   const group = await openHudGroup(page)
 
@@ -37,15 +37,25 @@ test('桌面挂件默认开，三款皮肤按 1× 实际大小排开，兔子默
   for (const frame of await frames.all()) {
     const box = await frame.boundingBox()
     expect(box?.width).toBe(136)
-    expect(box?.height).toBe(144)
+    expect(box?.height).toBe(72)
     const sprite = frame.locator('.sprite')
     const spriteBox = await sprite.boundingBox()
-    expect(spriteBox?.width).toBe(128)
-    expect(spriteBox?.height).toBe(136)
-    await expect(frame.locator('.tag')).toBeVisible()
-    await expect(frame.locator('.hud-row1')).toContainText('68%')
+    expect(spriteBox?.width).toBe(132)
+    expect(spriteBox?.height).toBe(58)
+    await expect(frame.locator('.hud-compact-reading')).toContainText('68%')
     expect(await frame.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
   }
+
+  const expanded = group.locator('.hud-expanded-preview')
+  await expect(expanded.locator('.sprite')).toHaveCSS('width', '264px')
+  await expect(expanded.locator('.hud-row1')).toContainText('68%')
+  await group.getByRole('button', { name: '低额' }).click()
+  await expect(expanded.locator('.hud-row1')).toContainText('8%')
+  await expect(expanded.locator('.status-text')).toHaveText('额度偏低')
+  await group.getByRole('button', { name: '锁定' }).click()
+  await expect(expanded.locator('.hud-locked')).toBeVisible()
+  await expect(frames.first().locator('.hud-compact-reading')).toContainText('已锁定')
+  await group.getByRole('button', { name: '充沛' }).click()
 
   const picker = group.locator('.hud-skin-picker')
   expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)

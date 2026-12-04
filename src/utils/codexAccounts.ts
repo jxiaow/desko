@@ -19,12 +19,17 @@ export function codexNeedsAttention(account: CodexAccount): boolean {
     (account.authorization_status ?? '').trim().toLowerCase() === 'pending'
 }
 
-export function codexSubscriptionExpired(account: CodexAccount, now = Date.now()): boolean {
-  if (account.auth_mode === 'apikey') return false
+export function codexSubscriptionEnd(account: CodexAccount): number | null {
+  if (account.auth_mode === 'apikey') return null
   const raw = account.subscription_active_until?.trim()
-  if (!raw) return false
+  if (!raw) return null
   const at = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw)
-  return Number.isFinite(at) && at <= now
+  return Number.isFinite(new Date(at).getTime()) ? at : null
+}
+
+export function codexSubscriptionExpired(account: CodexAccount, now = Date.now()): boolean {
+  const at = codexSubscriptionEnd(account)
+  return at !== null && at <= now
 }
 
 export function filterCodexAccounts(accounts: CodexAccount[], filters: CodexAccountFilters): CodexAccount[] {

@@ -1,6 +1,6 @@
 import { test, expect, Page, Locator } from '@playwright/test'
 import type { Editor } from '@tiptap/core'
-import { bootUnlocked, e2e, expectToast, openNoteRead, openSettings, tipButton, visiblePane, waitForToastGone } from '../helpers'
+import { bootUnlocked, e2e, expectToast, openNoteDraft, openNoteEditor, openNoteRead, openSettings, tipButton, visiblePane, waitForToastGone } from '../helpers'
 
 /** 全库一把小记口令：立的时候卡位数，之后解锁照原样填 */
 const NOTE_PASS = 'note-pw-1234'
@@ -17,8 +17,9 @@ function memo(page: Page, text: string) {
   return page.locator('.memo').filter({ hasText: text })
 }
 
-async function openDirectory(_page: Page) {
-  // 桌面已把视图与标签放回页级工作栏，不再需要展开辅助侧栏。
+async function selectFirst(page: Page, row: Locator) {
+  await page.locator('.notes-stage-tools').getByRole('button', { name: '选择', exact: true }).click()
+  await row.getByRole('checkbox').check()
 }
 
 /** 加密系与删除这些低频动作住在卡头 ⋯ 里：悬停露排 → 开菜单 → 按文字点。
@@ -64,15 +65,11 @@ test.describe('Notes 小记', () => {
   for (const variant of ['composer', 'card', 'full'] as const) {
     test(`中文标点与组合输入：${variant} 光标跟随输入且保留连续空格`, async ({ page }) => {
       await gotoNotes(page)
-      if (variant === 'card') {
-        const card = memo(page, '第一条小记')
-        await card.hover()
-        await card.locator('.memo-edit').click()
-      } else {
-        await page.locator('.composer .ProseMirror').click()
-        if (variant === 'full') await tipButton(page.locator('.composer'), '全屏书写').click()
-      }
-      const pm = page.locator(variant === 'composer' ? '.composer .ProseMirror' : variant === 'card' ? '.memo.editing .ProseMirror' : '.fs .ProseMirror')
+      const canvas = variant === 'card'
+        ? await openNoteEditor(memo(page, '第一条小记'))
+        : await openNoteDraft(page)
+      if (variant === 'full') await canvas.getByRole('button', { name: '全屏', exact: true }).click()
+      const pm = (variant === 'full' ? page.getByRole('dialog', { name: '新建笔记' }) : canvas).locator('.ProseMirror')
       await pm.fill('甲  乙')
       await pm.press('End')
       const cdp = await page.context().newCDPSession(page)
@@ -123,11 +120,11 @@ test.describe('Notes 小记', () => {
 
   test('未发布的全屏内容切换模块后保留，发布后清空输入框', async ({ page }) => {
     await gotoNotes(page)
-    const composer = page.locator('.composer .ProseMirror')
+    const composer = (await openNoteDraft(page)).locator('.ProseMirror')
     await composer.fill('顶部  输入的内容')
-    await tipButton(page.locator('.composer'), '全屏书写').click()
-    const fs = page.locator('.fs')
-    await expect(page.locator('.fs-head .save-hint')).toHaveText('未保存')
+    await page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '全屏', exact: true }).click()
+    const fs = page.locator('.workspace-surface > .fs')
+    await expect(page.locator('.fs-save-status')).toContainText('草稿')
     await fs.locator('.ProseMirror').press('End')
     await page.keyboard.insertText('，全屏里接着写')
     await page.locator('a.nav-item[href="/entries"]').click()
@@ -136,29 +133,29 @@ test.describe('Notes 小记', () => {
     await expect(fs).toBeVisible()
     expect(await e2e.count(page, 'create_note')).toBe(0)
     await expect(fs.locator('.ProseMirror')).toHaveText('顶部  输入的内容，全屏里接着写')
-    await page.locator('.fs-head').getByRole('button', { name: '保存', exact: true }).click()
+    await page.locator('.fs-head').getByRole('button', { name: '保存笔记', exact: true }).click()
     await expect(fs).toHaveCount(0)
-    await expect(composer).toHaveText('')
+    await expect(page.getByRole('region', { name: '新建笔记' })).toBeHidden()
     await expect(memo(page, '顶部  输入的内容')).toBeVisible()
     await page.locator('a.nav-item[href="/entries"]').click()
     await page.locator('a.nav-item[href="/notes"]').click()
-    await expect(composer).toHaveText('')
+    await expect(page.getByRole('region', { name: '新建笔记' })).toBeHidden()
   })
 
   test('列表标签只显示在底部，富文本标签及六个以上标签不遗漏', async ({ page }) => {
     const html = '<p>标题，#工<strong>作</strong></p><p>正文#产品<br>下一行 #灵感 #生活 #研究 #计划 #更多</p><pre><code>#代码</code></pre><p><a href="https://example.com/#part">链接</a></p>'
     await bootUnlocked(page, { notes: [{ title: '标题 #工作', content_html: html }] })
     const card = page.locator('.memo')
-    await expect(card.locator('.memo-title')).toHaveCount(0)
-    await expect(card.locator('.memo-body > p').first()).toHaveText('标题，')
-    await expect(card.locator('.tag-pill')).toHaveText(['#工作', '#产品', '#灵感', '#生活', '#研究', '#计划', '#更多'])
-    await expect(card.locator('.memo-body')).not.toContainText(/#工作|#产品|#灵感|#生活|#研究|#计划|#更多/)
-    await expect(card.locator('.memo-body code')).toHaveText('#代码')
-    await expect(card.locator('.memo-body a')).toHaveAttribute('href', 'https://example.com/#part')
-    await card.hover()
-    await card.locator('.memo-edit').click()
-    await expect(page.locator('.memo.editing .ProseMirror')).toContainText('#工作')
-    await expect(page.locator('.memo.editing .ProseMirror')).toContainText('#更多')
+    await card.press('Enter')
+    const preview = page.getByRole('region', { name: '预览笔记' })
+    await expect(preview.locator('.fs-view > p').first()).toHaveText('标题，')
+    await expect(preview.locator('.inline-note-tag')).toHaveText(['#工作', '#产品', '#灵感', '#生活', '#研究', '#计划', '#更多'])
+    await expect(preview.locator('.fs-view')).not.toContainText(/#工作|#产品|#灵感|#生活|#研究|#计划|#更多/)
+    await expect(preview.locator('.fs-view code')).toHaveText('#代码')
+    await expect(preview.locator('.fs-view a')).toHaveAttribute('href', 'https://example.com/#part')
+    await preview.getByRole('button', { name: '编辑', exact: true }).click()
+    await expect(page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror')).toContainText('#工作')
+    await expect(page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror')).toContainText('#更多')
     expect((await e2e.snapshot(page)).notes).toEqual(expect.arrayContaining([expect.objectContaining({ content_html: html })]))
   })
 
@@ -168,11 +165,11 @@ test.describe('Notes 小记', () => {
       '<script>window.__noteXss = true</script><a href="javascript:window.__noteXss=true">坏链接</a>'
     await bootUnlocked(page, { notes: [{ title: '安全正文', content_html: html }] }, '/notes')
     const card = page.locator('.memo')
-    await expect(card.locator('.memo-body img')).toHaveAttribute('src', /missing\.png/)
-    await expect(card.locator('.memo-body img')).not.toHaveAttribute('onerror')
-    await expect(card.locator('.memo-body script')).toHaveCount(0)
+    await expect(card.locator('img, script')).toHaveCount(0)
     await openNoteRead(card)
     const view = page.locator('.fs-view')
+    await expect(view.locator('img')).toHaveAttribute('src', /missing\.png/)
+    await expect(view.locator('img')).not.toHaveAttribute('onerror')
     await expect(view.locator('input[type="checkbox"]')).toBeChecked()
     await expect(view.locator('a')).not.toHaveAttribute('href')
     await expect(view.locator('script')).toHaveCount(0)
@@ -185,10 +182,9 @@ test.describe('Notes 小记', () => {
       notesUpdateFailCount: 1,
     }, '/notes')
     const card = page.locator('.memo')
-    await card.hover()
-    await tipButton(card, '编辑').click()
-    await page.locator('.memo.editing .ProseMirror').fill('锁前最后一笔')
-    await page.locator('button[title="锁定"]').click()
+    await openNoteEditor(card)
+    await page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror').fill('锁前最后一笔')
+    await page.getByRole('button', { name: '锁定', exact: true }).click()
     await expect(page.locator('.unlock-input')).toBeVisible()
     expect((await e2e.snapshot(page)).notes[0].content_html).toBe('<p>原稿</p>')
     expect(await e2e.count(page, 'stage_note_drafts')).toBeGreaterThan(0)
@@ -201,45 +197,45 @@ test.describe('Notes 小记', () => {
 
   test('未发布草稿锁定时从页面收回，解锁后恢复书写', async ({ page }) => {
     await bootUnlocked(page, {}, '/notes')
-    await page.locator('.composer .ProseMirror').fill('还没发布的草稿')
-    await page.locator('button[title="锁定"]').click()
+    await (await openNoteDraft(page)).locator('.ProseMirror').fill('还没发布的草稿')
+    await page.getByRole('button', { name: '锁定', exact: true }).click()
     await expect(page.locator('.unlock-input')).toBeVisible()
     await page.locator('.unlock-input').fill('e2e-master-123')
     await page.locator('.unlock-btn').click()
-    await expect(page.locator('.composer .ProseMirror')).toContainText('还没发布的草稿')
+    await expect((await openNoteDraft(page)).locator('.ProseMirror')).toContainText('还没发布的草稿')
     expect(await e2e.count(page, 'create_note')).toBe(0)
   })
 
   test('备份恢复强制锁定会丢弃旧库的未发布草稿', async ({ page }) => {
     await bootUnlocked(page, {}, '/notes')
-    await page.locator('.composer .ProseMirror').fill('旧库还没发布的草稿')
+    await (await openNoteDraft(page)).locator('.ProseMirror').fill('旧库还没发布的草稿')
     await e2e.emitEvent(page, 'tray-lock', { forced: true, resetDrafts: true })
     await expect(page.locator('.unlock-input')).toBeVisible()
     await page.locator('.unlock-input').fill('e2e-master-123')
     await page.locator('.unlock-btn').click()
-    await expect(page.locator('.composer .ProseMirror')).toHaveText('')
+    await expect((await openNoteDraft(page)).locator('.ProseMirror')).toHaveText('')
     expect(await e2e.count(page, 'create_note')).toBe(0)
   })
 
   test('进入 /notes 自动拉取并渲染 seed 小记', async ({ page }) => {
     await gotoNotes(page)
     await expect(page.locator('.memo')).toHaveCount(3)
-    await expect(page.locator('.titlebar-count')).toHaveText('3 条')
+    await expect(page.locator('.notes-segments').getByRole('button', { name: '全部 3' })).toBeVisible()
     expect(await e2e.count(page, 'list_notes')).toBe(1)
     // 视图与标签常驻页级工作栏，桌面不再为筛选保留右侧整列。
     await expect(page.locator('.workspace-directory')).toBeHidden()
-    await expect(page.locator('.workspace-workbar')).toBeVisible()
+    await expect(page.locator('.notes-segments')).toBeVisible()
     await expect(page.locator('#workspace-directory-toggle')).toHaveCount(0)
   })
 
-  test('复制正文：卡头按钮出纯文本，菜单不再重复', async ({ page }) => {
+  test('复制正文：预览操作写入纯文本并显示复制反馈', async ({ page }) => {
     await gotoNotes(page)
     const m = memo(page, '第一条小记')
-    await m.hover()
-    await m.getByRole('button', { name: '复制正文', exact: true }).click()
-    await expectToast(page, '小记已复制')
+    await m.press('Enter')
+    const copy = page.getByRole('region', { name: '预览笔记' }).getByRole('button', { name: '复制正文', exact: true })
+    await copy.click()
+    await expect(copy).toHaveText('✓ 已复制')
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('第一条小记：周会纪要与待办')
-    await expect((await noteMenu(page, m)).getByText('复制正文', { exact: true })).toHaveCount(0)
   })
 
   test('一键复制带链接的小记：地址跟着走，纯文本和 HTML 都在', async ({ page }) => {
@@ -247,9 +243,10 @@ test.describe('Notes 小记', () => {
       notes: [{ title: '链接', content_html: '<p>看 <a href="https://gitlab.test/x">GitLab 标题</a></p>' }],
     }, '/notes')
     const m = memo(page, 'GitLab 标题')
-    await m.hover()
-    await m.getByRole('button', { name: '复制正文', exact: true }).click()
-    await expectToast(page, '小记已复制')
+    await m.press('Enter')
+    const copy = page.getByRole('region', { name: '预览笔记' }).getByRole('button', { name: '复制正文', exact: true })
+    await copy.click()
+    await expect(copy).toHaveText('✓ 已复制')
 
     expect(await page.evaluate(() => navigator.clipboard.readText()))
       .toBe('看 https://gitlab.test/x')
@@ -264,7 +261,7 @@ test.describe('Notes 小记', () => {
 
   test('编辑器里复制：一行给一行，手动换行不丢、空行不翻倍', async ({ page }) => {
     await bootUnlocked(page, {}, '/notes')
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('第一段')
     await page.keyboard.press('Enter')
@@ -280,98 +277,50 @@ test.describe('Notes 小记', () => {
 
   test('composer 发布新小记', async ({ page }) => {
     await gotoNotes(page)
-    const publish = page.locator('.composer button.btn-primary')
+    await openNoteDraft(page)
+    const publish = page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '保存笔记', exact: true })
     await expect(publish).toBeDisabled()
 
-    await page.locator('.composer .ProseMirror').click()
+    await page.getByRole('region', { name: '新建笔记' }).locator('.ProseMirror').click()
     await page.keyboard.type('E2E 发布测试内容')
     await expect(publish).toBeEnabled()
     await publish.click()
 
     await expect(page.locator('.memo')).toHaveCount(4)
     await expect(memo(page, 'E2E 发布测试内容')).toBeVisible()
-    await expect(page.locator('.titlebar-count')).toHaveText('4 条')
+    await expect(page.locator('.notes-segments').getByRole('button', { name: '全部 4' })).toBeVisible()
     expect(await e2e.count(page, 'create_note')).toBe(1)
     const created = (await e2e.snapshot(page)).notes.find((n: any) => n.title.startsWith('E2E 发布测试'))
     expect(created).toBeTruthy()
     // 发布后 composer 清空
-    await expect(page.locator('.composer .ProseMirror')).toHaveText('')
+    await expect((await openNoteDraft(page)).locator('.ProseMirror')).toHaveText('')
   })
 
-  test('composer 默认展开三行，有内容后随内容增高，清空不收回', async ({ page }) => {
+  test('书写画布随正文滚动，格式工具栏保持在底部', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
-    const composer = page.locator('.composer')
-    // scrollHeight 取整、行高 22，比对留 2px 余量
-    const height = () => pm.evaluate((el) => el.getBoundingClientRect().height)
-    const line = () => pm.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight))
-    const over = async (base: number) => (await height()) - base
-
-    // 默认态就是三行书写面 + 工具栏，不再收成一条单行
-    const floor = await height()
-    const lh = await line()
-    expect(floor).toBeGreaterThanOrEqual(3 * lh)
-    await expect(composer).toBeVisible()
-    await expect(page.locator('.composer-bar')).toBeVisible()
-
-    await pm.click()
-
-    // 地板吃得下前两行，不再逐键跳动
-    await page.keyboard.type('第一行')
-    expect(await over(floor)).toBeLessThan(2)
-    await page.keyboard.press('Enter')
-    await page.keyboard.type('第二行')
-    expect(await over(floor)).toBeLessThan(2)
-
-    // 第三段连行带段距越过地板，此后逐键长
-    await page.keyboard.press('Enter')
-    await page.keyboard.type('第三行')
-    expect(await over(floor)).toBeGreaterThan(2)
-
-    await page.keyboard.press('Enter')
-    await page.keyboard.type('第四行')
-    expect(await over(floor)).toBeGreaterThan(2 * lh - 6)
-
-    // 失焦不收回：内容还在就保持高，工具栏也常驻
-    await pm.evaluate((el: HTMLElement) => el.blur())
-    await page.waitForTimeout(300)
-    expect(await over(floor)).toBeGreaterThan(2 * lh - 6)
-    await expect(page.locator('.composer-bar')).toBeVisible()
-
-    // 删干净再失焦：回到三行地板，工具栏不收起
-    await pm.click()
-    await page.keyboard.press('Control+a')
-    await page.keyboard.press('Backspace')
-    await expect.poll(async () => await over(floor), { timeout: 3000 }).toBeLessThan(2)
-    await pm.evaluate((el: HTMLElement) => el.blur())
-    await expect.poll(async () => await height(), { timeout: 3000 }).toBeGreaterThanOrEqual(3 * lh)
-    await expect(page.locator('.composer-bar')).toBeVisible()
+    const canvas = await openNoteDraft(page)
+    const scroll = canvas.locator('.fs-scroll')
+    const toolbar = canvas.locator('.fs-foot')
+    const editor = canvas.locator('.ProseMirror')
+    const before = await toolbar.boundingBox()
+    expect(before!.height).toBe(36)
+    await editor.fill(Array.from({ length: 100 }, (_, index) => `行 ${index + 1}`).join('\n'))
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    expect(await toolbar.boundingBox()).toEqual(before)
   })
 
-  test('composer 工具栏常驻，发布清空后不收起', async ({ page }) => {
+  test('保存后关掉书写画布，再新建时格式工具栏可用且正文为空', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
-    const bar = page.locator('.composer-bar')
-    const height = () => pm.evaluate((el) => el.getBoundingClientRect().height)
-
-    // 默认就带工具栏，空着失焦也不收
-    await expect(bar).toBeVisible()
-    const floor = await height()
-    await pm.evaluate((el: HTMLElement) => el.blur())
-    await expect(bar).toBeVisible()
-    expect(await height()).toBeGreaterThanOrEqual(floor)
-
-    // 有内容：失焦也保持工具条
-    await pm.click()
-    await page.keyboard.type('常驻内容')
-    await pm.evaluate((el: HTMLElement) => el.blur())
-    await expect(bar).toBeVisible()
-
-    // 发布清空：这一轮写完，书写面与工具栏都不收
-    await page.locator('.composer button.btn-primary').click()
-    await expect(pm).toHaveText('')
-    await expect(bar).toBeVisible()
-    await expect.poll(height).toBeGreaterThanOrEqual(floor)
+    const canvas = await openNoteDraft(page)
+    const editor = canvas.locator('.ProseMirror')
+    await expect(canvas.locator('.fs-foot')).toBeVisible()
+    await editor.fill('首次写入的内容')
+    await canvas.getByRole('button', { name: '保存笔记', exact: true }).click()
+    await expect(canvas).toHaveCount(0)
+    const next = await openNoteDraft(page)
+    await expect(next.locator('.fs-foot')).toBeVisible()
+    await expect(next.locator('.ProseMirror')).toHaveText('')
   })
 
   test('就地编辑：悬停按钮进入、自动保存、退出编辑', async ({ page }) => {
@@ -379,13 +328,12 @@ test.describe('Notes 小记', () => {
     const target = memo(page, '第一条小记')
     // 双击不再进编辑：单击已是阅读层，手一抖不会连开两层书写面
     await target.dblclick()
-    await expect(page.locator('.memo.editing')).toHaveCount(0)
-    await expect(page.locator('.fs')).toBeVisible()
+    await expect(page.locator('[role="region"][aria-label="编辑笔记"]')).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '预览笔记' })).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(page.locator('.fs')).toHaveCount(0)
-    await target.hover()
-    await tipButton(target, '编辑').click()
-    const editor = page.locator('.memo.editing .ProseMirror')
+    await expect(page.getByRole('region', { name: '预览笔记' })).toHaveCount(0)
+    await openNoteEditor(target)
+    const editor = page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror')
     await expect(editor).toBeVisible()
     await editor.click()
     await page.keyboard.press('Control+a')
@@ -395,8 +343,8 @@ test.describe('Notes 小记', () => {
     await expect
       .poll(() => e2e.count(page, 'update_note'), { timeout: 5000 })
       .toBeGreaterThan(0)
-    await page.locator('.memo.editing button.eb.primary', { hasText: '退出编辑' }).click()
-    await expect(page.locator('.memo.editing')).toHaveCount(0)
+    await page.getByRole('region', { name: '编辑笔记' }).getByRole('button', { name: '完成', exact: true }).click()
+    await expect(page.locator('[role="region"][aria-label="编辑笔记"]')).toHaveCount(0)
     await expect(memo(page, '改写后的第一条内容')).toBeVisible()
     const snap = await e2e.snapshot(page)
     const changed = snap.notes.find((n: any) => n.content_html.includes('改写后的第一条内容'))
@@ -407,10 +355,9 @@ test.describe('Notes 小记', () => {
     test(`已有小记 ${mode}：撤销与重做同步保存，退出编辑保留最后修改`, async ({ page }) => {
       await gotoNotes(page)
       const target = memo(page, '第一条小记')
-      await target.hover()
-      await tipButton(target, '编辑').click()
-      if (mode === 'full') await tipButton(page.locator('.memo.editing'), '全屏书写').click()
-      const surface = page.locator(mode === 'card' ? '.memo.editing' : '.fs')
+      await openNoteEditor(target)
+      if (mode === 'full') await page.getByRole('region', { name: '编辑笔记' }).getByRole('button', { name: '全屏', exact: true }).click()
+      const surface = page.locator(mode === 'card' ? '[role="region"][aria-label="编辑笔记"]' : '.workspace-surface > .fs')
       const toolbar = surface.locator('.note-toolbar')
       const pm = surface.locator('.ProseMirror')
       const original = '第一条小记：周会纪要与待办'
@@ -421,14 +368,10 @@ test.describe('Notes 小记', () => {
       await expect(toolbar.getByRole('button', { name: '完成', exact: true })).toHaveCount(0)
       await expect(undo).toBeDisabled()
       await expect(redo).toBeDisabled()
-      if (mode === 'card') {
-        await expect.poll(() => surface.locator('.memo-time').evaluate(el => getComputedStyle(el).opacity)).toBe('1')
-      } else {
+      {
         // 首栏是小记级动作的唯一住址：读写共用一组，主按钮换字；底栏只剩写作工具
         const head = page.locator('.fs-head')
-        await expect(head.getByRole('button', { name: /置顶/ })).toHaveCount(1)
         await expect(head.getByRole('button', { name: '完成', exact: true })).toHaveCount(1)
-        await expect(head.getByRole('button', { name: '复制正文', exact: true })).toHaveCount(1)
         await expect(head.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(1)
         await expect(toolbar.getByRole('button', { name: /置顶|复制正文|更多操作/ })).toHaveCount(0)
       }
@@ -447,10 +390,11 @@ test.describe('Notes 小记', () => {
       await redo.click()
       await expect(pm).toHaveText(changed)
       // 重做后立即退出，最后一笔还在防抖窗口里也必须写入。
-      await (mode === 'card'
-        ? toolbar.getByRole('button', { name: '退出编辑', exact: true })
-        : page.locator('.fs-head').getByRole('button', { name: '完成', exact: true })
-      ).click()
+      await page.locator('.fs-head').getByRole('button', { name: '完成', exact: true }).click()
+      if (mode === 'full') {
+        await expect(surface.locator('.fs-view')).toBeVisible()
+        await page.keyboard.press('Escape')
+      }
       await expect(surface).toHaveCount(0)
       expect(await savedText()).toBe(`<p>${changed}</p>`)
       await expect(memo(page, changed)).toBeVisible()
@@ -462,59 +406,59 @@ test.describe('Notes 小记', () => {
     const target = memo(page, '第一条小记')
     const snapshot = await e2e.snapshot(page)
     const id = snapshot.notes.find((note: any) => note.content_html.includes('第一条小记')).id
-    await target.hover()
-    await tipButton(target, '编辑').click()
-    await tipButton(page.locator('.memo.editing'), '全屏书写').click()
-    const fs = page.locator('.fs')
+    await openNoteEditor(target)
+    await page.getByRole('region', { name: '编辑笔记' }).getByRole('button', { name: '全屏', exact: true }).click()
+    const fs = page.locator('.workspace-surface > .fs')
     await fs.locator('.ProseMirror').fill('')
     const exit = page.locator('.fs-head').getByRole('button', { name: '完成', exact: true })
     await expect(exit).toBeEnabled()
     await exit.click()
+    await expect(fs.locator('.fs-view')).toBeVisible()
+    await page.keyboard.press('Escape')
     await expect(fs).toHaveCount(0)
     await expect.poll(() => e2e.snapshot(page).then(s => s.notes.find((note: any) => note.id === id).content_html)).toBe('<p></p>')
   })
 
   test('新小记全屏仍可发布或放弃，放弃后切换模块不会恢复内容', async ({ page }) => {
     await gotoNotes(page)
-    const composer = page.locator('.composer .ProseMirror')
+    const composer = (await openNoteDraft(page)).locator('.ProseMirror')
     await composer.fill('尚未发布的内容')
-    await tipButton(page.locator('.composer'), '全屏书写').click()
-    const fs = page.locator('.fs')
+    await page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '全屏', exact: true }).click()
+    const fs = page.locator('.workspace-surface > .fs')
     const head = page.locator('.fs-head')
     const toolbar = fs.locator('.note-toolbar')
     // 新小记没有小记级对象：首栏只放 放弃/保存，底栏只放写作工具
-    await expect(head.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-    await expect(head.getByRole('button', { name: '放弃', exact: true })).toHaveCount(1)
-    await expect(toolbar.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
+    await expect(head.getByRole('button', { name: '保存笔记', exact: true })).toBeEnabled()
+    await expect(head.getByRole('button', { name: '取消', exact: true })).toHaveCount(1)
+    await expect(toolbar.getByRole('button', { name: '保存笔记', exact: true })).toHaveCount(0)
     await expect(toolbar.getByRole('button', { name: '退出编辑', exact: true })).toHaveCount(0)
-    await head.getByRole('button', { name: '放弃', exact: true }).click()
+    await head.getByRole('button', { name: '取消', exact: true }).click()
     await expect(fs).toHaveCount(0)
-    await expect(composer).toHaveText('')
+    await expect((await openNoteDraft(page)).locator('.ProseMirror')).toHaveText('')
     await page.locator('a.nav-item[href="/entries"]').click()
     await page.locator('a.nav-item[href="/notes"]').click()
-    await expect(composer).toHaveText('')
+    await expect((await openNoteDraft(page)).locator('.ProseMirror')).toHaveText('')
     expect(await e2e.count(page, 'create_note')).toBe(0)
   })
 
   test('草稿纯图发布：stage 后正文出图块，发布时补附件记录', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await e2e.queueDialog(page, 'C:/pics/avatar.png')
     await pm.click()
-    await page.locator('.composer button[aria-label="添加图片"]').click()
+    await page.locator('[role="region"][aria-label="新建笔记"] button[aria-label="插入媒体"]').click()
 
     // 正文追加了图片块（列表默认 30% 宽），且没有任何文字也能发布
     await expect(pm.locator('.img-node')).toHaveCount(1)
     await expect(pm.locator('.img-node')).toHaveAttribute('style', /width: 30%/)
-    const publish = page.locator('.composer button.btn-primary')
+    const publish = page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '保存笔记', exact: true })
     await expect(publish).toBeEnabled()
     await publish.click()
 
     await expect(page.locator('.memo')).toHaveCount(4)
-    const newMemo = page.locator('.memo').first()
-    await expect(newMemo.locator('img[data-note-image]')).toHaveCount(1)
-    // 正文已引用 -> 不再重复出现在附件位
-    await expect(newMemo.locator('.memo-att')).toHaveCount(0)
+    const preview = page.getByRole('region', { name: '预览笔记' })
+    await expect(preview.locator('.fs-view img[data-note-image]')).toHaveCount(1)
+    await expect(preview.locator('.att-row, .note-file-block')).toHaveCount(0)
 
     const snap = await e2e.snapshot(page)
     const bound = snap.attachments.find((a: any) => a.file_path.includes('avatar.png'))
@@ -529,9 +473,8 @@ test.describe('Notes 小记', () => {
         content_html: Array.from({ length: 100 }, (_, i) => `<p>第 ${i} 段正文</p>`).join(''),
       }],
     })
-    await page.locator('.memo').hover()
-    await tipButton(page.locator('.memo'), '编辑').click()
-    const editor = page.locator('.memo.editing .ProseMirror')
+    await openNoteEditor(page.locator('.memo'))
+    const editor = page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror')
     await expect(editor).toBeFocused()
     await expect.poll(() => editor.evaluate(el => {
       const instance = (el as HTMLElement & { editor: Editor }).editor
@@ -548,9 +491,8 @@ test.describe('Notes 小记', () => {
   test('已有小记配图：上传后图片块插进编辑正文', async ({ page }) => {
     await gotoNotes(page)
     const target = memo(page, '第一条小记')
-    await target.hover()
-    await tipButton(target, '编辑').click()
-    const editor = page.locator('.memo.editing .ProseMirror')
+    await openNoteEditor(target)
+    const editor = page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror')
     await expect(editor).toBeVisible()
 
     // 光标放到开头再插图：图块应落在光标处而不是文末
@@ -559,7 +501,7 @@ test.describe('Notes 小记', () => {
     await editor.press('Control+Home')
     await expect.poll(() => editor.evaluate(el => (el as HTMLElement & { editor: Editor }).editor.state.selection.from)).toBe(1)
     await e2e.queueDialog(page, 'C:/pics/pic.png')
-    await page.locator('.memo.editing button[aria-label="添加图片"]').click()
+    await page.locator('[role="region"][aria-label="编辑笔记"] button[aria-label="插入媒体"]').click()
     await expect(editor.locator('.img-node')).toHaveCount(1)
     await expect(editor.locator('> *').first()).toHaveClass(/img-node/)
     await expect(editor.locator('.img-node')).toHaveAttribute('style', /width: 30%/)
@@ -567,15 +509,15 @@ test.describe('Notes 小记', () => {
     // 拖右下角手柄：改宽度并随正文落库。
     // e2e 里 asset:// 图加载失败、块高为 0，坐标命中不到手柄，改为直接派发 pointerdown，
     // 后续 move/up 用真实鼠标事件走 window 监听。
-    const handle = page.locator('.memo.editing .img-node .img-resize')
+    const handle = page.locator('[role="region"][aria-label="编辑笔记"] .img-node .img-resize')
     const box = await handle.boundingBox()
     await handle.dispatchEvent('pointerdown', { clientX: box!.x + 7, clientY: box!.y + 7 })
     await page.mouse.move(box!.x + 150, box!.y + 7, { steps: 6 })
     await page.mouse.up()
     await expect(editor.locator('.img-node')).not.toHaveAttribute('style', /width: 30%/)
 
-    await page.locator('.memo.editing button.eb.primary', { hasText: '退出编辑' }).click()
-    await expect(memo(page, '第一条小记').locator('img[data-note-image]')).toHaveCount(1)
+    await page.getByRole('region', { name: '编辑笔记' }).getByRole('button', { name: '完成', exact: true }).click()
+    await expect(page.locator('.fs-view img[data-note-image]')).toHaveCount(1)
     const snap = await e2e.snapshot(page)
     const saved = snap.notes.find((n: any) => n.content_html.includes('pic.png'))
     expect(saved).toBeTruthy()
@@ -585,17 +527,17 @@ test.describe('Notes 小记', () => {
 
   test('粘贴截图：字节交附件落盘，图片块插回光标处', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('先看这句')
 
-    await pasteInto(page, '.composer .ProseMirror', { files: [{ name: 'shot.png', type: 'image/png' }] })
+    await pasteInto(page, '[role="region"][aria-label="新建笔记"] .ProseMirror', { files: [{ name: 'shot.png', type: 'image/png' }] })
     await expect(pm.locator('.img-node')).toHaveCount(1)
     await expect(pm.locator('> *').first()).toHaveText('先看这句')
     expect(await e2e.count(page, 'save_attachment_bytes')).toBe(1)
 
     // 纯文本/富文本粘贴不接管：不该再多跑一趟字节通道
-    await pasteInto(page, '.composer .ProseMirror', { html: '<p>只是文字</p>' })
+    await pasteInto(page, '[role="region"][aria-label="新建笔记"] .ProseMirror', { html: '<p>只是文字</p>' })
     await expect(pm).toContainText('只是文字')
     expect(await e2e.count(page, 'save_attachment_bytes')).toBe(1)
   })
@@ -611,11 +553,26 @@ test.describe('Notes 小记', () => {
       position: { x: 420, y: 300 },
     })
 
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = page.getByRole('region', { name: '新建笔记' }).locator('.ProseMirror')
     await expect(pm.locator('.img-node')).toHaveCount(1)
-    // 没开任何书写面就落胶囊草稿：只 stage，发布时才补附件记录
+    // 拖入图片打开草稿并暂存附件，发布时才补附件记录
     expect(await e2e.count(page, 'stage_attachment')).toBe(1)
     expect(await e2e.count(page, 'save_attachment_bytes')).toBe(0)
+  })
+
+  test('发布草稿时绑定内联文件并可在阅读区打开', async ({ page }) => {
+    await gotoNotes(page)
+    const draft = await openNoteDraft(page)
+    await e2e.queueDialog(page, 'C:/notes/plan.pdf')
+    await draft.getByRole('button', { name: '插入媒体', exact: true }).click()
+    await expect(draft.locator('.ProseMirror [data-note-file]')).toHaveText('plan.pdf')
+    await draft.getByRole('button', { name: '保存笔记', exact: true }).click()
+    await expect.poll(() => e2e.count(page, 'bind_attachments')).toBe(1)
+    await page.locator('.memo').filter({ hasText: 'plan.pdf' }).click()
+    const file = page.getByRole('region', { name: '预览笔记' }).getByRole('button', { name: 'plan.pdf', exact: true })
+    await expect(file).toBeVisible()
+    await file.press('Enter')
+    await expect.poll(() => e2e.count(page, 'open_file')).toBe(1)
   })
 
   test('全屏书写开着时拖图：图落全屏面并按小记登记', async ({ page }) => {
@@ -638,9 +595,8 @@ test.describe('Notes 小记', () => {
 
   test('归档视图里拖图：没有书写面，只提示不落盘', async ({ page }) => {
     await bootUnlocked(page, { notes: [{ title: '丙', content_html: '<p>已经收走</p>', archived: true }] }, '/notes')
-    await openDirectory(page)
-    await page.locator('.workspace-workbar .wb-tab', { hasText: '归档' }).click()
-    await expect(page.locator('.composer')).toHaveCount(0)
+    await page.locator('.notes-segments button', { hasText: '归档' }).click()
+    await expect(page.getByRole('region', { name: '新建笔记' })).toHaveCount(0)
     await expect
       .poll(() => e2e.hasListener(page, 'tauri://drag-drop'), { timeout: 10_000 })
       .toBe(true)
@@ -653,15 +609,15 @@ test.describe('Notes 小记', () => {
 
   test('粘贴带 base64 内嵌图的富文本：文字进来，图不落库', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
-    await pasteInto(page, '.composer .ProseMirror', {
+    await pasteInto(page, '[role="region"][aria-label="新建笔记"] .ProseMirror', {
       html: '<p>前面<img src="data:image/png;base64,iVBORw0KGgo=">后面</p>',
     })
 
     await expect(pm).toHaveText('前面后面')
     await expect(pm.locator('img')).toHaveCount(0)
-    await page.locator('.composer button.btn-primary').click()
+    await page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '保存笔记', exact: true }).click()
     const saved = memo(page, '前面后面')
     await expect(saved.locator('img')).toHaveCount(0)
     const snap = await e2e.snapshot(page)
@@ -671,25 +627,15 @@ test.describe('Notes 小记', () => {
   test('置顶与收藏', async ({ page }) => {
     await gotoNotes(page)
     const target = memo(page, '第三条小记')
-    await target.hover()
-    await target.locator('button.ib[title="置顶"]').click()
+    await (await noteMenu(page, target)).getByRole('button', { name: '置顶', exact: true }).click()
     await expect(target).toHaveClass(/pinned/)
-    // 置顶态只由动作按钮表达：状态标里不再放第二个图钉
-    await expect(target.locator('.state-pin')).toHaveCount(0)
-    await expect(tipButton(target, '取消置顶')).toHaveClass(/on/)
     expect((await e2e.snapshot(page)).notes.find((n: any) => n.content_html.includes('第三条')).pinned).toBe(true)
 
     await target.hover()
     // 收藏住在 ⋯ 里：卡头右端被动作排压住，状态只由实心星在离开悬停后说明
     await (await noteMenu(page, target)).locator('.pop-item:text-is("收藏")').click()
     await expect((await noteMenu(page, target)).locator('.pop-item:text-is("取消收藏")')).toHaveCount(1)
-    // 悬停时状态标让位（opacity 归零），否则它躲在动作排底下一半
-    // opacity 带过渡动画，单次采样会读到中间值，轮询到收敛
-    await expect
-      .poll(() => target.locator('.memo-state').evaluate((el) => getComputedStyle(el).opacity))
-      .toBe('0')
-    await page.mouse.move(4, 4)
-    await expect(target.locator('.state-star')).toBeVisible()
+    await expect(target.locator('.note-row-title svg')).toBeVisible()
     expect((await e2e.snapshot(page)).notes.find((n: any) => n.content_html.includes('第三条')).starred).toBe(true)
   })
 
@@ -704,34 +650,26 @@ test.describe('Notes 小记', () => {
 
     // 归档行不占「全部」的卡位，也不进顶栏那个条数
     await expect(page.locator('.memo')).toHaveCount(2)
-    await expect(page.locator('.titlebar-count')).toHaveText('2 条')
+    await expect(page.locator('.notes-segments').getByRole('button', { name: '全部 2' })).toBeVisible()
 
     // 窄窗默认收侧栏，视图切换要先展开
-    await openDirectory(page)
-    const archivedRail = page.locator('.workspace-workbar .wb-tab', { hasText: '归档' })
-    await expect(archivedRail.locator('.wb-count')).toHaveText('1')
+    const archivedRail = page.locator('.notes-segments button', { hasText: '归档' })
+    await expect(archivedRail.locator('span')).toHaveText('1')
     await archivedRail.click()
 
-    await expect(page.locator('.archive-bar .ab-lead')).toHaveText('已归档 · 不出现在「全部」列表，可在本视图搜索')
-    await expect(page.locator('.composer')).toHaveCount(0)
+    await expect(page.locator('.note-archive-banner')).toContainText('归档笔记不会出现在「全部」中，仍可搜索')
+    await expect(page.getByRole('region', { name: '新建笔记' })).toHaveCount(0)
     const archived = memo(page, '已经收走')
-    await archived.hover()
-    // 归档视图的快捷排与「全部」同构四颗，被让位的开关与低频/危险动作都在 ⋯ 里
-    await expect(archived.locator('.memo-acts button')).toHaveCount(4)
-    await tipButton(archived, '更多操作').first().click()
-    await expect(page.locator('.popover .pop-item')).toHaveText(['收藏', '置顶', '导出', '加密', '删除'])
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.popover')).toHaveCount(0)
-    await tipButton(archived, '取消归档，放回「全部」').click()
+    await (await noteMenu(page, archived)).getByRole('button', { name: '取消归档', exact: true }).click()
     await expectToast(page, '已取消归档，回到「全部」')
     await waitForToastGone(page)
-    await expect(page.locator('.empty-title')).toHaveText('还没有归档的小记')
+    await expect(page.locator('.empty-title')).toHaveText('还没有归档的笔记')
     // 内容区那几击把浮层侧栏收掉了（点内容即收），要读条数得再叫出来
-    await expect(archivedRail.locator('.wb-count')).toHaveText('0')
+    await expect(archivedRail.locator('span')).toHaveText('0')
     expect((await e2e.snapshot(page)).notes.find((n: any) => n.title === '丙').archived).toBe(false)
 
     // 回「全部」把在册的那条收走
-    await page.locator('.workspace-workbar .wb-tab', { hasText: '全部' }).click()
+    await page.locator('.notes-segments button', { hasText: '全部' }).click()
     await expect(page.locator('.memo')).toHaveCount(3)
     const target = memo(page, '在册乙')
     await (await noteMenu(page, target)).locator('.pop-item:text-is("归档")').click()
@@ -752,23 +690,21 @@ test.describe('Notes 小记', () => {
     }, '/notes')
 
     const first = memo(page, '在册甲')
-    await first.hover()
-    await first.locator('.memo-check').click()
+    await selectFirst(page, first)
     await memo(page, '在册乙').click()
     await expect(page.locator('.dock-count')).toHaveText('已选 2 条')
     await page.locator('button.dock-btn:text-is("归档")').click()
-    await expectToast(page, '已归档 2 条小记')
+    await expectToast(page, '已归档 2 条笔记')
     await waitForToastGone(page)
     await expect(page.locator('.memo')).toHaveCount(0)
 
-    await openDirectory(page)
-    await page.locator('.workspace-workbar .wb-tab', { hasText: '归档' }).click()
+    await page.locator('.notes-segments button', { hasText: '归档' }).click()
     await expect(page.locator('.memo')).toHaveCount(3)
     await page.locator('.archive-bar .ab-btn').click()
     const confirm = page.locator('.confirm-dialog')
-    await expect(confirm.locator('.dialog-body p')).toHaveText('3 条小记将回到「全部」列表。')
+    await expect(confirm.locator('.dialog-body p')).toHaveText('3 条笔记将回到「全部」列表。')
     await confirm.locator('button.btn-danger').click()
-    await expectToast(page, '已取消归档 3 条小记')
+    await expectToast(page, '已取消归档 3 条笔记')
     await expect(page.locator('.memo')).toHaveCount(0)
     expect((await e2e.snapshot(page)).notes.every((n: any) => !n.archived)).toBe(true)
   })
@@ -782,13 +718,11 @@ test.describe('Notes 小记', () => {
     }, '/notes')
 
     const first = memo(page, '在册甲')
-    await first.hover()
-    await first.locator('.memo-check').click()
+    await selectFirst(page, first)
     await expect(page.locator('.dock-count')).toHaveText('已选 1 条')
     await expect(page.locator('.dock-count')).not.toHaveAttribute('data-tip', /.*/)
 
-    await openDirectory(page)
-    await page.locator('.workspace-workbar .wb-tab', { hasText: '归档' }).click()
+    await page.locator('.notes-segments button', { hasText: '归档' }).click()
     // 换视图既不清选中，也不剪枝：只是它此刻看不见了
     await expect(page.locator('.dock-count')).toHaveText('已选 1 条')
     await expect(page.locator('.dock-count')).toHaveAttribute('data-tip', '其中 1 条不在当前筛选结果里')
@@ -800,9 +734,9 @@ test.describe('Notes 小记', () => {
     await page.getByRole('button', { name: '全选筛选结果', exact: true }).click()
     await page.locator('button.dock-btn:text-is("删除")').click()
     const confirm = page.locator('.confirm-dialog')
-    await expect(confirm.locator('.dialog-body p')).toHaveText('2 条小记将被删除，其中 1 条不在当前筛选结果里，此操作不可撤销。')
+    await expect(confirm.locator('.dialog-body p')).toHaveText('2 条笔记将被删除，其中 1 条不在当前筛选结果里，此操作不可撤销。')
     await confirm.locator('button.btn-danger').click()
-    await expectToast(page, '已删除 2 条小记')
+    await expectToast(page, '已删除 2 条笔记')
     expect((await e2e.snapshot(page)).notes).toHaveLength(0)
   })
 
@@ -810,16 +744,16 @@ test.describe('Notes 小记', () => {
     const search = page.locator('.page-bar .search-box input')
     await search.fill('采购')
     await expect(page.locator('.memo')).toHaveCount(1)
-    await expect(page.locator('.titlebar-count')).toHaveText('1 / 3 条')
-    await page.locator('button[title="清空搜索"]').click()
+    await expect(page.locator('.memo')).toHaveCount(1)
+    await page.locator('button[aria-label="清空搜索"]').click()
     await expect(page.locator('.memo')).toHaveCount(3)
 
-    await page.locator('.workspace-workbar .wb-tab', { hasText: '收藏' }).click()
-    await expect(page.locator('.empty-title')).toHaveText('还没有收藏的小记')
-    await expect(page.locator('.titlebar-count')).toHaveText('收藏 · 0 / 3 条')
+    await page.locator('.notes-segments button', { hasText: '收藏' }).click()
+    await expect(page.locator('.empty-title')).toHaveText('还没有收藏的笔记')
+    await expect(page.locator('.notes-segments').getByRole('button', { name: '收藏 0' })).toHaveAttribute('aria-pressed', 'true')
     // 光切视图不算筛选：工作栏里不出现红字「清空筛选」。
     await expect(page.locator('.workspace-workbar .wb-tab.danger')).toHaveCount(0)
-    await page.locator('.workspace-workbar .wb-tab', { hasText: '全部' }).click()
+    await page.locator('.notes-segments button', { hasText: '全部' }).click()
     await expect(page.locator('.memo')).toHaveCount(3)
   })
 
@@ -827,8 +761,7 @@ test.describe('Notes 小记', () => {
     await gotoNotes(page)
     // 勾选即进：点卡的勾选位即入批量态，不碰工具栏钮
     const first = memo(page, '第一条小记')
-    await first.hover()
-    await first.locator('.memo-check').click()
+    await selectFirst(page, first)
     await expect(page.locator('.batch-dock')).toBeVisible()
 
     await memo(page, '第二条小记').click()
@@ -843,11 +776,12 @@ test.describe('Notes 小记', () => {
 
     await page.locator('button.dock-btn:text-is("删除")').click()
     const confirm = page.locator('.confirm-dialog')
-    await expect(confirm.locator('.dialog-body p')).toHaveText('2 条小记将被删除，此操作不可撤销。')
+    await expect(confirm.locator('.dialog-body p')).toHaveText('2 条笔记将被删除，此操作不可撤销。')
     await confirm.locator('button.btn-danger').click()
-    await expectToast(page, '已删除 2 条小记')
+    await expectToast(page, '已删除 2 条笔记')
     await expect(page.locator('.memo')).toHaveCount(1)
-    // 删除后退出批量模式
+    await expect(page.locator('.dock-count')).toHaveText('已选 0 条')
+    await page.locator('.batch-dock').getByRole('button', { name: '完成', exact: true }).click()
     await expect(page.locator('.batch-dock')).toHaveCount(0)
     expect((await e2e.snapshot(page)).notes).toHaveLength(1)
   })
@@ -860,19 +794,19 @@ test.describe('Notes 小记', () => {
       { title: '丙', content_html: '<ul><li>丙一</li><li>丙二</li><li>丙三</li></ul>' },
     ] }, '/notes')
     const sourceIds = (await e2e.snapshot(page)).notes.map((n: any) => n.id)
-    await memo(page, '甲一').hover()
-    await memo(page, '甲一').locator('.memo-check').click()
+    await selectFirst(page, memo(page, '甲一'))
     const merge = page.getByRole('button', { name: '合并', exact: true })
     await expect(merge).toBeDisabled()
-    await memo(page, '乙一').locator('.memo-check').click()
-    await memo(page, '丙一').locator('.memo-check').click()
+    await memo(page, '乙一').locator('.note-row-checkbox').click()
+    await memo(page, '丙一').locator('.note-row-checkbox').click()
     await merge.click()
     const confirm = page.locator('.confirm-dialog')
-    await expect(confirm.locator('.dialog-body p')).toHaveText('3 条小记将合成一条，原条目将被删除，此操作不可撤销。')
+    await expect(confirm.locator('.dialog-body p')).toHaveText('3 条笔记将合成一条，原条目将被删除，此操作不可撤销。')
     await confirm.getByRole('button', { name: '合并', exact: true }).click()
-    await expectToast(page, '已合并 3 条小记')
+    await expectToast(page, '已合并 3 条笔记')
     await expect(page.locator('.memo')).toHaveCount(1)
-    const result = page.locator('.memo')
+    await page.locator('.memo').press('Enter')
+    const result = page.locator('.fs-view')
     await expect(result.locator('ul[data-type="taskList"]')).toHaveCount(1)
     await expect(result.locator('ul[data-type="taskList"] > li')).toHaveText(['甲一', '甲二', '乙一', '乙二'])
     await expect(result.locator('ul:not([data-type]) > li')).toHaveText(['丙一', '丙二', '丙三'])
@@ -888,19 +822,20 @@ test.describe('Notes 小记', () => {
       { title: '乙', content_html: '<ul><li>加密乙</li></ul>', encrypted: true },
     ] }, '/notes')
     await memo(page, '加密甲').hover()
-    await memo(page, '加密甲').locator('.memo-check').click()
-    await memo(page, '加密乙').locator('.memo-check').click()
+    await selectFirst(page, memo(page, '加密甲'))
+    await memo(page, '加密乙').locator('.note-row-checkbox').click()
     await page.getByRole('button', { name: '合并', exact: true }).click()
     await page.locator('.confirm-dialog').getByRole('button', { name: '合并', exact: true }).click()
-    await expectToast(page, '已合并 2 条小记')
+    await expectToast(page, '已合并 2 条笔记')
     await expect(page.locator('.memo')).toHaveCount(1)
     const snapshot = await e2e.snapshot(page)
     expect(snapshot.notes[0].encrypted).toBe(true)
     // 与普通加密操作同口径：本会话仍可读，重新锁定后才显示锁形卡。
-    await expect(page.locator('.memo li')).toHaveText(['加密甲', '加密乙'])
+    await page.locator('.memo').first().press('Enter')
+    await expect(page.locator('.fs-view li')).toHaveText(['加密甲', '加密乙'])
     await (await noteMenu(page, page.locator('.memo'))).getByText('重新锁定', { exact: true }).click()
-    await expect(page.locator('.memo-locked')).toHaveCount(1)
-    await expect(page.locator('.memo-body')).toHaveCount(0)
+    await expect(page.locator('.memo.locked')).toHaveCount(1)
+    await expect(page.locator('.memo.locked .note-row-excerpt')).toContainText('内容已加密锁定')
   })
 
   test('未解锁的小记拒绝合并并显示数量', async ({ page }) => {
@@ -909,10 +844,10 @@ test.describe('Notes 小记', () => {
       { title: '乙', content_html: '<p>锁着的乙</p>', encrypted: true },
     ] }, '/notes')
     await page.locator('.memo').first().hover()
-    await page.locator('.memo-check').first().click()
-    await page.locator('.memo-check').nth(1).click()
+    await selectFirst(page, page.locator('.memo').first())
+    await page.locator('.note-row-checkbox').nth(1).click()
     await page.getByRole('button', { name: '合并', exact: true }).click()
-    await expectToast(page, '未合并：2 条小记未解锁')
+    await expectToast(page, '未合并：2 条笔记未解锁')
     await expect(page.locator('.confirm-dialog')).toHaveCount(0)
     expect(await e2e.count(page, 'create_note')).toBe(0)
   })
@@ -922,15 +857,14 @@ test.describe('Notes 小记', () => {
     const first = memo(page, '第一条小记')
     await openNoteRead(first)
     await page.locator('.fs-head').getByRole('button', { name: '复制正文', exact: true }).click()
-    await expectToast(page, '小记已复制')
+    await expect(page.locator('.fs-head .note-copy')).toHaveText('✓ 已复制')
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('第一条小记：周会纪要与待办')
-    await page.locator('.fs-head').getByRole('button', { name: '更多操作', exact: true }).click()
-    await expect(page.locator('.popover').getByText('复制正文', { exact: true })).toHaveCount(0)
+    await expect(page.locator('.fs-head').getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
   })
 
   test('工具栏「选择」钮：开待选显形勾选框，Esc 整体退出', async ({ page }) => {
     await gotoNotes(page)
-    await page.locator('.page-bar .bar-btn[aria-label="选择小记"]').click()
+    await page.locator('.notes-stage-tools').getByRole('button', { name: '选择', exact: true }).click()
     // 待选态：勾选框与 0 选 dock 一起出现，随时可以完成选择。
     await expect(page.locator('.memo.batchable')).toHaveCount(3)
     await expect(page.locator('.dock-count')).toHaveText('已选 0 条')
@@ -944,14 +878,13 @@ test.describe('Notes 小记', () => {
   test('全屏书写发布', async ({ page }) => {
     await gotoNotes(page)
     // 工具条随展开才出现：先点输入框，再走全屏入口
-    await page.locator('.composer .ProseMirror').click()
-    await page.locator('.composer button[title="全屏书写"], .composer button[data-tip="全屏书写"]').click()
-    const fs = page.locator('section.fs')
+    await (await openNoteDraft(page)).getByRole('button', { name: '全屏', exact: true }).click()
+    const fs = page.locator('.workspace-surface > .fs')
     await expect(fs).toBeVisible()
 
     await fs.locator('.ProseMirror').click()
     await page.keyboard.type('全屏书写的内容')
-    await page.locator('.fs-head').getByRole('button', { name: '保存', exact: true }).click()
+    await page.locator('.fs-head').getByRole('button', { name: '保存笔记', exact: true }).click()
     await expect(fs).toHaveCount(0)
     await expect(memo(page, '全屏书写的内容')).toBeVisible()
     await expect(page.locator('.memo')).toHaveCount(4)
@@ -959,9 +892,8 @@ test.describe('Notes 小记', () => {
 
   test('全屏书写：撤销/重做钮跟着历史栈走，键盘那条也认', async ({ page }) => {
     await gotoNotes(page)
-    await page.locator('.composer .ProseMirror').click()
-    await page.locator('.composer button[title="全屏书写"], .composer button[data-tip="全屏书写"]').click()
-    const fs = page.locator('section.fs')
+    await (await openNoteDraft(page)).getByRole('button', { name: '全屏', exact: true }).click()
+    const fs = page.locator('.workspace-surface > .fs')
     await expect(fs).toBeVisible()
 
     const pm = fs.locator('.ProseMirror')
@@ -990,7 +922,7 @@ test.describe('Notes 小记', () => {
     await gotoNotes(page)
     const m = memo(page, '第一条小记')
     await openNoteRead(m)
-    const fs = page.locator('section.fs')
+    const fs = page.locator('.workspace-surface > .fs')
     await expect(fs).toBeVisible()
     await expect(fs.locator('.fs-title')).toHaveCount(0)
     await expect(fs.locator('.fs-view > p').first()).toBeVisible()
@@ -1000,22 +932,13 @@ test.describe('Notes 小记', () => {
     // 阅读态没有可保存的东西，不再挂状态字；Esc 收进退出钮的提示里
     await expect(page.locator('.fs-head .save-hint')).toHaveCount(0)
     await expect(page.locator('.fs-head .fs-exit .kbd')).toHaveCount(0)
-    await expect(page.locator('.fs-head .fs-exit')).toHaveAttribute('title', '退出全屏 (Esc)')
+    await expect(page.locator('.fs-head .note-make-full')).toHaveAttribute('title', '退出全屏 (Esc)')
     await expect(fs.locator('.fs-hint')).toHaveCount(0)
     await expect(fs.locator('.fs-foot')).toHaveCount(0)
-    // 首栏读写共用一组小记级动作，阅读态主按钮是「编辑」
     const head = page.locator('.fs-head')
-    await expect(head.getByRole('button', { name: /置顶/ })).toHaveCount(1)
-    await expect(head.getByRole('button', { name: '编辑', exact: true })).toHaveCount(1)
-    await expect(head.getByRole('button', { name: '复制正文', exact: true })).toHaveCount(1)
-    await expect(head.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(1)
-    // 置顶/复制只留 28px 图标，可读名字靠 aria-label；主按钮收在这一排最右端
-    await expect(head.locator('.bar-btn.bar-icon').first()).toHaveText('')
-    await expect.poll(async () => {
-      const box = await head.getByRole('button', { name: /置顶/ }).boundingBox()
-      return box && `${Math.round(box.width)}×${Math.round(box.height)}`
-    }).toBe('28×28')
-    await expect(head.locator('.bar-btn.primary:last-child')).toHaveCount(1)
+    await expect(head.getByRole('button', { name: '编辑', exact: true })).toBeVisible()
+    await expect(head.getByRole('button', { name: '复制正文', exact: true })).toBeVisible()
+    await expect(head.getByRole('button', { name: '退出全屏', exact: true })).toBeVisible()
 
     // 查看转编辑：书写面接管同一条正文
     await page.locator('.fs-head .bar-btn.primary').click()
@@ -1028,9 +951,8 @@ test.describe('Notes 小记', () => {
 
   test('全屏书写：Tab 缩进两格，Shift-Tab 收回，列表里 Tab 下沉一级', async ({ page }) => {
     await gotoNotes(page)
-    await page.locator('.composer .ProseMirror').click()
-    await tipButton(page.locator('.composer'), '全屏书写').click()
-    const fs = page.locator('section.fs')
+    await (await openNoteDraft(page)).getByRole('button', { name: '全屏', exact: true }).click()
+    const fs = page.locator('.workspace-surface > .fs')
     const pm = fs.locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('第一行')
@@ -1045,7 +967,10 @@ test.describe('Notes 小记', () => {
     await page.keyboard.press('Shift+Tab')
     await expect.poll(() => pm.locator('p').first().evaluate(el => el.textContent)).toBe('第一行')
 
-    await page.keyboard.press('End')
+    await pm.evaluate(el => {
+      const editor = (el as HTMLElement & { editor: Editor }).editor
+      editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1)
+    })
     await page.keyboard.press('Enter')
     await page.keyboard.type('- 一')
     await page.keyboard.press('Enter')
@@ -1062,7 +987,7 @@ test.describe('Notes 小记', () => {
     }, '/notes')
     const m = page.locator('.memo').first()
     await openNoteRead(m)
-    const fs = page.locator('section.fs')
+    const fs = page.locator('.workspace-surface > .fs')
     await expect(fs.locator('.fs-view')).toBeVisible()
 
     const measure = (el: Element) => {
@@ -1113,17 +1038,15 @@ test.describe('Notes 小记', () => {
     const sealed = cards.nth(0) // seed 里更新的那条，开局就锁着
     const plain = cards.nth(1)
     // 锁着的正文根本不进 DOM
-    await expect(page.locator('.memo-body')).not.toContainText('封存的正文')
-    await expect(page.locator('.memo-locked')).toHaveCount(1)
+    await expect(sealed.locator('.note-row-excerpt')).not.toContainText('封存的正文')
+    await expect(page.locator('.memo.locked')).toHaveCount(1)
     // 露标题上线前锁的那条：库里 title 是空的，本会话第一次解锁前只剩提示语
-    await expect(sealed.locator('.memo-locked')).toContainText('已加密 · 点击解锁')
+    await expect(sealed.locator('.note-row-excerpt')).toContainText('内容已加密锁定')
     // 锁着的条目可解锁或发起明文导出；加密动作仍在明文卡的 ⋯ 里
-    await expect(sealed.locator('.memo-acts button')).toHaveCount(2)
-    await expect(sealed.getByRole('button', { name: '导出', exact: true })).toHaveCount(1)
-    await expect(plain.locator('.memo-acts button')).toHaveCount(4)
+    await expect(sealed.getByRole('button', { name: '更多操作' })).toHaveCount(1)
 
     // 首次加密就是立全库口令，只有这一次要输两格
-    await (await noteMenu(page, plain)).locator('.pop-item:text-is("加密")').click()
+    await (await noteMenu(page, plain)).locator('.pop-item:text-is("加密笔记")').click()
     const dialog = page.locator('.note-lock-dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('input[type="password"]')).toHaveCount(2)
@@ -1134,12 +1057,10 @@ test.describe('Notes 小记', () => {
     await expectToast(page, '已加密，本会话内仍可读')
     await expect(dialog).toHaveCount(0)
     // 一把口令开全库：seed 里那条锁着的也跟着见了光
-    await expect(sealed.locator('.memo-body')).toContainText('封存的正文')
-    await expect(page.locator('.memo-locked')).toHaveCount(0)
+    await expect(sealed.locator('.note-row-excerpt')).toContainText('封存的正文')
+    await expect(page.locator('.memo.locked')).toHaveCount(0)
     // 解锁后不挂角标：移出鼠标不该再亮一把闭锁让人以为又锁上了
     await page.mouse.move(4, 4)
-    await expect(plain.locator('.memo-state')).toBeEmpty()
-    await expect(sealed.locator('.memo-state')).toBeEmpty()
 
     // 悬停时才由 ⋯ 菜单说明加密状态：加密过的那条露出「重新锁定」
     const menu = await noteMenu(page, plain)
@@ -1147,48 +1068,73 @@ test.describe('Notes 小记', () => {
     await menu.locator('.pop-item:text-is("重新锁定")').click()
     await expectToast(page, '已重新锁定')
     // 只收回这一条：另一条明文还在手
-    await expect(page.locator('.memo-locked')).toHaveCount(1)
+    await expect(page.locator('.memo.locked')).toHaveCount(1)
     // 这次加密的小记在锁的时候就留了真标题，锁回照样认得出
-    await expect(plain.locator('.locked-title')).toHaveText('机密事')
+    await expect(plain.locator('.note-row-title strong')).toHaveText('机密事')
     // 锁回的正文不进搜索
     await page.locator('.page-bar .search-box input').fill('要加密的正文')
     await expect(page.locator('.memo')).toHaveCount(0)
     await page.locator('.page-bar .search-box input').fill('')
     await expect(page.locator('.memo')).toHaveCount(2)
 
-    // 口令还在手：单条再开不再问一次
+    // 全库仍处于解锁状态，但重锁的条目要重新验证笔记口令。
     await plain.click()
-    await expect(dialog).toHaveCount(0)
-    await expect(plain.locator('.memo-body')).toContainText('要加密的正文')
+    const unlock = page.getByRole('region', { name: '解锁笔记' })
+    const passphrase = unlock.getByRole('textbox', { name: '笔记口令' }).or(unlock.locator('input[type="password"]'))
+    await expect(passphrase).toBeFocused()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(plain.locator('.note-row-excerpt')).not.toContainText('要加密的正文')
+    await expect(sealed.locator('.note-row-excerpt')).toContainText('封存的正文')
+    expect(await e2e.count(page, 'unlock_note')).toBe(0)
+    await passphrase.fill('错的口令')
+    await passphrase.press('Enter')
+    await expect(unlock.getByRole('alert')).toContainText('密码错误')
+    await expect(unlock).toBeVisible()
+    await passphrase.fill(NOTE_PASS)
+    await passphrase.press('Enter')
+    await expect(plain.locator('.note-row-excerpt')).toContainText('要加密的正文')
 
-    // 整库锁回 → 错口令拦在弹窗里 → 对的一次开全部
-    await page.locator('.page-bar button[aria-label="锁定全部加密小记"]').click()
-    await expectToast(page, '已锁定全部加密小记')
-    await expect(page.locator('.memo-locked')).toHaveCount(2)
+    // 再锁一次，包括从全屏编辑切回画布，仍然重新验证。
+    await page.getByRole('region', { name: '预览笔记' }).getByRole('button', { name: '全屏', exact: true }).click()
+    const full = page.locator('.workspace-surface > .fs')
+    await full.getByRole('button', { name: '编辑', exact: true }).click()
+    await full.getByRole('button', { name: '更多操作', exact: true }).click()
+    await page.locator('.ctx-menu').getByRole('button', { name: '重新锁定', exact: true }).click()
+    await expect(full).toHaveCount(0)
+    await expect(passphrase).toBeFocused()
+    await expect(page.getByText('要加密的正文', { exact: true })).toHaveCount(0)
+    await passphrase.fill(NOTE_PASS)
+    await passphrase.press('Enter')
+    await expect(plain.locator('.note-row-excerpt')).toContainText('要加密的正文')
+
+    // 整库锁回 → 错口令留在画布 → 对的一次开全部
+    await page.locator('.page-bar button[aria-label="锁定全部加密笔记"]').click()
+    await expectToast(page, '已锁定全部加密笔记')
+    await expect(page.locator('.memo.locked')).toHaveCount(2)
     // 解锁时回填的标题留了下来：老数据锁回去也认得出是哪条，还搜得着
-    await expect(sealed.locator('.locked-title')).toHaveText('封存')
+    await expect(sealed.locator('.note-row-title strong')).toHaveText('封存')
     await page.locator('.page-bar .search-box input').fill('封存')
     await expect(page.locator('.memo')).toHaveCount(1)
     await page.locator('.page-bar .search-box input').fill('')
     await sealed.click()
-    await expect(dialog).toBeVisible()
-    await expect(dialog.locator('input[type="password"]')).toHaveCount(1)
-    await dialog.locator('input[type="password"]').fill('错的口令')
-    await dialog.locator('button.btn-primary').click()
-    await expect(dialog.locator('.dialog-err')).toContainText('密码错误')
-    await dialog.locator('input[type="password"]').fill(NOTE_PASS)
-    await dialog.locator('button.btn-primary').click()
-    await expect(dialog).toHaveCount(0)
+    await expect(unlock).toBeVisible()
+    await expect(unlock.locator('input[type="password"]')).toHaveCount(1)
+    await unlock.locator('input[type="password"]').fill('错的口令')
+    await unlock.locator('button.btn-primary').click()
+    await expect(unlock.locator('.dialog-err')).toContainText('密码错误')
+    await unlock.locator('input[type="password"]').fill(NOTE_PASS)
+    await unlock.locator('button.btn-primary').click()
+    await expect(unlock).toHaveCount(0)
     // 一次解锁 = 全库开：两条锁着的都回来了
     await expect(memo(page, '封存的正文')).toBeVisible()
     await expect(memo(page, '要加密的正文')).toBeVisible()
 
     // 忘口令兜底：应用已解锁，零输入直接开
-    await page.locator('.page-bar button[aria-label="锁定全部加密小记"]').click()
+    await page.locator('.page-bar button[aria-label="锁定全部加密笔记"]').click()
     await sealed.click()
-    await dialog.locator('.link-btn').click()
-    await expectToast(page, '已用主密码解锁全部加密小记')
-    await expect(dialog).toHaveCount(0)
+    await unlock.getByRole('button', { name: '忘记口令？用主密码恢复' }).click()
+    await expectToast(page, '已用主密码解锁全部加密笔记')
+    await expect(unlock).toHaveCount(0)
     await expect(memo(page, '封存的正文')).toBeVisible()
     expect(await e2e.count(page, 'note_key_recover')).toBe(1)
   })
@@ -1198,9 +1144,9 @@ test.describe('Notes 小记', () => {
     const dialog = await openSettings(page, 'notes')
     const pane = visiblePane(dialog)
     await expect(pane.getByRole('checkbox', { name: '粘贴时整理格式' })).toBeChecked()
-    const keyRow = pane.locator('.setting-item').filter({ hasText: '小记口令' })
-    await expect(keyRow.locator('.setting-name')).toHaveText('小记口令')
-    await expect(keyRow.locator('.setting-desc')).toContainText('首次加密小记时设置')
+    const keyRow = pane.locator('.setting-item').filter({ hasText: '笔记口令' })
+    await expect(keyRow.locator('.setting-name')).toHaveText('笔记口令')
+    await expect(keyRow.locator('.setting-desc')).toContainText('首次加密笔记时设置')
     await expect(pane.locator('.setting-item.clickable')).toHaveCount(0)
   })
 
@@ -1212,12 +1158,12 @@ test.describe('Notes 小记', () => {
     }, '/notes')
     const dialog = await openSettings(page, 'notes')
     const row = visiblePane(dialog).locator('.setting-item.clickable')
-    await expect(row).toContainText('修改小记口令')
+    await expect(row).toContainText('修改笔记口令')
 
     // 口令不在手：点进去先拦解锁，错口令留在弹窗里
     await row.click()
     const key = page.locator('.note-lock-dialog')
-    await expect(key).toHaveAttribute('aria-label', '解锁全部加密小记')
+    await expect(key).toHaveAttribute('aria-label', '解锁全部加密笔记')
     await key.locator('input[type="password"]').fill('错位的口令')
     await key.locator('button.btn-primary').click()
     await expect(key.locator('.dialog-err')).toContainText('密码错误')
@@ -1225,7 +1171,7 @@ test.describe('Notes 小记', () => {
     // 解锁成功不返回设置页，而是直接续上改密格：两格输入
     await key.locator('input[type="password"]').fill(NOTE_PASS)
     await key.locator('button.btn-primary').click()
-    await expect(key).toHaveAttribute('aria-label', '修改小记口令')
+    await expect(key).toHaveAttribute('aria-label', '修改笔记口令')
     await expect(key.locator('input[type="password"]')).toHaveCount(2)
     // 位数不够：提交钮不亮
     await key.locator('input[type="password"]').first().fill('short')
@@ -1235,32 +1181,52 @@ test.describe('Notes 小记', () => {
     await key.locator('input[type="password"]').nth(1).fill('another-key-9')
     await expect(key.locator('.dialog-err')).toContainText('两次口令不一致')
     await key.locator('input[type="password"]').nth(1).fill(NEW_PASS)
+    await page.evaluate(async () => {
+      const { getBackend } = await import('/e2e/mocks/backend.ts' as string)
+      const backend = getBackend()
+      const invoke = backend.invoke.bind(backend)
+      backend.invoke = async (command, args) => {
+        if (command === 'note_key_change') {
+          await new Promise<void>(resolve => {
+            window.addEventListener('e2e:complete-note-key-change', () => resolve(), { once: true })
+          })
+        }
+        return invoke(command, args)
+      }
+    })
     await key.locator('button.btn-primary').click()
-    await expectToast(page, '小记口令已修改')
+    await expect(key.getByRole('button', { name: '取消', exact: true })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(key).toBeVisible()
+    await page.evaluate(() => window.dispatchEvent(new Event('e2e:complete-note-key-change')))
+    await expectToast(page, '笔记口令已修改')
     await expect(key).toHaveCount(0)
+    await expect(row).toBeFocused()
 
     await dialog.locator('.dialog-close').click()
     // 改完口令域还开着：锁着的正文此刻已经见光（加密 seed 的标题不进锁牌，按位置认这条）
     const sealed = page.locator('.memo').first()
-    await expect(sealed.locator('.memo-body')).toContainText('封存的正文')
+    await expect(sealed.locator('.note-row-excerpt')).toContainText('封存的正文')
     // 整库锁回后验轮换：旧口令被拒，新口令一次开全库
-    await page.locator('.page-bar button[aria-label="锁定全部加密小记"]').click()
-    await expectToast(page, '已锁定全部加密小记')
+    await page.locator('.page-bar button[aria-label="锁定全部加密笔记"]').click()
+    await expectToast(page, '已锁定全部加密笔记')
     await waitForToastGone(page)
     await sealed.click()
-    await expect(key).toBeVisible()
-    await key.locator('input[type="password"]').fill(NOTE_PASS)
-    await key.locator('button.btn-primary').click()
-    await expect(key.locator('.dialog-err')).toContainText('密码错误')
-    await key.locator('input[type="password"]').fill(NEW_PASS)
-    await key.locator('button.btn-primary').click()
-    await expect(key).toHaveCount(0)
+    const unlock = page.locator('.notes-unlock-form')
+    await expect(unlock).toBeVisible()
+    await unlock.locator('input[type="password"]').fill(NOTE_PASS)
+    await unlock.locator('button.btn-primary').click()
+    await expect(unlock.locator('.dialog-err')).toContainText('密码错误')
+    await unlock.locator('input[type="password"]').fill(NEW_PASS)
+    await unlock.locator('button.btn-primary').click()
+    await expect(unlock).toHaveCount(0)
     await expect(memo(page, '封存的正文')).toBeVisible()
   })
 
   test('卡片上勾选任务项：改动落库，进编辑态不弹回', async ({ page }) => {
     await bootUnlocked(page, { notes: [{ title: '清单', content_html: TODO_HTML }] }, '/notes')
-    const boxes = page.locator('.memo .memo-body input[type=checkbox]')
+    await page.locator('.memo').first().press('Enter')
+    const boxes = page.locator('.fs-view input[type=checkbox]')
     await expect(boxes).toHaveCount(2)
     const checked = (i: number) => boxes.nth(i).evaluate((el) => (el as HTMLInputElement).checked)
     const stored = async () => (await e2e.snapshot(page)).notes[0].content_html as string
@@ -1284,23 +1250,22 @@ test.describe('Notes 小记', () => {
 
     // 进编辑态，勾选状态要跟着带进去
     const m = memo(page, '清单')
-    await m.hover()
-    await tipButton(m, '编辑').click()
-    await expect(page.locator('.memo.editing')).toBeVisible()
+    await openNoteEditor(m)
+    await expect(page.locator('[role="region"][aria-label="编辑笔记"]')).toBeVisible()
     await expect(
-      page.locator('.memo.editing .ProseMirror input[type=checkbox]').first(),
+      page.locator('[role="region"][aria-label="编辑笔记"] .ProseMirror input[type=checkbox]').first(),
     ).toBeChecked()
   })
 
   test('斜杠命令在有文字的行上另起一块，不留段内换行', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('发布前 /')
     await page.locator('.slash-item', { hasText: '任务列表' }).first().click()
     await page.keyboard.type('abc')
     const sum = await page.evaluate(() => {
-      const root = document.querySelector('.composer .ProseMirror')!
+      const root = document.querySelector('[role="region"][aria-label="新建笔记"] .ProseMirror')!
       const li = root.querySelector('li')
       const p = li?.querySelector('div > p')
       return {
@@ -1316,14 +1281,14 @@ test.describe('Notes 小记', () => {
 
   test('斜杠命令「正文」就地把这行标题洗回段落', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('# 改回正文')
     await expect(pm.locator('h1')).toHaveText('改回正文')
     await page.keyboard.type('/')
     await page.locator('.slash-item', { hasText: '正文' }).first().click()
     const sum = await page.evaluate(() => {
-      const root = document.querySelector('.composer .ProseMirror')!
+      const root = document.querySelector('[role="region"][aria-label="新建笔记"] .ProseMirror')!
       return {
         tag: root.children[0]?.tagName ?? null,
         text: root.children[0]?.textContent ?? '',
@@ -1337,14 +1302,14 @@ test.describe('Notes 小记', () => {
 
   test('斜杠命令「正文」把任务项提出列表，行内加粗不丢', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('[] **重点**')
     await expect(pm.locator('li')).toHaveCount(1)
     await page.keyboard.type('/')
     await page.locator('.slash-item', { hasText: '正文' }).first().click()
     const sum = await page.evaluate(() => {
-      const root = document.querySelector('.composer .ProseMirror')!
+      const root = document.querySelector('[role="region"][aria-label="新建笔记"] .ProseMirror')!
       const line = Array.from(root.children).find((c) => c.textContent?.includes('重点'))
       return {
         tag: line?.tagName ?? null,
@@ -1358,12 +1323,12 @@ test.describe('Notes 小记', () => {
 
   test('空任务项的正文撑满行宽，光标有行盒可落', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('/')
     await page.locator('.slash-item', { hasText: '任务列表' }).first().click()
     const w = await page.evaluate(() => {
-      const li = document.querySelector('.composer .ProseMirror li')!
+      const li = document.querySelector('[role="region"][aria-label="新建笔记"] .ProseMirror li')!
       return Math.round(li.querySelector('div > p')!.getBoundingClientRect().width)
     })
     // 正文 div 是弹性项，不撑开就按内容缩成 0 宽，空条目里看不见光标
@@ -1372,11 +1337,11 @@ test.describe('Notes 小记', () => {
 
   test('任务项勾选框与正文在同一视觉行', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('[] 第一项')
     const diff = await page.evaluate(() => {
-      const li = document.querySelector('.composer .ProseMirror li')!
+      const li = document.querySelector('[role="region"][aria-label="新建笔记"] .ProseMirror li')!
       const box = li.querySelector('input')!.getBoundingClientRect()
       const text = li.querySelector('div p')!.getBoundingClientRect()
       return Math.abs(text.top + text.height / 2 - (box.top + box.height / 2))
@@ -1387,17 +1352,17 @@ test.describe('Notes 小记', () => {
 
   test('勾完任务项光标留在这一条，打字不跑到下一行', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('[] 第一项')
-    await page.locator('.composer .ProseMirror input[type=checkbox]').first().click()
+    await page.locator('[role="region"][aria-label="新建笔记"] .ProseMirror input[type=checkbox]').first().click()
     await page.keyboard.type('ABC')
     await expect(pm.locator('li p').first()).toHaveText('第一项ABC')
   })
 
   test('Markdown：待办前缀把当前行变成任务项', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('[] 买牛奶')
     await expect(pm.locator('ul[data-type="taskList"] li p').first()).toHaveText('买牛奶')
@@ -1406,7 +1371,7 @@ test.describe('Notes 小记', () => {
 
   test('键盘快捷键：在光标处起一段行内代码', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('跑 ')
     await page.keyboard.press('Control+e')
@@ -1420,26 +1385,26 @@ test.describe('Notes 小记', () => {
       const data = new DataTransfer()
       data.setData('text/plain', plain)
       data.setData('text/html', html)
-      document.querySelector('.composer .ProseMirror')!
+      document.querySelector('[role="region"][aria-label="新建笔记"] .ProseMirror')!
         .dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
     }, [plain, html])
   }
 
   /** 按文档位置划选区：浮动条要的是真选区，不是 DOM 上的 range */
   function selectRange(page: Page, from: number, to: number) {
-    return page.locator('.composer .ProseMirror').evaluate((el, range) => {
+    return page.locator('[role="region"][aria-label="新建笔记"] .ProseMirror').evaluate((el, range) => {
       ;(el as HTMLElement & { editor: Editor }).editor.commands.setTextSelection(range)
     }, { from, to })
   }
 
   test('粘贴带链接的文字：地址留在正文里，发布后也还在', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await pasteHtml(page, '看 GitLab 标题', '<p>看 <a href="https://gitlab.test/x">GitLab 标题</a></p>')
     await expect(pm.locator('a')).toHaveAttribute('href', 'https://gitlab.test/x')
 
-    await page.locator('.composer button.btn-primary').click()
+    await page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '保存笔记', exact: true }).click()
     const stored = (await e2e.snapshot(page)).notes
       .find((n: any) => n.content_html.includes('GitLab 标题'))?.content_html
     expect(stored).toContain('href="https://gitlab.test/x"')
@@ -1447,7 +1412,7 @@ test.describe('Notes 小记', () => {
 
   test('粘贴网页链接先保留网址，再由提示转换为标题', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     const url = 'https://gitlab.test/rtcsdk/cpp-sdk/-/merge_requests/1108'
     const title = 'fix: forward AI hotword result callbacks (!1108) · GitLab'
     await pm.click()
@@ -1472,7 +1437,7 @@ test.describe('Notes 小记', () => {
 
   test('粘贴纯网址不弹转换提示，仍保留可点击链接', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     const url = 'https://gitlab.test/x'
     await pm.click()
     await pasteHtml(page, url, '')
@@ -1483,7 +1448,7 @@ test.describe('Notes 小记', () => {
 
   test('选中文字时粘贴网址，以网址替换选区', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     const url = 'https://gitlab.test/x'
     await pm.fill('待替换')
     await selectRange(page, 1, 4)
@@ -1497,7 +1462,7 @@ test.describe('Notes 小记', () => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     const url = 'https://gitlab.test/x'
     await pm.click()
     await pasteHtml(page, url, `<a href="${url}">GitLab 标题</a>`)
@@ -1513,7 +1478,7 @@ test.describe('Notes 小记', () => {
 
   test('粘进去的裸地址自动成链', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await page.keyboard.type('看 https://a.test/x ')
     await expect(pm.locator('a')).toHaveAttribute('href', 'https://a.test/x')
@@ -1525,7 +1490,8 @@ test.describe('Notes 小记', () => {
         { title: '', content_html: '<p>抬头一句</p><p>看 <a href="https://gitlab.test/x">GitLab 标题</a> 收尾</p>' },
       ],
     }, '/notes')
-    const link = page.locator('.memo-body a').first()
+    await page.locator('.memo').first().press('Enter')
+    const link = page.locator('.fs-view a').first()
     await expect(link).toHaveText('GitLab 标题')
     await link.click()
     // openExternal 先动态 import plugin-shell，落账比点击晚一拍
@@ -1539,7 +1505,7 @@ test.describe('Notes 小记', () => {
 
   test('选中浮动条：加链接、裸域名补协议、再移除', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     const bar = page.locator('.fmt-bar')
     await pm.click()
     await pm.fill('链接目标')
@@ -1563,7 +1529,7 @@ test.describe('Notes 小记', () => {
 
   test('选中浮动条：行内码落在选区上，代码块里不浮出', async ({ page }) => {
     await gotoNotes(page)
-    const pm = page.locator('.composer .ProseMirror')
+    const pm = (await openNoteDraft(page)).locator('.ProseMirror')
     await pm.click()
     await pm.fill('跑 npm test')
     await selectRange(page, 3, 11)
@@ -1582,53 +1548,32 @@ test.describe('Notes 小记', () => {
     await expect(page.locator('.fmt-bar')).toHaveCount(0)
   })
 
-  test('卡 meta 行的标签胶囊：点开筛选、再点取消', async ({ page }) => {
+  test('预览标签可用于筛选，左栏可以清除', async ({ page }) => {
     await gotoNotes(page)
-    const pill = page.locator('.memo .tag-pill').first()
-    await expect(pill).toHaveText('#产品')
-    await expect(page.locator('.memo .tag-inline')).toHaveCount(0)
-    await expect(memo(page, '第二条小记').locator('.memo-title')).toHaveCount(0)
-    await pill.click()
-    await expect(page.locator('.titlebar-count')).toHaveText('1 / 3 条')
-    await expect(pill).toHaveClass(/on/)
-    await pill.click()
-    await expect(page.locator('.titlebar-count')).toHaveText('3 条')
+    const row = memo(page, '第二条小记')
+    await expect(row.locator('.note-row-meta')).toContainText('#产品')
+    await row.press('Enter')
+    await page.getByRole('button', { name: '按 #产品 筛选' }).click()
+    await expect(page.locator('.memo')).toHaveCount(1)
+    await page.locator('.note-list-filters').getByRole('button', { name: '清除' }).click()
+    await expect(page.locator('.memo')).toHaveCount(3)
   })
 
-  test('收起侧栏只改容器宽度，卡片的整行截断要跟着重算', async ({ page }) => {
-    // 侧栏折叠不动 window 尺寸，resize 事件一声不响：
-    // 旧的截断值原样留着，在新宽度下不再落在块边界上，最后一行就被切掉半截。
-    await page.setViewportSize({ width: 900, height: 860 })
-    // 两段各三十二字：窄列（侧栏展开）首段两行装不进预算，宽列（侧栏收起）两段各一行正好 56px 装得下
-    const para = '这是一段用来测试截断重算的中文内容字数固定为三十二个左右不要多也不要少'.slice(0, 32)
-    await bootUnlocked(page, {
-      notes: [{ title: '', content_html: `<p>${para}</p><p>${para}</p>` }],
-    }, '/notes')
-    await expect(page.locator('.notes-page')).toBeVisible()
+  test('窗口变宽后小记摘要可显示更多内容，全文始终可读', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 860 })
+    const paragraph = '这是一段用来测试摘要在窗口变宽后显示更多内容的文字'
+    await bootUnlocked(page, { notes: [{ title: '', content_html: `<p>${paragraph}</p>` }] }, '/notes')
 
-    const body = page.locator('.memo-body').first()
-    const snap = async () => body.evaluate((b: HTMLElement) => {
-      const top = b.getBoundingClientRect().top
-      return {
-        w: Math.round(b.getBoundingClientRect().width),
-        scroll: b.scrollHeight,
-        client: b.clientHeight,
-        inline: b.style.maxHeight,
-        bottoms: Array.from(b.children).map(k => Math.round(k.getBoundingClientRect().bottom - top)),
-      }
-    })
+    const card = page.locator('.memo').first()
+    const summary = card.locator('.note-row-excerpt')
+    await expect(summary).toHaveCSS('text-overflow', 'ellipsis')
+    await page.evaluate(() => document.fonts.ready)
+    const isClipped = () => summary.evaluate(el => el.scrollWidth > el.clientWidth)
+    await expect.poll(isClipped).toBe(true)
 
-    const open = await snap()
-    expect(open.inline).not.toBe('') // 前提：窄列时确实被截断，否则这条用例是空跑
-
-    await page.locator('.sidebar-toggle').click()
-    await expect.poll(async () => (await snap()).w).toBeGreaterThan(open.w + 40)
-
-    // 重算后：装得下就整块显示（旧值残留会吃掉一整段），装不下也必须收在块边界上，不能停在半行
-    const shut = await snap()
-    expect(shut.scroll).toBeLessThanOrEqual(72)
-    expect(shut.inline).toBe('')
-    expect(shut.client).toBe(shut.scroll)
-    expect(shut.bottoms).toContain(shut.client)
+    await page.setViewportSize({ width: 1360, height: 860 })
+    await expect.poll(() => summary.evaluate(el => el.clientWidth)).toBeGreaterThan(210)
+    await card.press('Enter')
+    await expect(page.getByRole('region', { name: '预览笔记' })).toContainText(paragraph)
   })
 })

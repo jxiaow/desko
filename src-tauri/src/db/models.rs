@@ -141,6 +141,8 @@ pub struct FileShortcut {
     pub name: String,
     pub path: String,
     pub shortcut_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
     pub created_at: i64,
 }
 
@@ -149,6 +151,8 @@ pub struct CreateFileShortcutInput {
     pub name: String,
     pub path: String,
     pub shortcut_type: String,
+    #[serde(default)]
+    pub notes: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

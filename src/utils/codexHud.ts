@@ -19,6 +19,7 @@ export interface CodexHudState {
   primary: CodexHudWindow | null
   secondary: CodexHudWindow | null
   placeholder: string | null
+  locked?: boolean
   severe: boolean
   stale: boolean
   placeholderAlert: boolean
@@ -50,7 +51,7 @@ export function isHudSkin(value: string): value is CodexHudSkin {
 /** 招牌动作：sprite 里每个动作一组 keyframes，触发方只认这些 id。 */
 export type CodexHudMove =
   | 'bow' | 'fold' | 'flap' | 'stretch' | 'tangle' | 'tuck'
-  | 'hop' | 'waddle' | 'peek' | 'doze'
+  | 'hop' | 'waddle' | 'peek' | 'doze' | 'bounce' | 'wiggle' | 'spin'
 
 /** 时长只在这一处定义：CSS 的 `--mv-dur` 和收尾定时器同源，不会漂拍。 */
 export const HUD_MOVE_MS: Record<CodexHudMove, number> = {
@@ -64,6 +65,9 @@ export const HUD_MOVE_MS: Record<CodexHudMove, number> = {
   waddle: 1800,
   peek: 1600,
   doze: 3200,
+  bounce: 420,
+  wiggle: 450,
+  spin: 500,
 }
 
 /** 生活场景池：按顺序轮转，点角色推进一步，不掷骰子。 */
@@ -209,6 +213,7 @@ export function formatHudCost(value: number | null | undefined): string {
 
 export function hudAriaLabel(state: CodexHudState): string {
   const parts: string[] = []
+  if (state.locked && state.placeholder !== '应用已锁定') parts.push('应用已锁定')
   if (state.primary) {
     const primary = state.primary.unlimited ? '不限额' : `${state.primary.percentage}%`
     parts.push(`${hudWindowAria(state.primary.label)} ${primary}`)

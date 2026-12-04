@@ -25,4 +25,10 @@ describe('sanitizeNoteHtml', () => {
     expect(sanitizeNoteHtml('<img src="attachments/%2e%2e%2fsecret.png"><img src="attachments/safe.png">'))
       .toBe('<img src="attachments/safe.png">')
   })
+
+  it('keeps Web attachment images with a single encoded filename', () => {
+    const valid = '<img src="/api/attachments/fixture%20%23image.png">'
+    const invalid = ['/api/attachments/%2E', '/api/attachments/a%2Fb.png', '/api/attachments/a%5Cb.png', '/api/attachments/broken%.png']
+    expect(sanitizeNoteHtml(valid + invalid.map(src => `<img src="${src}">`).join(''))).toBe(valid)
+  })
 })

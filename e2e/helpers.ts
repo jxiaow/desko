@@ -1,6 +1,8 @@
 import type { Page, Locator } from '@playwright/test'
 import type { E2EConfig } from './mocks/backend'
 
+const appInitScripts = new WeakMap<Page, { dispose(): Promise<void> }>()
+
 export const E2E_PASSWORD = 'e2e-master-123'
 
 /** 安装 mock 配置并打开应用（每个 test 独立页面，backend 随页面新建） */
@@ -8,12 +10,14 @@ export async function startApp(
   page: Page,
   opts: { config?: E2EConfig; path?: string } = {},
 ): Promise<void> {
-  await page.addInitScript(
+  await appInitScripts.get(page)?.dispose()
+  const initScript = await page.addInitScript(
     (config) => {
       ;(window as any).__E2E_CONFIG__ = config
     },
     opts.config ?? {},
   )
+  appInitScripts.set(page, initScript)
   await page.goto(opts.path ?? '/', { waitUntil: 'domcontentloaded' })
 }
 
@@ -77,17 +81,24 @@ export function tipButton(scope: Page | Locator, text: string): Locator {
   return scope.locator(`button[title="${text}"], button[data-tip="${text}"]`)
 }
 
+export async function openNoteDraft(page: Page): Promise<Locator> {
+  await page.locator('.notes-stage-tools').getByRole('button', { name: '新建笔记', exact: true }).click()
+  return page.getByRole('region', { name: '新建笔记', exact: true })
+}
+
+export async function openNoteEditor(card: Locator): Promise<Locator> {
+  await card.press('Enter')
+  const preview = card.page().getByRole('region', { name: '预览笔记', exact: true })
+  await preview.getByRole('button', { name: '编辑', exact: true }).click()
+  return card.page().getByRole('region', { name: '编辑笔记', exact: true })
+}
+
 /** 卡片即摘要：点正文/Enter 进阅读层，眼睛钮已退役（docs/design/notes/09-slip-stream.md） */
 export async function openNoteRead(card: Locator): Promise<void> {
   await card.press('Enter')
-}
-
-/** 卡片动作收进 ⋯ 菜单：先悬停露出入口，再按菜单项文字点 */
-export async function openCardMenu(page: Page, name: string): Promise<Locator> {
-  const card = page.locator(cardByName(name))
-  await card.hover()
-  await tipButton(card, '更多操作').first().click()
-  return page.locator('.popover .pop-item')
+  const preview = card.page().getByRole('region', { name: '预览笔记', exact: true })
+  await expect(preview).toBeVisible()
+  await preview.getByRole('button', { name: '全屏', exact: true }).click()
 }
 
 export async function hoverCard(page: Page, name: string): Promise<void> {
@@ -99,12 +110,12 @@ export async function hoverCard(page: Page, name: string): Promise<void> {
 const SETTINGS_TAB = {
   profiles: '档案',
   modules: '模块',
-  notes: '小记',
+  notes: '笔记',
   files: '文件快捷',
   fileshare: '局域网传输',
   codex: 'Codex',
   appearance: '外观',
-  backup: '数据与备份',
+  backup: '备份与恢复',
   security: '安全',
   about: '关于',
 } as const

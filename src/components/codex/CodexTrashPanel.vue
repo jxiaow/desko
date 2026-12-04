@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import type { CodexRecycledAccount, CodexTrashedSessionRecord } from '../../services/api/codex'
 import { errText } from '../../services/api/backup'
 import {
@@ -153,14 +153,36 @@ function projectName(s: CodexTrashedSessionRecord): string {
   const seg = s.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
   return seg.length ? seg[seg.length - 1] : '工作目录未知'
 }
+
+type TrashFilter = 'all' | 'accounts' | 'sessions'
+const filter = ref<TrashFilter>('all')
+
+watch([() => recycledAccounts.value.length, () => trashSessions.value.length], ([accLen, sessLen]) => {
+  if (filter.value === 'accounts' && !accLen) filter.value = 'all'
+  if (filter.value === 'sessions' && !sessLen) filter.value = 'all'
+})
+
+const showAccounts = computed(() => recycledAccounts.value.length > 0 && (filter.value === 'all' || filter.value === 'accounts'))
+const showSessions = computed(() => trashSessions.value.length > 0 && (filter.value === 'all' || filter.value === 'sessions'))
+const visibleRows = computed(() => [
+  ...(showAccounts.value ? recycledAccounts.value.map(record => ({
+    kind: 'account' as const, record, key: `account:${record.id}`, deletedAt: record.deleted_at ?? 0,
+  })) : []),
+  ...(showSessions.value ? trashSessions.value.map(record => ({
+    kind: 'session' as const, record, key: `session:${record.sessionId}`, deletedAt: record.deletedAt ?? 0,
+  })) : []),
+].sort((a, b) => b.deletedAt - a.deletedAt))
 </script>
 
 <template>
   <div class="thr-view" :aria-busy="trashBusy || recycledBusy">
-    <div v-if="scanning" class="rcard-list" aria-hidden="true">
-      <div class="rcard thr-sk" v-for="n in 2" :key="n">
+    <div v-if="scanning" class="thr-list" aria-hidden="true">
+      <div class="thr-sk" v-for="n in 3" :key="n">
+        <div class="thr-sk-main">
+          <span class="skeleton-line w40"></span>
+          <span class="skeleton-line w24"></span>
+        </div>
         <span class="skeleton-block"></span>
-        <span class="skeleton-line w40"></span>
       </div>
     </div>
 
@@ -178,168 +200,249 @@ function projectName(s: CodexTrashedSessionRecord): string {
     </div>
 
     <template v-else>
-      <section v-if="recycledAccounts.length" class="thr-sec">
-        <div class="thr-sec-head">
-          <span class="thr-sec-title">账号</span>
-          <span class="thr-sec-num mono-ish">{{ recycledAccounts.length }}</span>
+      <div class="thr-toolbar">
+        <div class="thr-tabs seg" role="tablist" aria-label="回收站分类">
           <button
-            class="action-btn danger thr-sec-act"
             type="button"
-            :disabled="!!busyId"
-            @click="askEmptyRecycled()"
+            role="tab"
+            class="thr-tab"
+            :class="{ active: filter === 'all' }"
+            :aria-selected="filter === 'all'"
+            @click="filter = 'all'"
           >
-            <AppIcon name="trash" :size="12" />清空
+            全部 <span class="thr-tab-count">{{ rows }}</span>
+          </button>
+          <button
+            :disabled="!recycledAccounts.length"
+            type="button"
+            role="tab"
+            class="thr-tab"
+            :class="{ active: filter === 'accounts' }"
+            :aria-selected="filter === 'accounts'"
+            @click="filter = 'accounts'"
+          >
+            账号 <span class="thr-tab-count">{{ recycledAccounts.length }}</span>
+          </button>
+          <button
+            :disabled="!trashSessions.length"
+            type="button"
+            role="tab"
+            class="thr-tab"
+            :class="{ active: filter === 'sessions' }"
+            :aria-selected="filter === 'sessions'"
+            @click="filter = 'sessions'"
+          >
+            会话 <span class="thr-tab-count">{{ trashSessions.length }}</span>
           </button>
         </div>
-        <div class="rcard-list">
-          <div v-for="r in recycledAccounts" :key="r.id" class="rcard thr-row" :data-rid="r.id">
-            <span class="thr-l1">
-              <span class="thr-title" :title="r.email">{{ accLabel(r) }}</span>
-              <span class="badge off">{{ r.plan_type?.trim() || '档位未知' }}</span>
-            </span>
-            <span class="thr-l2">
-              <span>{{ whenText(r.deleted_at) }} 删除</span>
-              <!-- 没名字的留底标题就是邮箱，第二行再摆一遍是复读 -->
-              <span v-if="r.account_name?.trim()" class="thr-sub" :title="r.account_id">{{ r.email }}</span>
-            </span>
-            <span class="thr-acts">
-              <button
-                class="action-btn"
-                type="button"
-                :disabled="!!busyId"
-                @click="askRestoreAccount(r)"
-              >
-                <AppIcon name="undo" :size="13" />恢复
-              </button>
-              <button
-                class="action-btn danger"
-                type="button"
-                :disabled="!!busyId"
-                @click="askDeleteAccount(r)"
-              >
-                <AppIcon name="trash" :size="13" />彻底删除
-              </button>
-            </span>
-          </div>
+        <div class="thr-clear-actions">
+          <button v-if="showAccounts" class="thr-empty-btn" type="button" :disabled="!!busyId"
+            aria-label="清空已删除账号" @click="askEmptyRecycled">清空账号</button>
+          <button v-if="showSessions" class="thr-empty-btn danger" type="button" :disabled="!!busyId"
+            aria-label="清空已删除会话" @click="askEmptyTrash">清空会话</button>
         </div>
-      </section>
+      </div>
 
-      <section v-if="trashSessions.length" class="thr-sec">
-        <div class="thr-sec-head">
-          <span class="thr-sec-title">会话</span>
-          <span class="thr-sec-num mono-ish">{{ trashSessions.length }}</span>
-          <button
-            class="action-btn danger thr-sec-act"
-            type="button"
-            :disabled="!!busyId"
-            @click="askEmptyTrash()"
-          >
-            <AppIcon name="trash" :size="12" />清空
-          </button>
-        </div>
-        <div class="rcard-list">
-          <div v-for="s in trashSessions" :key="s.sessionId" class="rcard thr-row" :data-sid="s.sessionId">
-            <span class="thr-l1">
-              <span class="thr-title" :title="s.title.trim() || s.sessionId">{{ labelOf(s) }}</span>
-              <span class="badge off">{{ projectName(s) }}</span>
-            </span>
-            <span class="thr-l2">
-              <span>{{ whenText(s.deletedAt) }} 删除</span>
-              <span class="mono-ish">{{ sizeText(s.sizeBytes) }}</span>
-            </span>
-            <span class="thr-acts">
-              <button
-                class="action-btn"
-                type="button"
-                :disabled="!!busyId"
-                @click="askRestore(s)"
-              >
-                <AppIcon name="undo" :size="13" />恢复
+      <div class="rcard thr-list">
+        <template v-for="row in visibleRows" :key="row.key">
+          <div v-if="row.kind === 'account'" class="thr-row" :data-rid="row.record.id">
+            <div class="thr-main">
+              <div class="thr-head">
+                <span class="thr-title" :title="row.record.email">{{ accLabel(row.record) }}</span>
+                <span class="badge chip off">账号 · {{ row.record.plan_type?.trim() || '档位未知' }}</span>
+              </div>
+              <div class="thr-meta">
+                <span>{{ whenText(row.record.deleted_at) }} 删除</span>
+                <template v-if="row.record.account_name?.trim()">
+                  <span class="thr-dot" aria-hidden="true">·</span>
+                  <span class="thr-sub" :title="row.record.account_id">{{ row.record.email }}</span>
+                </template>
+              </div>
+            </div>
+            <div class="thr-acts">
+              <button class="action-btn" type="button" :disabled="!!busyId" @click="askRestoreAccount(row.record)">
+                <AppIcon name="undo" :size="13" /><span>恢复</span>
               </button>
-              <button
-                class="action-btn danger"
-                type="button"
-                :disabled="!!busyId"
-                @click="askDelete(s)"
-              >
-                <AppIcon name="trash" :size="13" />彻底删除
+              <button class="thr-del-btn" type="button" title="彻底删除" :aria-label="`彻底删除账号 ${accLabel(row.record)}`"
+                :disabled="!!busyId" @click="askDeleteAccount(row.record)">
+                <AppIcon name="trash" :size="14" />
               </button>
-            </span>
+            </div>
           </div>
-        </div>
-      </section>
-
+          <div v-else class="thr-row" :data-sid="row.record.sessionId">
+            <div class="thr-main">
+              <div class="thr-head">
+                <span class="thr-title" :title="row.record.title.trim() || row.record.sessionId">{{ labelOf(row.record) }}</span>
+                <span class="badge chip off">会话 · {{ projectName(row.record) }}</span>
+              </div>
+              <div class="thr-meta">
+                <span>{{ whenText(row.record.deletedAt) }} 删除</span>
+                <span class="thr-dot" aria-hidden="true">·</span>
+                <span class="mono-ish">{{ sizeText(row.record.sizeBytes) }}</span>
+              </div>
+            </div>
+            <div class="thr-acts">
+              <button class="action-btn" type="button" :disabled="!!busyId" @click="askRestore(row.record)">
+                <AppIcon name="undo" :size="13" /><span>恢复</span>
+              </button>
+              <button
+                class="thr-del-btn"
+                type="button"
+                title="彻底删除"
+                :aria-label="`彻底删除会话 ${labelOf(row.record)}`"
+                :disabled="!!busyId"
+                @click="askDelete(row.record)"
+              >
+                <AppIcon name="trash" :size="14" />
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.thr-sk {
+.thr-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.thr-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 64px;
-  padding: 0 14px;
-  animation: skeleton-pulse 1.5s ease-in-out infinite;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
-/* 两段留底住在同一档里：小标题一行 + 细线分行的行卡，不做卡中卡 */
-.thr-sec + .thr-sec {
-  margin-top: var(--space-4);
-}
-.thr-sec-head {
-  display: flex;
+.thr-tabs {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0 2px var(--space-2);
-  border-bottom: 1px solid var(--border);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-sunken, var(--fill));
+  border: 1px solid var(--border-subtle);
 }
-.thr-sec-title {
-  font-size: var(--text-sm);
-  font-weight: 600;
+.thr-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
-.thr-sec-num {
-  font-size: var(--text-xs);
+.thr-tab:hover {
+  color: var(--text);
+}
+.thr-tab.active {
+  background: var(--bg-card);
+  color: var(--text);
+  box-shadow: var(--sidebar-active-shadow);
+}
+.thr-tab-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-faint);
 }
-.thr-sec-act {
-  margin-left: auto;
+.thr-tab.active .thr-tab-count {
+  color: var(--text-muted);
 }
+.thr-empty-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+.thr-empty-btn:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+.thr-empty-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.thr-list {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  box-shadow: var(--rim);
+  overflow: hidden;
+}
+.thr-clear-actions { display: flex; gap: 6px; margin-inline-start: auto; }
+.thr-tab, .thr-empty-btn, .thr-head .chip { white-space: nowrap; flex-shrink: 0; }
+.thr-tab:disabled { opacity: .55; cursor: default; }
+.thr-empty-btn { height: 26px; border-color: var(--border); color: var(--text-2); }
+.thr-empty-btn.danger { color: var(--danger); background: var(--danger-bg); }
 .thr-row {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 64px;
-  padding: 0 14px;
+  gap: 16px;
+  min-height: 46px;
+  padding: 7px 16px;
+  transition: background-color 140ms ease;
 }
-.thr-l1 {
+.thr-row + .thr-row {
+  border-top: 1px solid var(--border-subtle);
+}
+.thr-row:hover {
+  background: var(--bg-hover, var(--hover));
+}
+.thr-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.thr-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
+  gap: 8px;
   min-width: 0;
 }
 .thr-title {
   min-width: 0;
-  font-size: var(--text-base);
+  font-size: 14px;
   font-weight: 500;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 时间与体积住在第二行，动作钉在右侧：一行的三件事不能抢同一段宽度 */
-.thr-l2 {
+.thr-meta {
   display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 2px;
-  font-size: var(--text-xs);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
   color: var(--text-muted);
-  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.thr-dot {
+  color: var(--text-faint);
 }
 .thr-sub {
-  max-width: 220px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -347,12 +450,70 @@ function projectName(s: CodexTrashedSessionRecord): string {
 }
 .thr-acts {
   display: flex;
+  align-items: center;
   flex-shrink: 0;
-  gap: var(--space-2);
+  gap: 6px;
+}
+.thr-del-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+.thr-del-btn:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+}
+.thr-del-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.thr-sk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 46px;
+  padding: 7px 16px;
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+}
+.thr-sk + .thr-sk {
+  border-top: 1px solid var(--border-subtle);
+}
+.thr-sk-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.w24 {
+  width: 24%;
 }
 .mono-ish {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: normal;
+}
+@media (max-width: 600px) {
+  .thr-row {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .thr-main {
+    flex-basis: 100%;
+  }
+  .thr-acts {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 </style>

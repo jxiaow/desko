@@ -20,6 +20,18 @@ describe('更换密钥确认的生命周期', () => {
     vi.resetAllMocks()
   })
 
+  it('编辑资料后可用 Esc 取消，关闭时不写入资料', async () => {
+    const wrapper = mount(CodexEditDialog, { props: { account } })
+    try {
+      await wrapper.get('#cx-name').setValue('修改后的名称')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      expect(wrapper.emitted('close')).toHaveLength(1)
+      expect(codexApi.setName).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('确认前锁定卸载弹窗，即使旧确认回调被调用也不能写凭据', async () => {
     const wrapper = mount(CodexEditDialog, { props: { account } })
     await wrapper.get('#cx-newkey').setValue('sk-synthetic')

@@ -107,7 +107,17 @@ export async function webApp(page: Page, config: E2EConfig = {}, initialPath = '
 }
 
 export async function selectModule(page: Page, name: string) {
-  const toggle = page.getByRole('button', { name: '打开模块导航', exact: true })
-  if (await toggle.isVisible()) await toggle.click()
+  const tabbar = page.getByRole('navigation', { name: '底部导航' })
+  if (await tabbar.isVisible()) {
+    const direct = tabbar.getByRole('link', { name: name === '网址收藏' ? '收藏' : name, exact: true })
+    if (await direct.count()) {
+      await direct.click()
+      return
+    }
+    await tabbar.getByRole('button', { name: '更多', exact: true }).click()
+  } else {
+    const toggle = page.getByRole('button', { name: '打开模块导航', exact: true })
+    if (await toggle.isVisible()) await toggle.click()
+  }
   await page.getByRole('navigation', { name: '模块导航' }).getByRole('link', { name, exact: true }).click()
 }

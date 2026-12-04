@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import type { Editor } from '@tiptap/core'
-import { bootUnlocked, tipButton } from '../helpers'
+import { bootUnlocked, openNoteDraft, openNoteEditor } from '../helpers'
 
 const task = (text: string) => `<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><div><p>${text}</p></div></li></ul>`
 const commits = [['，', 0], ['新内容，', 0], ['新内容，', 1], ['新内容，', 3], ['”', 0], ['）', 0], ['…', 0]] as const
@@ -9,14 +9,9 @@ const taskLines = [['甲乙', 1], ['甲乙', 2], ['', 0], ['<strong>甲乙</stro
 for (const variant of ['composer', 'card', 'full'] as const) {
   test(`Todo 中文标点：${variant} 在行中、行尾、空项和粗体中支持标点及候选词合并提交`, async ({ page }) => {
     await bootUnlocked(page, { notes: [{ content_html: '<p>待编辑的小记</p>' }] }, '/notes')
-    if (variant === 'card') {
-      await page.locator('.memo').hover()
-      await page.locator('.memo-edit').click()
-    } else {
-      await page.locator('.composer .ProseMirror').click()
-      if (variant === 'full') await tipButton(page.locator('.composer'), '全屏书写').click()
-    }
-    const pm = page.locator(variant === 'composer' ? '.composer .ProseMirror' : variant === 'card' ? '.memo.editing .ProseMirror' : '.fs .ProseMirror')
+    const canvas = variant === 'card' ? await openNoteEditor(page.locator('.memo')) : await openNoteDraft(page)
+    if (variant === 'full') await canvas.getByRole('button', { name: '全屏', exact: true }).click()
+    const pm = (variant === 'full' ? page.getByRole('dialog', { name: '新建笔记' }) : canvas).locator('.ProseMirror')
     await pm.click()
     await expect(pm).toBeFocused()
     for (const [inputText, caretOffset] of commits) for (const composition of ['none', 'end-before-flush', 'end-after-flush']) for (const [text, offset] of taskLines) {

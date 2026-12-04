@@ -14,8 +14,7 @@ import {
   type CodexHudState,
 } from '../../../utils/codexHud'
 
-const { onMoved, startDragging, setPosition, invokeMock, movedHandler, reduce } = vi.hoisted(() => ({
-  onMoved: vi.fn(),
+const { startDragging, setPosition, invokeMock, movedHandler, reduce } = vi.hoisted(() => ({
   startDragging: vi.fn(),
   setPosition: vi.fn(),
   invokeMock: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -25,7 +24,7 @@ const { onMoved, startDragging, setPosition, invokeMock, movedHandler, reduce } 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(), emitTo: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }))
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({ onMoved, startDragging, setPosition }),
+  getCurrentWindow: () => ({ startDragging, setPosition }),
 }))
 // jsdom 没有 matchMedia，而挂件开机第一件事就是读降低动效那一档
 vi.stubGlobal('matchMedia', (query: string) => ({
@@ -70,13 +69,13 @@ let wrapper: VueWrapper | undefined
 
 function expandedCalls(): boolean[] {
   return invokeMock.mock.calls
-    .filter(([cmd]) => cmd === 'desko_hud_set_expanded')
+    .filter(([cmd, args]) => cmd === 'desko_hud_set_expanded' && !args?.preview)
     .map(([, args]) => args?.expanded as boolean)
 }
 
 function push(payload: CodexHudEventPayload): void {
   // 一次测例里可能挂载两次（先未亮相、再亮相），旧实例的注册还在数组里
-  const calls = vi.mocked(listen).mock.calls
+  const calls = vi.mocked(listen).mock.calls.filter(([name]) => name === 'codex-hud:state')
   const handler = calls[calls.length - 1][1] as (event: { payload: CodexHudEventPayload }) => void
   handler({ payload })
 }
@@ -188,12 +187,13 @@ beforeEach(() => {
   invokeMock.mockResolvedValue(undefined)
   startDragging.mockResolvedValue(undefined)
   setPosition.mockResolvedValue(undefined)
-  vi.mocked(listen).mockResolvedValue(off)
-  vi.mocked(emitTo).mockResolvedValue()
-  onMoved.mockImplementation((handler: (arg: { payload: { x: number; y: number } }) => void) => {
-    movedHandler.current = handler
-    return Promise.resolve(off)
+  vi.mocked(listen).mockImplementation(async (name, handler) => {
+    if (name === 'codex-hud:drag-moved') {
+      movedHandler.current = handler as typeof movedHandler.current
+    }
+    return off
   })
+  vi.mocked(emitTo).mockResolvedValue()
 })
 
 afterEach(() => {
@@ -222,9 +222,60 @@ describe('挂件展开手势', () => {
     expect(expandedCalls()).toEqual([true])
     expect(wrapper.find('.tag').exists()).toBe(true)
     leaveWindow(wrapper)
-    await advance(0)
+    await advance(80)
     expect(expandedCalls()).toEqual([true, false])
     expect(wrapper.find('.tag').exists()).toBe(false)
+  })
+
+  it('先等原生窗口展开，重排期间短暂离开又进入不会导致面板闪烁', async () => {
+    wrapper = await mountApp()
+    const hudStyle = wrapper.get<HTMLElement>('.hud').element.style
+    let finishResize!: (offset: { x: number; y: number }) => void
+    invokeMock.mockResolvedValueOnce({ x: 132, y: 82 })
+    invokeMock.mockImplementationOnce(() => {
+      expect(wrapper?.get('.hud').classes()).toContain('hud-opening')
+      expect(wrapper?.get('.hud').classes()).toContain('hud-repositioning')
+      expect(hudStyle.getPropertyValue('--hud-open-x')).toBe('132px')
+      expect(hudStyle.getPropertyValue('--hud-open-y')).toBe('82px')
+      return new Promise<{ x: number; y: number }>((resolve) => { finishResize = resolve })
+    })
+    enterCharacter(wrapper)
+    await advance(160)
+    expect(invokeMock).toHaveBeenCalledWith('desko_hud_set_expanded', { expanded: true, preview: true })
+    expect(expandedCalls()).toEqual([true])
+    expect(wrapper.find('.tag').exists()).toBe(false)
+    leaveWindow(wrapper)
+    await advance(30)
+    await wrapper.get('.hud').trigger('pointerenter')
+    finishResize({ x: 132, y: 82 })
+    await advance(100)
+    expect(expandedCalls()).toEqual([true])
+    expect(wrapper.find('.tag').exists()).toBe(true)
+    expect(wrapper.get('.hud').classes()).not.toContain('hud-opening')
+    expect(wrapper.get('.hud').classes()).not.toContain('hud-repositioning')
+    expect(hudStyle.getPropertyValue('--hud-open-x')).toBe('132px')
+    expect(hudStyle.getPropertyValue('--hud-open-y')).toBe('82px')
+  })
+
+  it('读数按钮切换形态，底栏打开设置和隐藏挂件，点击角色触发动作', async () => {
+    wrapper = await mountApp()
+    await wrapper.get('.hud-toggle').trigger('click')
+    await advance(0)
+    expect(expandedCalls()).toEqual([true])
+    expect(wrapper.get('.hud-toggle').attributes('aria-label')).toBe('收起额度挂件')
+    const [settings, hide] = wrapper.findAll('.hud-footer button')
+    await settings.trigger('click')
+    expect(invoke).toHaveBeenCalledWith('desko_hud_open_codex', { settings: true })
+    await hide.trigger('click')
+    expect(emitTo).toHaveBeenCalledWith('main', 'codex-hud:request-close')
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.9)
+    press(wrapper, '.hud-pet-action')
+    release(wrapper, '.hud-pet-action')
+    await advance(0)
+    expect(moveClass()).toBe('mv-spin')
+    random.mockRestore()
+    await wrapper.get('.hud-toggle').trigger('click')
+    expect(expandedCalls()).toEqual([true, false])
   })
 
   it('设置固定展开后移开不收起，取消固定后恢复悬停展开', async () => {
@@ -241,7 +292,7 @@ describe('挂件展开手势', () => {
     await advance(0)
     expect(wrapper.find('.pin-mark').exists()).toBe(false)
     expect(expandedCalls()).toEqual([true, false])
-    expect(wrapper.attributes('aria-label')).toContain('悬停展开，点击角色看下一个动作')
+    expect(wrapper.attributes('aria-label')).toContain('悬停展开，点击角色互动')
   })
 
   it('重建窗口时恢复固定展开，打开 Codex 也不清除固定设置', async () => {
@@ -353,6 +404,7 @@ describe('挂件生活场景导演', () => {
     await advance(3000)
     expect(moveClass()).toBe('')
     leaveWindow(wrapper)
+    await advance(80)
     await advance(HUD_FIRST_SCENE_MS - 1)
     expect(moveClass()).toBe('')
     await advance(1)
@@ -369,6 +421,7 @@ describe('挂件生活场景导演', () => {
     await advance(HUD_SCENE_GAPS_MS[0] + HUD_FIRST_SCENE_MS)
     expect(moveClass()).toBe('')
     leaveWindow(wrapper)
+    await advance(80)
     await advance(HUD_SCENE_GAPS_MS[0])
     expect(moveClass()).toBe('mv-hop')
   })

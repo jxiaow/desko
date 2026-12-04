@@ -228,6 +228,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&show_item, &lock_item, &hud_item, &quit_item])?;
             // 勾选态是设置里那颗开关的副本，由前端 `desko_hud_set_tray` 回写
             app.manage(commands::hud::HudTrayItem(hud_item.clone()));
+            app.manage(commands::hud::HudPlacement::default());
 
             let icon = app.default_window_icon().unwrap().clone();
 
@@ -296,6 +297,7 @@ fn main() {
             let base_invoke: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
                 tauri::generate_handler![
             quit_app,
+            commands::window_material::set_window_material,
             web_access::web_access_status,
             web_access::web_access_start,
             web_access::web_access_stop,
@@ -436,6 +438,7 @@ fn main() {
             commands::file_shortcuts::create_file_shortcut,
             commands::file_shortcuts::update_file_shortcut,
             commands::file_shortcuts::delete_file_shortcut,
+            commands::file_shortcuts::reveal_file_shortcut,
             commands::file_shortcuts::open_file,
             commands::file_shortcuts::open_terminal,
             // ── Codex 账号管理与切换（命令路径 = 上游 hub，片段经 include! 归入 codex）──

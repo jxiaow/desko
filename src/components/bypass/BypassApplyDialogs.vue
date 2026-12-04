@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { ApplyOutcome, ApplyPlan, BypassTarget, RouteOverride } from '../../services/api/bypass'
+import { computed, ref } from 'vue'
+import type { ApplyOutcome, ApplyPlan, BypassTarget, PlannedRow, RouteOverride } from '../../services/api/bypass'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import AppIcon from '../shared/AppIcon.vue'
 
 const props = defineProps<{
+  pendingAction: { title: string; detail: string; entries: string[] } | null
   plan: ApplyPlan | null
   planOpen: boolean
   busyPlan: boolean
@@ -15,9 +17,17 @@ const props = defineProps<{
   allowCdn: string[]
   routeOverrides: RouteOverride[]
 }>()
-const emit = defineEmits<{ closePlan: []; closeResult: []; apply: []; cdn: [id: string]; route: [id: string, value: string]; revert: [] }>()
+const emit = defineEmits<{ cancelAction: []; confirmAction: []; closePlan: []; closeResult: []; apply: []; cdn: [id: string]; route: [id: string, value: string]; revert: [] }>()
+const planDialog = ref<HTMLElement | null>(null)
+const { trapFocus } = useDialogFocus(planDialog, { when: () => props.planOpen, initialFocus: '.plan-cancel' })
+const actionDialog = ref<HTMLElement | null>(null)
+const { trapFocus: trapActionFocus } = useDialogFocus(actionDialog, {
+  when: () => !!props.pendingAction,
+  initialFocus: '.plan-cancel',
+})
 useEscapeClose(() => emit('closePlan'), () => props.planOpen)
-useEscapeClose(() => emit('closeResult'), () => !!props.applyResult)
+useEscapeClose(() => emit('cancelAction'), () => !!props.pendingAction)
+useEscapeClose(() => emit('closeResult'), () => !!props.applyResult, { afterTarget: true })
 const isCdnRow = (id: string) => props.targets.some((t) => t.id === id && t.cdnLike)
 const cdnPinned = (id: string) => props.allowCdn.includes(id)
 const cdnAddress = (id: string) => props.targets.find((t) => t.id === id)?.address || '尚未确定'
@@ -47,27 +57,35 @@ function rowLabelOf(id: string) {
   const t = props.targets.find((x) => x.id === id)
   return t ? t.host : id
 }
+function routeDestination(row: PlannedRow) {
+  if (!row.action.startsWith('持久路由')) return ''
+  const target = props.targets.find(t => t.id === row.id)
+  return target?.kind === 'domain' && target.address ? `${target.address}/32` : ''
+}
 
 </script>
 
 <template>
     <!-- 写入确认：逐条念「要往系统里动什么」，账对得上才提权，一批共用一次 UAC -->
     <div v-if="planOpen && plan" class="dialog-overlay" @click.self="emit('closePlan')">
-      <div class="dialog" role="dialog" aria-modal="true" aria-label="配置确认">
-        <div class="dialog-header">
+      <div ref="planDialog" class="modal dialog" role="dialog" aria-modal="true" aria-label="配置确认" tabindex="-1" @keydown.tab="trapFocus">
+        <div class="modal-head dialog-header">
           <h3>确认直连配置</h3>
           <span v-if="plan.blocked" class="plan-blocked">{{ plan.blocked }} 项暂不配置</span>
           <button class="dialog-close" type="button" title="关闭" @click="emit('closePlan')">
             <AppIcon name="x" :size="16" />
           </button>
         </div>
-        <div class="dialog-body">
-          <p v-if="plan.ready" class="lead">将为 {{ plan.ready }} 个目标更新 hosts 或持久路由，其余目标保持不变。</p>
+        <div class="modal-body">
+          <p v-if="plan.ready" class="lead">以下 {{ plan.ready }} 个目标将更新 hosts 或持久路由。写入需要 Windows 管理员授权，配置后可撤销本次批次。</p>
           <p v-else class="lead">暂无可配置的目标，请处理以下问题后重试。</p>
           <p v-if="busyPlan" role="status">正在更新配置方案…</p>
-          <ul class="plan-list plan-preview">
+          <ul class="panel plan-list plan-preview">
             <li v-for="(r, i) in plan.rows" :key="`${r.id}-${i}`" :class="{ blocked: !!r.blocked }">
-              <span class="plan-host mono">{{ r.label }}</span>
+              <span class="plan-host mono">
+                {{ r.label }}
+                <small v-if="routeDestination(r)">{{ routeDestination(r) }}</small>
+              </span>
               <div class="plan-content">
                 <span class="plan-action">{{ r.blocked || r.action }}</span>
                 <label v-if="r.routeOptions?.length" class="plan-route">
@@ -85,7 +103,7 @@ function rowLabelOf(id: string) {
                     <input type="checkbox" :checked="cdnPinned(r.id)" :disabled="busyPlan" @change="emit('cdn', r.id)" />
                     <span>同意固定当前 IP（<span class="mono">{{ cdnAddress(r.id) }}</span>）</span>
                   </label>
-              <p class="plan-cdn-hint">仍需通过直连出口检查；IP 变化后需重新探测并配置。</p>
+                  <p class="plan-cdn-hint">仍需通过直连出口检查；IP 变化后需重新探测并配置。</p>
                 </div>
               </div>
             </li>
@@ -96,16 +114,12 @@ function rowLabelOf(id: string) {
             <ol>
               <li>按 <kbd>Win + R</kbd>，输入 <code>ncpa.cpl</code>，检查以太网、Wi-Fi 或所需内网 VPN 是否连接。</li>
               <li>在代理客户端将目标设为直连（DIRECT）；访问内网仍需连接对应网络或 VPN。</li>
-              <li>调整后点击「检查全部」，再打开「配置直连」。仍失败时请检查该网段的路由。</li>
+              <li>调整后点击「刷新路由」，再打开「配置直连」。仍失败时请检查该网段的路由。</li>
             </ol>
           </section>
         </div>
-        <div class="dialog-footer">
-          <div v-if="plan.ready" class="footer-hints">
-            <AppIcon name="lock" :size="12" />
-            <span>配置需要 Windows 管理员授权</span>
-          </div>
-          <button class="btn-secondary" type="button" @click="emit('closePlan')">取消</button>
+        <div class="modal-foot">
+          <button class="btn-secondary plan-cancel" type="button" @click="emit('closePlan')">取消</button>
           <button class="btn-primary" type="button" :disabled="busyPlan || plan.ready === 0" @click="emit('apply')">
             确认并配置
           </button>
@@ -113,58 +127,93 @@ function rowLabelOf(id: string) {
       </div>
     </div>
 
-    <!-- 结果弹窗只在有账要交的时候出：全成功走 toast，不拦人 -->
-    <div v-if="applyResult" class="dialog-overlay" @click.self="emit('closeResult')">
-      <div class="dialog" role="dialog" aria-modal="true" aria-label="配置结果">
-        <div class="dialog-header">
-          <h3>配置结果</h3>
-          <button class="dialog-close" type="button" title="关闭" @click="emit('closeResult')">
+    <div v-if="pendingAction" class="dialog-overlay" @click.self="emit('cancelAction')">
+      <div
+        ref="actionDialog"
+        class="modal sm bp-confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bypass-action-title"
+        tabindex="-1"
+        @keydown.tab="trapActionFocus"
+      >
+        <div class="modal-head dialog-header">
+          <h3 id="bypass-action-title">{{ pendingAction.title }}</h3>
+          <button class="dialog-close" type="button" title="关闭" @click="emit('cancelAction')">
             <AppIcon name="x" :size="16" />
           </button>
         </div>
-        <div class="dialog-body">
-          <p class="lead">
-            成功 {{ resultSummary.ok }} · 无需更改 {{ resultSummary.skip }} · 失败 {{ resultSummary.bad }}（按操作计）
-          </p>
-          <p v-if="applyResult.rolledBack" class="dialog-err">
-            <template v-if="rolledBackClean">校验失败，本次更改已撤销。</template>
-            <template v-else
-              >自动撤销未完成，系统可能保留部分更改。请重试「撤销本次配置」。原因：{{
-                applyResult.error
-              }}</template
-            >
-          </p>
-          <p v-else-if="applyResult.error" class="dialog-err">{{ applyResult.error }}</p>
-          <ul class="plan-list">
-            <li v-for="i in applyResult.items" :key="`${i.op}-${i.id}`" :class="{ blocked: !i.ok }">
-              <span class="plan-host mono">{{ rowLabelOf(i.id) }}</span>
-              <span class="plan-action">
-                {{ opLabel(i.op) }}{{ i.ok ? (i.changed ? (rolledBackClean ? ' · 已撤销' : ' · 已配置') : ' · 已存在，无需更改') : ` · ${i.error}` }}
-              </span>
+        <div class="modal-body">
+          <p class="lead">{{ pendingAction.detail }}</p>
+          <ul v-if="pendingAction.entries.length" class="panel plan-list plan-preview">
+            <li v-for="(entry, index) in pendingAction.entries" :key="index">
+              <span class="mono action-entry">{{ entry }}</span>
             </li>
           </ul>
         </div>
-        <div class="dialog-footer">
-          <div class="footer-hints">
-            <span class="kbd">Esc</span><span>关闭</span>
-          </div>
-          <button
-            v-if="rollbackBatch && rollbackBatch === applyResult.batchId"
-            class="btn-secondary"
-            type="button"
-            :disabled="busy"
-            @click="emit('revert')"
-          >
-            撤销本次配置
-          </button>
-          <button class="btn-primary" type="button" @click="emit('closeResult')">完成</button>
+        <div class="modal-foot">
+          <button class="btn-secondary plan-cancel" type="button" @click="emit('cancelAction')">取消</button>
+          <button class="btn-danger" type="button" :disabled="busy" @click="emit('confirmAction')">确定</button>
         </div>
       </div>
     </div>
 
+    <section v-if="applyResult" class="panel apply-result" aria-label="配置结果">
+      <div class="inline-head">
+        <h3>配置结果</h3>
+        <button class="dialog-close" type="button" title="关闭" @click="emit('closeResult')">
+          <AppIcon name="x" :size="16" />
+        </button>
+      </div>
+      <div class="inline-body">
+        <p class="lead">
+          成功 {{ resultSummary.ok }} · 无需更改 {{ resultSummary.skip }} · 失败 {{ resultSummary.bad }}（按操作计）
+        </p>
+        <p v-if="applyResult.rolledBack" class="dialog-err">
+          <template v-if="rolledBackClean">校验失败，本次更改已撤销。</template>
+          <template v-else
+            >自动撤销未完成，系统可能保留部分更改。请重试「撤销本次配置」。原因：{{
+              applyResult.error
+            }}</template
+          >
+        </p>
+        <p v-else-if="applyResult.error" class="dialog-err">{{ applyResult.error }}</p>
+        <ul class="plan-list">
+          <li v-for="i in applyResult.items" :key="`${i.op}-${i.id}`" :class="{ blocked: !i.ok }">
+            <span class="plan-host mono">{{ rowLabelOf(i.id) }}</span>
+            <span class="plan-action">
+              {{ opLabel(i.op) }}{{ i.ok ? (i.changed ? (rolledBackClean ? ' · 已撤销' : ' · 已配置') : ' · 已存在，无需更改') : ` · ${i.error}` }}
+            </span>
+          </li>
+        </ul>
+      </div>
+      <div class="inline-actions">
+        <div class="footer-hints">
+          <span class="kbd">Esc</span><span>关闭</span>
+        </div>
+        <button
+          v-if="rollbackBatch && rollbackBatch === applyResult.batchId"
+          class="btn-secondary"
+          type="button"
+          :disabled="busy"
+          @click="emit('revert')"
+        >
+          撤销本次配置
+        </button>
+        <button class="btn-primary" type="button" @click="emit('closeResult')">完成</button>
+      </div>
+    </section>
+
 </template>
 
 <style scoped>
+.inline-head, .inline-actions { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+.inline-head { border-bottom: 1px solid var(--border-subtle); }
+.inline-head h3 { flex: 1; margin: 0; font-size: var(--text-base); }
+.inline-body { padding: 12px 14px; }
+.inline-actions { flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid var(--border-subtle); }
+.inline-actions > button { white-space: nowrap; }
+
 /* 写入确认与结果共用同一份两行列法：目标在左、要写的动作或原因在右 */
 .plan-list {
   display: flex;
@@ -196,8 +245,15 @@ function rowLabelOf(id: string) {
 .plan-list li.blocked .plan-action {
   color: var(--warning);
 }
-.plan-preview li { padding: 7px 0; }
+.dialog-overlay { background: rgba(0, 0, 0, .56); }
+.modal { background: var(--stage-bg); }
+.modal-body p.lead { margin: 0; font-size: 12px; color: var(--text-2); }
+.plan-preview { margin: 0; gap: 0; }
+.plan-preview li { min-height: 42px; padding: 8px 12px; align-items: center; }
+.plan-preview li + li { border-top: 1px solid var(--border); }
+.action-entry { overflow-wrap: anywhere; }
 .plan-preview .plan-host { flex-basis: 32%; }
+.plan-host small { display: block; color: var(--text-2); font-size: 11px; }
 .plan-content { flex: 1; min-width: 0; }
 .plan-content > .plan-action { display: block; }
 .plan-route { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; color: var(--text-muted); }
@@ -219,7 +275,6 @@ function rowLabelOf(id: string) {
   color: var(--text-muted);
 }
 .plan-help {
-  margin-top: var(--space-4);
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
   font-size: var(--text-xs);
@@ -238,5 +293,4 @@ function rowLabelOf(id: string) {
   color: var(--warning);
 }
 
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: normal; }
 </style>

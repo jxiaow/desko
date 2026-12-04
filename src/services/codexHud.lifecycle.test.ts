@@ -162,6 +162,7 @@ it('锁定保留最近快照和固定设置，解锁恢复刷新而不重建窗�
   vi.mocked(acquireQuotaTicker).mockClear()
   await activateCodexHudBridge()
   expect(acquireQuotaTicker).toHaveBeenCalledWith('codex-hud')
+  expect(payload().state.locked).toBeUndefined()
   expect(payload()).not.toHaveProperty('locked')
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'desko_hud_show')).toHaveLength(1)
 })
@@ -329,6 +330,7 @@ it('锁定后立即用只读命令刷新当前账号与今日用量', async () =
   expect(payload().state.primary).toMatchObject({ label: '5h', percentage: 41 })
   expect(payload().state.secondary).toMatchObject({ label: 'w', percentage: 77 })
   expect(payload().state.today).toEqual({ tokens: 999, costUsd: 2.5 })
+  expect(payload().state.locked).toBe(true)
 })
 
 it('锁定期间按配额自动刷新间隔轮询，解锁后停止', async () => {

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import AppIcon from '../shared/AppIcon.vue'
-withDefaults(defineProps<{ scope?: 'sessions' | 'usage' }>(), { scope: 'usage' })
+withDefaults(defineProps<{ scope?: 'sessions' | 'usage'; embedded?: boolean }>(), { scope: 'usage' })
 </script>
 
 <template>
-  <details class="usage-notes">
-    <summary><AppIcon name="info" :size="13" />统计说明<AppIcon class="notes-caret" name="chevDown" :size="12" /></summary>
+  <component :is="embedded ? 'div' : 'details'" class="usage-notes">
+    <summary v-if="!embedded"><AppIcon name="info" :size="13" />统计说明<AppIcon class="notes-caret" name="chevDown" :size="12" /></summary>
     <div class="notes-body">
       <p v-if="scope === 'sessions'">统计当前筛选的默认目录及 WSL 会话，不含回收站。其他统计目录请查看「用量」页。</p>
       <p v-else>统计默认目录、启用自动统计的 WSL 及手动添加的目录，不含回收站。</p>
@@ -14,7 +14,7 @@ withDefaults(defineProps<{ scope?: 'sessions' | 'usage' }>(), { scope: 'usage' }
       <p>金额按标准 API 单价估算（USD），价格表通过 Models.dev 自动更新并缓存在本地，不代表订阅扣费；未知模型未定价。</p>
       <p>金额明细分别四舍五入，合计可能有尾差；悬停金额可核对更高精度。</p>
     </div>
-  </details>
+  </component>
 </template>
 
 <style scoped>

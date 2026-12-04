@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog'
 import { fileShortcutsApi as api } from '../../services/api/fileShortcuts'
 import type { FileShortcut } from '../../types'
@@ -9,8 +9,6 @@ import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useGridKeys } from '../../composables/useGridKeys'
 import AppIcon from '../shared/AppIcon.vue'
-import CreateAction from '../shared/CreateAction.vue'
-import PopoverMenu from '../shared/PopoverMenu.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
@@ -35,45 +33,39 @@ const props = defineProps<{
 const toastStore = useToastStore()
 const confirmStore = useConfirmStore()
 const webRuntime = isWebRuntime()
-const showSearch = computed(() => props.totalShortcuts > 0 || !!props.searchKeyword)
-const showAddInToolbar = computed(() => !webRuntime && (props.loading || !!props.loadError || showSearch.value))
+const filters = [
+  { value: 'all', label: '全部' },
+  { value: 'folder', label: '目录' },
+  { value: 'file', label: '文件' },
+] as const
+const typeFilter = ref<(typeof filters)[number]['value']>('all')
+const visibleShortcuts = computed(() => props.filteredShortcuts.filter(
+  shortcut => typeFilter.value === 'all' || shortcut.shortcut_type === typeFilter.value,
+))
+const hasFilters = computed(() => !!props.searchKeyword || typeFilter.value !== 'all')
+
 const browsingShortcut = ref<FileShortcut | null>(null)
 
 const emit = defineEmits<{
   'update:searchKeyword': [value: string]
-  addShortcut: [name: string, path: string, type: 'file' | 'folder']
-  updateShortcut: [id: string, name: string, path: string, type: 'file' | 'folder']
+  addShortcut: [name: string, path: string, type: 'file' | 'folder', notes: string]
+  updateShortcut: [id: string, name: string, path: string, type: 'file' | 'folder', notes: string]
   removeShortcut: [id: string]
   retryLoad: []
 }>()
 
 const showAddDialog = ref(false)
 const editingId = ref<string | null>(null)
-const addForm = ref({ name: '', path: '', type: 'file' as 'file' | 'folder' })
+const emptyForm = () => ({ name: '', path: '', type: 'file' as FileShortcut['shortcut_type'], notes: '' })
+const addForm = ref(emptyForm())
+const dialogTitle = computed(() => editingId.value ? '编辑快捷方式' : '添加快捷方式')
 
-const contextMenu = ref({ show: false, x: 0, y: 0, shortcut: null as FileShortcut | null })
+const contextMenu = ref<{ x: number; y: number; shortcut: FileShortcut; trigger: HTMLElement } | null>(null)
 const ctxPanel = ref<HTMLElement | null>(null)
 
-/* 「更多操作」浮层：只放删除，其余动作已在 hover 钮上 */
-const moreMenu = ref({ anchor: null as HTMLElement | null, shortcut: null as FileShortcut | null })
-
-const openMoreMenu = (el: HTMLElement, shortcut: FileShortcut) => {
-  if (moreMenu.value.shortcut?.id === shortcut.id) {
-    closeMoreMenu()
-    return
-  }
-  moreMenu.value = { anchor: el, shortcut }
-}
-
-const closeMoreMenu = () => {
-  moreMenu.value = { anchor: null, shortcut: null }
-}
-
-/** ⋯ 菜单项复用行内动作：先取当前条目，再收起菜单 */
-const runOnMoreMenu = (fn: (shortcut: FileShortcut) => void) => {
-  const shortcut = moreMenu.value.shortcut
-  closeMoreMenu()
-  if (shortcut) fn(shortcut)
+const clearFilters = () => {
+  typeFilter.value = 'all'
+  emit('update:searchKeyword', '')
 }
 
 const pickFile = async () => {
@@ -144,23 +136,21 @@ const pastePath = async () => {
   }
 }
 
-const isEditing = () => editingId.value !== null
-
 const openEdit = (shortcut: FileShortcut) => {
-  addForm.value = { name: shortcut.name, path: shortcut.path, type: shortcut.shortcut_type }
+  addForm.value = { name: shortcut.name, path: shortcut.path, type: shortcut.shortcut_type, notes: shortcut.notes ?? '' }
   editingId.value = shortcut.id
   showAddDialog.value = true
 }
 
 const doAdd = () => {
-  if (!addForm.value.name || !addForm.value.path) {
+  if (!addForm.value.name.trim() || !addForm.value.path.trim()) {
     toastStore.showToast('请填写名称和路径', 'error')
     return
   }
   if (editingId.value) {
-    emit('updateShortcut', editingId.value, addForm.value.name, addForm.value.path, addForm.value.type)
+    emit('updateShortcut', editingId.value, addForm.value.name, addForm.value.path, addForm.value.type, addForm.value.notes)
   } else {
-    emit('addShortcut', addForm.value.name, addForm.value.path, addForm.value.type)
+    emit('addShortcut', addForm.value.name, addForm.value.path, addForm.value.type, addForm.value.notes)
   }
   closeDialog()
 }
@@ -168,18 +158,14 @@ const doAdd = () => {
 const closeDialog = () => {
   showAddDialog.value = false
   editingId.value = null
-  addForm.value = { name: '', path: '', type: 'file' }
+  addForm.value = emptyForm()
 }
 
-const cancelAdd = () => {
-  closeDialog()
-}
-
-useEscapeClose(cancelAdd, () => showAddDialog.value)
+useEscapeClose(closeDialog, () => showAddDialog.value)
 const shortcutDialog = ref<HTMLElement | null>(null)
 const { trapFocus } = useDialogFocus(shortcutDialog, {
   when: () => showAddDialog.value,
-  initialFocus: '.path-input-row input',
+  initialFocus: '[name=path]',
 })
 
 const openShortcut = async (shortcut: FileShortcut) => {
@@ -198,34 +184,70 @@ const openShortcut = async (shortcut: FileShortcut) => {
   }
 }
 
-const onContextMenu = async (event: MouseEvent, shortcut: FileShortcut) => {
+const fitContextMenu = () => {
+  const menu = contextMenu.value
+  const panel = ctxPanel.value
+  if (!menu || !panel) return
+  const { width, height } = panel.getBoundingClientRect()
+  menu.x = Math.max(8, Math.min(menu.x, document.documentElement.clientWidth - width - 8))
+  menu.y = Math.max(8, Math.min(menu.y, window.innerHeight - height - 8))
+}
+
+const closeContextMenu = (restoreFocus = false) => {
+  const trigger = contextMenu.value?.trigger
+  contextMenu.value = null
+  if (restoreFocus) trigger?.focus({ preventScroll: true })
+}
+
+const openContextMenu = async (event: MouseEvent, shortcut: FileShortcut, fromButton = false) => {
+  if (webRuntime) return
   event.preventDefault()
-  contextMenu.value = { show: true, x: event.clientX, y: event.clientY, shortcut }
-  await nextTick()
-  const el = ctxPanel.value
-  if (!el) return
-  /* 贴边钳制：底部/右缘的行右键时，菜单不得把「删除」顶出可视区 */
-  const { width, height } = el.getBoundingClientRect()
-  contextMenu.value.x = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8))
-  contextMenu.value.y = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8))
-}
-
-const closeContextMenu = () => {
-  contextMenu.value.show = false
-  contextMenu.value.shortcut = null
-}
-
-const editFromMenu = () => {
-  if (contextMenu.value.shortcut) {
-    openEdit(contextMenu.value.shortcut)
+  const trigger = event.currentTarget as HTMLElement
+  if (fromButton && contextMenu.value?.trigger === trigger) {
+    closeContextMenu(true)
+    return
   }
-  closeContextMenu()
+  const rect = trigger.getBoundingClientRect()
+  const useAnchor = fromButton || (!event.clientX && !event.clientY)
+  const menu = {
+    x: fromButton ? rect.right - 176 : useAnchor ? rect.left : event.clientX,
+    y: useAnchor ? rect.bottom + 4 : event.clientY,
+    shortcut,
+    trigger,
+  }
+  contextMenu.value = menu
+  await nextTick()
+  if (contextMenu.value?.trigger !== trigger) return
+  fitContextMenu()
+  ctxPanel.value?.querySelector('button')?.focus({ preventScroll: true })
 }
 
-/** 右键菜单项复用行内动作：先取当前条目，再收起菜单 */
+const dismissContextMenu = (event: MouseEvent) => {
+  if (event.target instanceof Node && !ctxPanel.value?.contains(event.target)) closeContextMenu()
+}
+
+useEscapeClose(() => closeContextMenu(true), () => !!contextMenu.value)
+watch([visibleShortcuts, pageActive], () => closeContextMenu())
+
 const runOnMenu = (fn: (shortcut: FileShortcut) => void) => {
-  if (contextMenu.value.shortcut) fn(contextMenu.value.shortcut)
-  closeContextMenu()
+  const shortcut = contextMenu.value?.shortcut
+  closeContextMenu(true)
+  if (shortcut) fn(shortcut)
+}
+
+const onMenuKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Tab') {
+    closeContextMenu(true)
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const items = Array.from(ctxPanel.value?.querySelectorAll('button') ?? [])
+  if (!items.length) return
+  event.preventDefault()
+  const index = items.findIndex(item => item === document.activeElement)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+    : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+  items[next].focus({ preventScroll: true })
 }
 
 const confirmDelete = (shortcut: FileShortcut) => {
@@ -235,17 +257,9 @@ const confirmDelete = (shortcut: FileShortcut) => {
   })
 }
 
-const deleteFromMenu = () => {
-  if (contextMenu.value.shortcut) confirmDelete(contextMenu.value.shortcut)
-  closeContextMenu()
-}
-
-const openContainingFolder = async (shortcut: FileShortcut) => {
-  const path = shortcut.path.replace(/\\/g, '/')
-  const folder = path.substring(0, path.lastIndexOf('/'))
-  if (!folder) return
+const revealShortcut = async (shortcut: FileShortcut) => {
   try {
-    await api.openFile(folder)
+    await api.revealFileShortcut(shortcut.path)
   } catch {
     toastStore.showToast('无法打开所在目录', 'error')
   }
@@ -269,15 +283,16 @@ const copyPathToClipboard = async (shortcut: FileShortcut) => {
     toastStore.showToast('地址已复制')
     copiedId.value = shortcut.id
     if (copiedTimer) window.clearTimeout(copiedTimer)
-    copiedTimer = window.setTimeout(() => { copiedId.value = null }, 1200)
+    copiedTimer = window.setTimeout(() => { copiedId.value = null }, 1400)
   } catch {
     toastStore.showToast('复制失败', 'error')
   }
 }
 
 const getFileExt = (path: string) => {
-  const parts = path.split('.')
-  return parts.length > 1 ? parts.pop()!.toLowerCase() : ''
+  const file = path.split(/[\\/]/).pop() ?? ''
+  const dot = file.lastIndexOf('.')
+  return dot > 0 ? file.slice(dot + 1).toLowerCase() : ''
 }
 
 /* 二维游走 + C 复制路径：列数按网格实测，Enter/Space 的开启动作留在卡片自身 */
@@ -285,35 +300,10 @@ const { onGridKeydown } = useGridKeys({
   cardSelector: '.shortcut-row',
   onCopy: (id) => {
     if (webRuntime) return
-    const shortcut = props.filteredShortcuts.find(s => s.id === id)
+    const shortcut = visibleShortcuts.value.find(s => s.id === id)
     if (shortcut) void copyPathToClipboard(shortcut)
   },
 })
-
-/* 扩展名 → 文件类型槽位。这里只定"哪类文件归哪个槽"，
-   具体什么颜色由当前主题给（global.css 的 --ft-*），切主题才会跟着换。 */
-const EXT_SLOT: Record<string, string> = {
-  pdf: 'pdf',
-  doc: 'doc', docx: 'doc', rtf: 'doc', pages: 'doc',
-  xls: 'sheet', xlsx: 'sheet', csv: 'sheet', numbers: 'sheet',
-  ppt: 'deck', pptx: 'deck', key: 'deck',
-  zip: 'arch', rar: 'arch', '7z': 'arch', tar: 'arch', gz: 'arch',
-  js: 'code', jsx: 'code', ts: 'code', tsx: 'code', py: 'code', rs: 'code',
-  go: 'code', java: 'code', c: 'code', h: 'code', cpp: 'code', sh: 'code', json: 'code',
-  md: 'mark', markdown: 'mark', txt: 'mark',
-  png: 'img', jpg: 'img', jpeg: 'img', gif: 'img', svg: 'img', webp: 'img', ico: 'img',
-  mp4: 'vid', m4v: 'vid', mov: 'vid', avi: 'vid', mkv: 'vid', webm: 'vid', flv: 'vid', wmv: 'vid',
-  mp3: 'audio', wav: 'audio', flac: 'audio', aac: 'audio', ogg: 'audio', m4a: 'audio', opus: 'audio',
-}
-
-const extVar = (ext: string) => `var(--ft-${EXT_SLOT[ext] || 'unk'})`
-
-/** 路径只保留尾部：行宽有限，盘符和上层目录是噪音，完整路径在 title 里 */
-const pathTail = (path: string) => {
-  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
-  if (parts.length <= 2) return parts.join('/')
-  return `…/${parts.slice(-2).join('/')}`
-}
 
 /* ── Ctrl/Cmd+K 聚焦搜索：与收藏/小记页同一条快捷键，仅在本页可见时处理 ── */
 const searchRef = ref<HTMLInputElement | null>(null)
@@ -327,7 +317,10 @@ const onGlobalKey = (e: KeyboardEvent) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     if (showAddDialog.value && e.target instanceof Element && e.target.closest('.shortcut-dialog')) {
       e.preventDefault()
+      const pathInput = e.target instanceof HTMLInputElement && e.target.name === 'path' ? e.target : null
+      pathInput?.blur()
       doAdd()
+      if (showAddDialog.value) pathInput?.focus()
     }
     return
   }
@@ -340,370 +333,426 @@ const onGlobalKey = (e: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  document.addEventListener('click', closeContextMenu)
+  document.addEventListener('click', dismissContextMenu)
+  window.addEventListener('resize', fitContextMenu)
   window.addEventListener('keydown', onGlobalKey)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('click', closeContextMenu)
+  window.clearTimeout(copiedTimer)
+  document.removeEventListener('click', dismissContextMenu)
+  window.removeEventListener('resize', fitContextMenu)
   window.removeEventListener('keydown', onGlobalKey)
 })
 
 const pageHead = usePageHeadStore()
 watchEffect(() => {
-  if (pageActive.value) pageHead.setHead('文件快捷', props.filteredShortcuts.length ? `${props.filteredShortcuts.length} 项` : '')
+  if (pageActive.value) pageHead.setHead('文件快捷', visibleShortcuts.value.length ? `${visibleShortcuts.value.length} 项` : '')
 })
 </script>
 
 <template>
-  <div class="content-inner" :class="{ 'web-runtime': webRuntime }">
+  <div class="files-module">
     <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
-    <div v-if="showSearch || showAddInToolbar" class="page-bar">
-      <div v-if="showSearch" class="search-box">
-        <span class="search-icon"><AppIcon name="search" :size="15" /></span>
-        <input ref="searchRef" :value="searchKeyword" placeholder="搜索快捷方式…" @input="emit('update:searchKeyword', ($event.target as HTMLInputElement).value)" />
-        <kbd v-if="!searchKeyword" class="search-kbd">{{ kbdHint }}</kbd>
-        <button v-if="searchKeyword" class="search-clear" @click="emit('update:searchKeyword', '')" title="清除搜索">
-          <AppIcon name="x" :size="13" />
-        </button>
-      </div>
-      <div v-if="showAddInToolbar" class="page-actions">
-        <CreateAction label="添加快捷方式" @click="showAddDialog = true" />
-      </div>
-    </div>
-    </Teleport>
-
-    <div v-if="loading" class="card-grid">
-      <div class="skeleton-card" v-for="n in 6" :key="n">
-        <div class="row1">
-          <span class="skeleton-slot"></span>
-          <div class="skeleton-line name"></div>
+      <div class="stage-bar files-stage-bar">
+        <div class="bar-l">
+          <h1 class="stage-title">文件快捷</h1>
+          <div class="seg" role="group" aria-label="快捷方式类型">
+            <button
+              v-for="filter in filters"
+              :key="filter.value"
+              type="button"
+              :class="{ active: typeFilter === filter.value }"
+              :aria-pressed="typeFilter === filter.value"
+              @click="typeFilter = filter.value"
+            >{{ filter.label }}</button>
+          </div>
         </div>
-        <div class="row2">
-          <div class="skeleton-line foot"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 浮岛网格：与收藏页同一层壳（global.css .grid-card），卡内只换内容排布 -->
-    <div v-else-if="filteredShortcuts.length > 0" class="shortcut-list card-grid" @keydown="onGridKeydown">
-      <div
-        v-for="shortcut in filteredShortcuts"
-        :key="shortcut.id"
-        class="shortcut-row grid-card"
-        :data-id="shortcut.id"
-        role="button"
-        tabindex="0"
-        :aria-label="webRuntime ? `${shortcut.shortcut_type === 'folder' ? '浏览' : '下载'} ${shortcut.name}` : `打开 ${shortcut.name}`"
-        @click="openShortcut(shortcut)"
-        @keydown.enter.prevent="openShortcut(shortcut)"
-        @keydown.space.prevent="openShortcut(shortcut)"
-        @contextmenu="!webRuntime && onContextMenu($event, shortcut)"
-      >
-        <!-- 一行身份：24px 类型档 + 名称 + 右对齐类型标签；动作收进右下浮岛 -->
-        <div class="row1">
-          <span v-if="shortcut.shortcut_type === 'folder'" class="ft-ico grid-slot grid-slot--folder" aria-hidden="true">
-            <AppIcon name="folder" :size="15" />
-          </span>
-          <span v-else class="ft-ico toned grid-slot" :style="{ '--ftc': extVar(getFileExt(webRuntime ? shortcut.name : shortcut.path)) }">{{ getFileExt(webRuntime ? shortcut.name : shortcut.path) || 'FILE' }}</span>
-          <span class="row-name" :title="shortcut.name">{{ shortcut.name }}</span>
-        </div>
-
-        <!-- 二行副址：等宽路径缩进到名称起笔，尾部优先（保文件名） -->
-        <div v-if="!webRuntime" class="row2">
-          <span class="path-chip" :title="shortcut.path">{{ pathTail(shortcut.path) }}</span>
-        </div>
-
-        <div v-if="!webRuntime" class="row-acts grid-acts">
-          <button class="ib" :class="{ copied: copiedId === shortcut.id }" type="button" :title="copiedId === shortcut.id ? '已复制' : '复制地址 (C)'" @click.stop="copyPathToClipboard(shortcut)">
-            <AppIcon :name="copiedId === shortcut.id ? 'check' : 'copy'" :size="15" />
-          </button>
-          <button class="ib" type="button" title="编辑" @click.stop="openEdit(shortcut)">
-            <AppIcon name="edit" :size="15" />
-          </button>
-          <button class="ib" type="button" title="更多操作" aria-label="更多操作" @click.stop="openMoreMenu($event.currentTarget as HTMLElement, shortcut)">
-            <AppIcon name="dots" :size="15" />
-          </button>
-        </div>
-
-        <PopoverMenu v-if="!webRuntime && moreMenu.shortcut?.id === shortcut.id" :anchor="moreMenu.anchor" :width="136" @close="closeMoreMenu">
-          <button class="pop-item" type="button" @click="runOnMoreMenu(openContainingFolder)">
-            <AppIcon name="folderOpen" :size="14" />
-            打开所在目录
-          </button>
-          <button class="pop-item" type="button" @click="runOnMoreMenu(openInTerminal)">
-            <AppIcon name="terminal" :size="14" />
-            在终端中打开
-          </button>
-          <span class="pop-sep"></span>
-          <button class="pop-item danger" type="button" @click="runOnMoreMenu(confirmDelete)">
-            <AppIcon name="trash" :size="14" />
-            删除
-          </button>
-        </PopoverMenu>
-      </div>
-    </div>
-
-    <div v-else-if="loadError" class="error-state">
-      <div class="empty-icon">
-        <AppIcon name="alert" :size="24" />
-      </div>
-      <div class="empty-title">加载失败</div>
-      <div class="empty-desc">{{ loadError }}</div>
-      <button class="btn-secondary retry-btn" @click="emit('retryLoad')">重试</button>
-    </div>
-
-    <div v-else class="empty-state module-empty-state" :class="{ 'is-filter': !!searchKeyword }">
-      <div class="empty-icon"><AppIcon :name="searchKeyword ? 'searchEmpty' : 'navFiles'" :size="24" /></div>
-      <h2 class="empty-title">{{ searchKeyword ? '未找到匹配结果' : '暂无快捷方式' }}</h2>
-      <p class="empty-desc">{{ searchKeyword ? '换个关键词，或查看全部快捷方式。' : webRuntime ? '请在桌面端添加文件快捷方式，之后可在这里访问。' : '固定常用文件和文件夹，省去逐层查找。' }}</p>
-      <div v-if="searchKeyword || !webRuntime" class="empty-actions">
-        <button v-if="searchKeyword" class="btn-secondary" type="button" @click="emit('update:searchKeyword', '')">查看全部快捷方式</button>
-        <button v-else class="btn-primary" type="button" @click="showAddDialog = true"><AppIcon name="plus" :size="14" />添加第一个快捷方式</button>
-      </div>
-      <p v-if="!searchKeyword && !webRuntime" class="empty-note">仅保存路径，不移动原文件</p>
-    </div>
-
-    <!-- Add/Edit Dialog：与收藏表单弹窗同一套骨架（居中悬浮 + 42px 头 + 32px 字段轴 + 46px 底栏带快捷键徽标） -->
-    <Transition name="dialog">
-      <div v-if="!webRuntime && showAddDialog" class="dialog-overlay form-overlay" @mousedown.self.prevent>
-        <div ref="shortcutDialog" class="dialog shortcut-dialog" role="dialog" aria-modal="true" :aria-label="isEditing() ? '编辑快捷方式' : '添加快捷方式'" tabindex="-1" @keydown.tab="trapFocus">
-          <div class="dialog-header">
-            <div class="dialog-header-left">
-              <h3>{{ isEditing() ? '编辑快捷方式' : '添加快捷方式' }}</h3>
-            </div>
-            <button class="dialog-close" type="button" title="关闭" @click="cancelAdd">
-              <AppIcon name="x" :size="16" />
+        <div class="bar-r">
+          <div class="search-wrap">
+            <AppIcon name="search" :size="14" />
+            <input
+              ref="searchRef"
+              :value="searchKeyword"
+              :placeholder="webRuntime ? '搜索名称' : '搜索名称、路径'"
+              :aria-label="webRuntime ? '搜索名称' : '搜索名称、路径'"
+              @input="emit('update:searchKeyword', ($event.target as HTMLInputElement).value)"
+            />
+            <kbd v-if="!searchKeyword" class="search-kbd">{{ kbdHint }}</kbd>
+            <button v-if="searchKeyword" type="button" title="清除搜索" aria-label="清除搜索" @click="emit('update:searchKeyword', '')">
+              <AppIcon name="x" :size="13" />
             </button>
           </div>
-          <div class="dialog-body">
-            <div class="form-group">
-              <label>路径 <span class="req">*</span></label>
-              <div class="path-input-row">
-                <input v-model="addForm.path" placeholder="文件或文件夹路径" @blur="onPathInput" />
-                <span class="path-acts">
-                  <button class="path-act" type="button" title="从剪贴板粘贴" @click="pastePath">
-                    <AppIcon name="clipboard" :size="14" />
-                  </button>
-                  <button class="path-act" type="button" title="选择文件" @click="pickFile">
-                    <AppIcon name="file" :size="14" />
-                  </button>
-                  <button class="path-act" type="button" title="选择文件夹" @click="pickFolder">
-                    <AppIcon name="folderOpen" :size="14" />
-                  </button>
-                </span>
-              </div>
-            </div>
-            <div class="form-group">
-              <label>名称 <span class="req">*</span></label>
-              <input v-model="addForm.name" placeholder="快捷方式名称" />
-            </div>
-            <div class="form-group">
-              <label>类型</label>
-              <div class="seg">
-                <button class="seg-btn" :class="{ on: addForm.type === 'file' }" type="button" @click="addForm.type = 'file'">文件</button>
-                <button class="seg-btn" :class="{ on: addForm.type === 'folder' }" type="button" @click="addForm.type = 'folder'">文件夹</button>
-              </div>
-            </div>
+          <button v-if="!webRuntime" class="btn btn-primary" type="button" @click="showAddDialog = true">
+            <AppIcon name="plus" :size="14" />添加快捷方式
+          </button>
+        </div>
+      </div>
+    </Teleport>
+
+    <div v-if="loading" class="scroll-body" role="status" aria-label="正在加载文件快捷方式">
+      <div class="panel skeleton-panel" aria-hidden="true">
+        <div class="skel"></div>
+        <div v-for="n in 3" :key="n" class="skel skeleton-row"></div>
+      </div>
+    </div>
+
+    <div v-else-if="loadError || !visibleShortcuts.length" class="state-box">
+      <div v-if="loadError" class="state-inner" role="alert">
+        <h2 class="empty-title state-error">读取文件快捷方式失败</h2>
+        <p>{{ loadError }}</p>
+        <button class="btn btn-primary" type="button" @click="emit('retryLoad')">重试</button>
+      </div>
+      <div v-else-if="hasFilters && (totalShortcuts || searchKeyword)" class="state-inner">
+        <h2 class="empty-title">未找到匹配结果</h2>
+        <p>尝试更换关键词或清除当前筛选。</p>
+        <button class="btn btn-ghost" type="button" @click="clearFilters">清除筛选</button>
+      </div>
+      <div v-else class="state-inner">
+        <h2 class="empty-title">还没有文件快捷方式</h2>
+        <p>{{ webRuntime ? '请在桌面端添加文件快捷方式，之后可在这里访问。' : '创建第一条快捷方式后，内容将显示在这里。' }}</p>
+        <button v-if="!webRuntime" class="btn btn-primary" type="button" @click="showAddDialog = true">
+          <AppIcon name="plus" :size="14" />添加第一条
+        </button>
+      </div>
+    </div>
+
+    <div v-else class="scroll-body" @scroll="closeContextMenu()">
+      <div class="panel shortcut-list" :class="{ 'browser-list': webRuntime }" @keydown="onGridKeydown">
+        <div v-if="!webRuntime" class="t-head" aria-hidden="true">
+          <span>名称（右键更多操作）</span><span>本地路径</span><span>快捷操作</span>
+        </div>
+        <div
+          v-for="shortcut in visibleShortcuts"
+          :key="shortcut.id"
+          class="t-row shortcut-row"
+          :data-id="shortcut.id"
+          role="button"
+          tabindex="0"
+          :aria-label="webRuntime ? `${shortcut.shortcut_type === 'folder' ? '浏览' : '下载'} ${shortcut.name}` : `打开 ${shortcut.name}`"
+          @click="openShortcut(shortcut)"
+          @keydown.enter.self.prevent="openShortcut(shortcut)"
+          @keydown.space.self.prevent="openShortcut(shortcut)"
+          @contextmenu="openContextMenu($event, shortcut)"
+        >
+          <div class="row-identity">
+            <span v-if="shortcut.shortcut_type === 'folder'" class="avatar folder-avatar" aria-label="目录">DIR</span>
+            <span v-else class="avatar" :title="getFileExt(webRuntime ? shortcut.name : shortcut.path).toUpperCase()">
+              {{ getFileExt(webRuntime ? shortcut.name : shortcut.path).toUpperCase() || 'FILE' }}
+            </span>
+            <span class="row-name" :title="shortcut.name">{{ shortcut.name }}</span>
           </div>
-          <div class="dialog-footer">
-            <div class="footer-hints">
-              <span class="kbd">Ctrl</span><span class="kbd">Enter</span><span>保存</span>
-              <span class="hints-dot">·</span>
-              <span class="kbd">Esc</span><span>取消</span>
-            </div>
-            <div class="footer-actions">
-              <button class="btn-secondary" type="button" @click="cancelAdd">取消</button>
-              <button class="btn-primary" type="button" @click="doAdd">{{ isEditing() ? '保存' : '添加' }}</button>
-            </div>
+          <span v-if="!webRuntime" class="mono shortcut-path" :title="shortcut.path">{{ shortcut.path }}</span>
+          <div v-if="!webRuntime" class="row-acts" @click.stop>
+            <button class="btn btn-ghost" type="button" @click="openShortcut(shortcut)">打开</button>
+            <button
+              class="btn btn-ghost copy-button"
+              :class="{ copied: copiedId === shortcut.id }"
+              type="button"
+              :title="copiedId === shortcut.id ? '已复制' : '复制地址 (C)'"
+              @click="copyPathToClipboard(shortcut)"
+            >{{ copiedId === shortcut.id ? '✓ 已复制' : '复制' }}</button>
+            <button class="btn btn-ghost" type="button" title="在终端中打开" @click="openInTerminal(shortcut)">终端</button>
+            <button
+              class="btn btn-ghost"
+              type="button"
+              title="更多操作"
+              aria-label="更多操作"
+              aria-haspopup="menu"
+              :aria-expanded="contextMenu?.shortcut.id === shortcut.id"
+              @click="openContextMenu($event, shortcut, true)"
+            >···</button>
           </div>
         </div>
       </div>
-    </Transition>
-
-    <!-- Context Menu -->
-    <div v-if="!webRuntime && contextMenu.show" ref="ctxPanel" class="popover" :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }">
-      <div class="pop-item" @click="editFromMenu">
-        <AppIcon name="edit" :size="14" />
-        编辑
-      </div>
-      <div class="pop-item" @click="runOnMenu(openContainingFolder)">
-        <AppIcon name="folderOpen" :size="14" />
-        打开所在目录
-      </div>
-      <div class="pop-item" @click="runOnMenu(openInTerminal)">
-        <AppIcon name="terminal" :size="14" />
-        在终端中打开
-      </div>
-      <div class="pop-item" @click="runOnMenu(copyPathToClipboard)">
-        <AppIcon name="copy" :size="14" />
-        复制地址
-      </div>
-      <div class="pop-item danger" @click="deleteFromMenu">
-        <AppIcon name="trash" :size="14" />
-        删除
-      </div>
     </div>
+
+    <Teleport to="body">
+      <Transition name="dialog">
+        <div v-if="!webRuntime && showAddDialog" class="dialog-overlay files-overlay" @mousedown.self.prevent>
+          <div
+            ref="shortcutDialog"
+            class="modal shortcut-dialog"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="dialogTitle"
+            tabindex="-1"
+            @keydown.tab="trapFocus"
+          >
+            <div class="modal-head">
+              <h3>{{ dialogTitle }}</h3>
+              <button class="modal-close" type="button" title="关闭" aria-label="关闭" @click="closeDialog">
+                <AppIcon name="x" :size="16" />
+              </button>
+            </div>
+            <div class="modal-body">
+              <div>
+                <label class="field-lbl" for="shortcut-path">本地路径 *</label>
+                <input id="shortcut-path" v-model="addForm.path" name="path" class="input mono" placeholder="文件或文件夹路径" @change="onPathInput" />
+                <div class="path-actions">
+                  <button class="btn btn-ghost" type="button" @click="pastePath">从剪贴板粘贴</button>
+                  <button class="btn btn-ghost" type="button" @click="pickFile">选择文件</button>
+                  <button class="btn btn-ghost" type="button" @click="pickFolder">选择文件夹</button>
+                </div>
+              </div>
+              <div class="form-identity">
+                <div>
+                  <label class="field-lbl" for="shortcut-name">显示名称 *</label>
+                  <input id="shortcut-name" v-model="addForm.name" class="input" placeholder="快捷方式名称" />
+                </div>
+                <div>
+                  <span class="field-lbl" id="shortcut-type-label">类型</span>
+                  <div class="seg" role="group" aria-labelledby="shortcut-type-label">
+                    <button type="button" :class="{ active: addForm.type === 'folder' }" :aria-pressed="addForm.type === 'folder'" @click="addForm.type = 'folder'">文件夹</button>
+                    <button type="button" :class="{ active: addForm.type === 'file' }" :aria-pressed="addForm.type === 'file'" @click="addForm.type = 'file'">文件</button>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label class="field-lbl" for="shortcut-notes">备注</label>
+                <textarea id="shortcut-notes" v-model="addForm.notes" class="input notes-input" rows="2"></textarea>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-ghost" type="button" @click="closeDialog">取消</button>
+              <button class="btn btn-primary" type="button" @click="doAdd">保存</button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+
+      <div
+        v-if="!webRuntime && contextMenu"
+        ref="ctxPanel"
+        role="menu"
+        aria-label="快捷方式操作"
+        class="ctx-menu shortcut-context"
+        :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }"
+        @keydown="onMenuKeydown"
+      >
+        <button type="button" role="menuitem" @click="runOnMenu(openShortcut)">打开</button>
+        <button type="button" role="menuitem" @click="runOnMenu(revealShortcut)">在资源管理器定位</button>
+        <button type="button" role="menuitem" @click="runOnMenu(openInTerminal)">在终端中打开</button>
+        <button type="button" role="menuitem" :class="{ copied: copiedId === contextMenu.shortcut.id }" @click="copyPathToClipboard(contextMenu.shortcut)">
+          {{ copiedId === contextMenu.shortcut.id ? '✓ 已复制' : '复制路径' }}
+        </button>
+        <button type="button" role="menuitem" @click="runOnMenu(openEdit)">编辑</button>
+        <div class="ctx-sep" role="separator"></div>
+        <button class="danger" type="button" role="menuitem" @click="runOnMenu(confirmDelete)">删除快捷方式</button>
+      </div>
+    </Teleport>
+
     <WebFilesDialog v-if="browsingShortcut" :shortcut="browsingShortcut" @close="browsingShortcut = null" />
   </div>
-
 </template>
 
 <style scoped>
-@media (max-width: 600px) {
-  .web-runtime .page-bar .search-box { flex: 1 1 100%; width: 100%; margin-right: 0; }
-}
-/* .content-inner / .page-bar / 搜索框 / 主按钮 / 骨架行形全部走 global.css 的页面骨架；
-   本页没有分类标签，动作钮顶到右缘 */
-.web-runtime .shortcut-row { min-height: 56px; justify-content: center; }
+/* The files toolbar supplies its own title and keeps the workspace toolbar slot. */
+:global(.workspace-head:has(.files-stage-bar)) { padding: 0; border-bottom: 0; }
+:global(#workspace-page-toolbar:has(> .files-stage-bar)) { padding: 0; }
+:global(#workspace-page-toolbar:has(> .files-stage-bar) > .workspace-page-identity) { display: none; }
+:global(.app-root.web-runtime .workspace-main > .workspace-head:has(.files-stage-bar)) { padding-block: 0; }
 
-/* 卡皮、双行壳（.row1/.row2）、24px 档、右下动作浮岛全在 global.css 的 .grid-card 一节；
-   这里只留文件卡自己的类型着色与字档 */
-
-/* 类型档：尺寸/圆角/中性底走 global.css .grid-slot（卡内收 24px），目录档共用 .grid-slot--folder，
-   这里只叠扩展名类型色。选择器带 .grid-card 一层以压过 .grid-slot 的中性底。
-   四字母扩展名（docx/xlsx）在 11px 要 25–27px，24px 方档装不下会被 overflow 裁字，
-   所以档面横向让字撑开、竖向仍守 24px。 */
-.grid-card .ft-ico {
-  width: auto;
-  min-width: 24px;
-  padding: 0 3px;
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: -0.02em;
-}
-/* 扩展名色底：底是同色淡水洗（13% 掺卡面），字在色相上掺 35% 墨压深一档——
-   纯色字压同色淡底只有 3.5–4.1:1，掺墨后回到 4.5 以上，色相仍一眼可辨。 */
-.grid-card .ft-ico.toned {
-  color: color-mix(in srgb, var(--ftc) 65%, var(--text));
-  background: color-mix(in srgb, var(--ftc) 13%, var(--bg-surface));
-}
-
-/* 名字：14px，字重跟随卡片角色；类型由左侧图标表达。 */
-.row-name { flex: 1 1 auto; min-width: 0; font-size: var(--text-base); font-weight: var(--weight-card-title); letter-spacing: normal; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* 路径：等宽 12px 灰字，缩进由 global .row2 给，尾部优先截断（保文件名，盘符与上层目录是噪音） */
-.path-chip {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.35;
-  color: var(--text-url);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color var(--transition);
-}
-.shortcut-row:hover .path-chip { color: var(--text-secondary); }
-
-/* 复制回执态：对勾 + 成功色，1.2s 后转回 */
-.row-acts .ib.copied { color: var(--success); }
-
-/* 骨架行的宽度分配（皮与呼吸在 global.css） */
-.skeleton-line.name { width: 118px; }
-.skeleton-line.foot { width: 156px; }
-
-
-/* ---------- 添加/编辑弹窗：与收藏表单弹窗同一套骨架 ----------
-   520px 壳、居中悬浮（遮罩走全局 .dialog-overlay，纯色压暗、不采样 backdrop）、
-   44px 头（无底描边）、46px 透明底栏 + 一道顶线 + 28px 钮，壳/头/底全走 global.css 的 .dialog-* */
-.shortcut-dialog {
-  width: 520px;
-  max-height: 91vh;
-}
-.shortcut-dialog .dialog-body { overflow: hidden; }
-.shortcut-dialog .dialog-footer { justify-content: space-between; }
-
-/* 字段轴：标签 12px/行高 14px 下距 6px，组距 12px（钉住全局 18px 行高防撑高） */
-.shortcut-dialog label { font-size: var(--text-xs); line-height: 14px; margin-bottom: 6px; }
-.shortcut-dialog .form-group { margin-bottom: 12px; }
-.shortcut-dialog .form-group:last-child { margin-bottom: 0; }
-.req { color: var(--danger); font-style: normal; }
-
-/* 底栏快捷键徽标走 global.css 的 .footer-hints / .kbd，本页不再 scoped 一份 */
-.footer-actions { display: flex; align-items: center; gap: 8px; }
-
-/* 输入组：外框归容器（底色/描边与全局 .form-group input 同皮肤），
-   :focus-within 点亮 accent；路径文本等宽、13px 与收藏弹窗字段档一致 */
-.path-input-row {
+.files-module {
   display: flex;
-  align-items: stretch;
-  height: 32px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.8);
-  overflow: hidden;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
-  transition: border-color var(--transition), box-shadow var(--transition);
-}
-:global(:root[data-base="dark"]) .path-input-row {
-  background: rgba(20, 25, 36, 0.6);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-.path-input-row:hover {
-  border-color: rgba(0, 0, 0, 0.18);
-}
-:global(:root[data-base="dark"]) .path-input-row:hover {
-  border-color: rgba(255, 255, 255, 0.2);
-}
-.path-input-row:focus-within {
-  border-color: var(--accent) !important;
-  box-shadow: none !important;
-  background: #ffffff;
-}
-:global(:root[data-base="dark"]) .path-input-row:focus-within {
-  border-color: var(--accent) !important;
-  box-shadow: none !important;
-  background: #181a20;
-}
-.path-input-row input {
   flex: 1;
+  flex-direction: column;
   min-width: 0;
-  border: none !important;
-  border-right: none !important;
-  border-radius: 0 !important;
-  outline: none !important;
-  background: transparent !important;
-  padding: 0 10px;
-  /* 路径框走 UI 字体（继承全局 .form-group input）：Windows 路径常混中文，
-     Consolas 拉丁 + HarmonyOS 汉字混排时字重字面打架 */
-  font-size: var(--text-content);
-  color: var(--text);
-  box-shadow: none !important; /* 高亮环归容器（:focus-within），别在输入框本体上再画一圈 */
+  min-height: 0;
+  overflow: hidden;
 }
-.path-input-row input:focus,
-.path-input-row input:focus-visible {
-  background: transparent !important;
-  border: none !important;
-  border-right: none !important;
-  box-shadow: none !important;
-  outline: none !important;
-}
-.path-acts {
+
+.files-stage-bar {
   display: flex;
-  flex-shrink: 0;
-  border-left: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(0, 0, 0, 0.02);
+  flex: 0 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--border);
+  pointer-events: auto;
 }
-:global(:root[data-base="dark"]) .path-acts {
-  border-left-color: rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
-}
-.path-act {
-  width: 32px;
+.files-module > .files-stage-bar { flex: 0 0 auto; }
+.bar-l, .bar-r { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stage-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; margin: 0; white-space: nowrap; }
+.seg { flex-shrink: 0; }
+.seg button { white-space: nowrap; }
+.search-wrap {
   display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--text-3);
+}
+.search-wrap:focus-within { border-color: var(--accent); }
+.search-wrap > svg, .search-wrap > button { flex-shrink: 0; }
+.search-wrap > button { display: grid; place-items: center; padding: 0; color: inherit; }
+.search-wrap > button, .modal-close, .ctx-menu button { border: 0; background: transparent; cursor: pointer; }
+.search-wrap input {
+  width: 138px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+}
+.search-kbd { position: static; margin: 0; font-size: 10px; white-space: nowrap; }
+
+.btn {
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all var(--transition);
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
-.path-act + .path-act { border-left: 1px solid var(--border); }
-.path-act:hover { color: var(--accent); background: var(--accent-soft); }
+.btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600; }
 
-/* 类型段控件走 global.css 的 .dialog .seg：凹槽+滑块那一套是第四种「哪个是选中的」读法 */
+.scroll-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 18px 28px; }
+.panel {
+  container: file-list / inline-size;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+.t-head, .t-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 2fr) 196px;
+  align-items: center;
+  gap: 12px;
+  padding-inline: 16px;
+}
+.t-head {
+  height: 32px;
+  border-bottom: 1px solid var(--border);
+  background: var(--head-bg);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+}
+.t-head > :last-child { text-align: right; }
+.t-row { min-height: 46px; padding-block: 7px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.t-row:last-child { border-bottom: 0; }
+.t-row:hover { background: var(--hover-bg); }
+.t-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.browser-list .t-row { grid-template-columns: minmax(0, 1fr); }
+.row-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.avatar {
+  display: block;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 8px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+  font: 600 11px/30px var(--font-mono);
+}
+.folder-avatar { background: var(--accent-soft); color: var(--accent); }
+.row-name, .shortcut-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-name { font-weight: 500; color: var(--text-1); }
+.mono { font-family: var(--font-mono), var(--font-ui); font-variant-numeric: tabular-nums; }
+.mono::placeholder { font-family: var(--font-ui); }
+.shortcut-path { font-size: 12px; color: var(--text-2); }
+.row-acts { display: flex; justify-content: flex-end; gap: 4px; }
+.row-acts .btn { height: 22px; padding-inline: 7px; }
+.copy-button { min-width: 60px; }
+.copied { color: var(--success); }
+@container file-list (max-width: 510px) {
+  .t-head { display: none; }
+  .t-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 14px; }
+}
 
+.state-box { flex: 1; display: grid; place-items: center; padding: 32px; overflow: auto; text-align: center; }
+.state-inner { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 340px; min-width: 0; }
+.state-inner p { color: var(--text-2); overflow-wrap: anywhere; }
+.empty-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-1); }
+.state-error { color: var(--danger); }
+.skeleton-panel { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.skel { width: 32%; height: 14px; border-radius: 5px; background: var(--chip-bg); animation: files-skeleton 1.1s infinite alternate; }
+.skeleton-row { width: 100%; height: 38px; }
+.skeleton-row:last-child { width: 70%; }
+@keyframes files-skeleton { from { opacity: 0.4; } to { opacity: 0.85; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+.files-overlay { background: rgba(0, 0, 0, 0.56); }
+.shortcut-dialog { background: var(--stage-bg); border-color: var(--border-hi); }
+.shortcut-dialog .modal-head { justify-content: space-between; height: 48px; }
+.modal-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.modal-close { display: grid; place-items: center; width: 28px; height: 28px; color: var(--text-2); border-radius: 7px; }
+.modal-close:hover { background: var(--hover-bg); color: var(--text-1); }
+.field-lbl { display: block; margin-bottom: 5px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.shortcut-dialog .input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input-bg);
+  color: var(--text-1);
+  font-size: 13px;
+}
+.shortcut-dialog .input:focus { border-color: var(--accent); }
+.shortcut-dialog .notes-input { height: auto; min-height: 54px; padding-block: 6px; resize: vertical; }
+.path-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.form-identity { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; align-items: end; }
+.shortcut-dialog .form-identity .seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.shortcut-dialog .modal-foot .btn { height: 30px; padding-inline: 14px; border-radius: 7px; font-size: 12px; }
+
+.ctx-menu {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(176px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--border-hi);
+  border-radius: 9px;
+  background: var(--surface-2);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52), var(--rim);
+}
+.ctx-menu button { flex-shrink: 0; min-height: 28px; padding: 4px 8px; border-radius: 5px; color: var(--text-2); text-align: left; font-size: 12px; }
+.ctx-menu button:hover, .ctx-menu button:focus-visible { background: var(--hover-bg); color: var(--text-1); }
+.ctx-menu button.copied, .row-acts .copied { color: var(--success); }
+.ctx-menu button.danger { color: var(--danger); }
+.ctx-sep { flex: 0 0 1px; margin: 3px 4px; background: var(--border); }
+
+@media (max-width: 760px) {
+  .files-stage-bar { padding: 12px 14px 10px; flex-direction: column; align-items: stretch; }
+  .bar-l { justify-content: space-between; }
+  .stage-title { font-size: 17px; font-weight: 700; }
+  .search-wrap, .bar-r .btn, .state-inner .btn, .path-actions .btn { height: 32px; border-radius: 8px; }
+  .search-wrap input { width: 100%; font-size: 13px; }
+  .search-kbd { display: none; }
+  .scroll-body { padding: 12px 14px 24px; scrollbar-gutter: auto; }
+  .t-head { display: none; }
+  .t-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 14px; }
+  .row-acts { flex-wrap: wrap; }
+  .row-acts .btn { height: 32px; border-radius: 8px; }
+  .shortcut-dialog { width: 100%; max-width: 100%; height: 100%; max-height: 100%; border: 0; border-radius: 0; }
+  .form-identity { grid-template-columns: 1fr; }
+}
 </style>

@@ -2,13 +2,13 @@
 import { storeToRefs } from 'pinia'
 import { useEntriesStore } from '../stores/entries'
 import { usePasswordStore } from '../stores/password'
-import { useClipboard } from '../composables/useClipboard'
 import { useBatch } from '../composables/useBatch'
 import type { Entry } from '../types'
 import EntriesModule from '../components/entries/EntriesModule.vue'
 import EntryFormDialog from '../components/entries/EntryFormDialog.vue'
+import AppIcon from '../components/shared/AppIcon.vue'
 import DetailDialog from '../components/entries/DetailDialog.vue'
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useToastStore } from '../stores/toast'
 import { useConfirmStore } from '../stores/confirm'
 import { openExternal } from '../utils/openExternal'
@@ -25,7 +25,6 @@ const { visiblePasswords, passwordCache } = storeToRefs(passwordStore)
 const { togglePassword } = passwordStore
 const { fetchEntries } = entriesStore
 
-const { copyToClipboard, copyPassword } = useClipboard()
 
 const {
   isBatchMode, hasSelection, selectedIds, hiddenSelected,
@@ -33,50 +32,119 @@ const {
 } = useBatch()
 
 const showForm = ref(false)
+const editor = ref<InstanceType<typeof EntryFormDialog> | null>(null)
+const formBusy = ref(false)
+const draftName = ref('')
+let entryTrigger: HTMLElement | null = null
+let formTrigger: HTMLElement | null = null
+const rememberEntryTrigger = (focused: Element | null) => {
+  if (focused instanceof HTMLElement && !focused.closest('.entries-detail-pane')) entryTrigger = focused
+}
+const restoreEntryTrigger = () => {
+  const trigger = entryTrigger
+  entryTrigger = null
+  void nextTick(() => trigger?.focus({ preventScroll: true }))
+}
 const formEntry = ref<Entry | null>(null)
 const detailId = ref<string | null>(null)
-/** 从 store 取当前对象：编辑保存后弹窗内容跟着刷新，不会停在旧快照上 */
-const detailEntry = computed(() => entries.value.find(e => e.id === detailId.value) ?? null)
+const previewDismissed = ref(false)
+const detailEntry = computed(() => {
+  if (detailId.value) return entries.value.find(entry => entry.id === detailId.value) ?? null
+  return !previewDismissed.value && !isBatchMode.value ? filteredEntries.value[0] ?? null : null
+})
+
+const narrowScreen = window.matchMedia('(max-width: 760px)')
+const narrow = ref(narrowScreen.matches)
+const syncNarrowScreen = () => { narrow.value = narrowScreen.matches }
+onMounted(() => narrowScreen.addEventListener('change', syncNarrowScreen))
+onBeforeUnmount(() => narrowScreen.removeEventListener('change', syncNarrowScreen))
+
+const visibleDetailId = computed(() => {
+  if (!pageActive.value || showForm.value || (narrow.value && (!detailId.value || isBatchMode.value))) return null
+  return detailEntry.value?.id ?? null
+})
+watch(visibleDetailId, (id, previousId) => {
+  if (previousId) delete visiblePasswords.value[previousId]
+  if (id) void passwordStore.primePassword(id)
+}, { immediate: true })
+watch([activeTab, searchKeyword], () => {
+  if (showForm.value) return
+  previewDismissed.value = false
+  if (detailId.value && !filteredEntries.value.some(entry => entry.id === detailId.value)) detailId.value = null
+})
 
 /* Escape 退批量：弹窗/确认框开着时不归批量管，让位给它们的 useEscapeClose */
 const confirmStore = useConfirmStore()
 const onEscape = (e: KeyboardEvent) => {
   if (!pageActive.value) return
   if (e.key !== 'Escape' || e.defaultPrevented) return
-  if (showForm.value || detailEntry.value || confirmStore.confirmDialog.show) return
+  if (showForm.value || confirmStore.confirmDialog.show) return
   if (isBatchMode.value) exitBatch()
 }
 onMounted(() => window.addEventListener('keydown', onEscape))
 onBeforeUnmount(() => window.removeEventListener('keydown', onEscape))
 
+function leaveForm(action: (trigger: Element | null) => void) {
+  if (formBusy.value) return
+  const trigger = document.activeElement
+  if (showForm.value && editor.value?.dirty) {
+    confirmStore.showConfirm('放弃未保存的修改？', '当前收藏的未保存修改将丢失。', () => action(trigger), '放弃修改')
+    return
+  }
+  action(trigger)
+}
+
 const openAdd = () => {
-  formEntry.value = null
-  showForm.value = true
+  if (showForm.value && !formEntry.value) return
+  leaveForm(trigger => {
+    formTrigger = trigger instanceof HTMLElement ? trigger : null
+    if (isBatchMode.value) exitBatch()
+    draftName.value = ''
+    formEntry.value = null
+    showForm.value = true
+  })
 }
 
-const openDetail = (entry: Entry) => {
+const openDetail = (entry: Entry) => leaveForm(trigger => {
+  rememberEntryTrigger(trigger)
+  hideDetailPassword()
+  showForm.value = false
   detailId.value = entry.id
-  /* 不等 await：取到就出那行，取不到（没存密码/解密失败）那行继续缺席 */
-  passwordStore.primePassword(entry.id)
-}
+})
 
-/** 新增/编辑共用同一个表单弹窗；从详情进来时先收起详情，不叠第二层遮罩 */
-const openEdit = (entry: Entry) => {
-  detailId.value = null
+const openEdit = (entry: Entry) => leaveForm(trigger => {
+  rememberEntryTrigger(trigger)
+  hideDetailPassword()
+  detailId.value = entry.id
   formEntry.value = entry
   showForm.value = true
+})
+
+const hideDetailPassword = () => {
+  if (detailEntry.value) delete visiblePasswords.value[detailEntry.value.id]
 }
 
-const closeDetail = () => { detailId.value = null }
+const closeDetail = () => {
+  hideDetailPassword()
+  previewDismissed.value = true
+  detailId.value = null
+  restoreEntryTrigger()
+}
+const closeForm = () => leaveForm(() => {
+  showForm.value = false
+  if (!formEntry.value) void nextTick(() => formTrigger?.focus({ preventScroll: true }))
+})
 
 const evictPassword = (id: string) => {
   delete passwordCache.value[id]
   delete visiblePasswords.value[id]
 }
 
-const onFormSaved = (id: string) => {
+const onFormSaved = async (id: string) => {
   evictPassword(id)
-  fetchEntries((msg) => toastStore.showToast(msg, 'error'))
+  showForm.value = false
+  detailId.value = id
+  await fetchEntries((msg) => toastStore.showToast(msg, 'error'))
 }
 
 const doDelete = (entry: Entry, after?: () => void) => {
@@ -136,8 +204,11 @@ const duplicateEntry = async (entry: Entry) => {
     :has-selection="hasSelection"
     :selected-ids="selectedIds"
     :hidden-selected="hiddenSelected"
-    :visible-passwords="visiblePasswords"
-    :password-cache="passwordCache"
+    :selected-entry-id="detailEntry?.id"
+    :detail-open="showForm || (!isBatchMode && !!detailId && !!detailEntry)"
+    :new-draft="showForm && !formEntry"
+    :new-draft-label="draftName"
+    :form-busy="formBusy"
     @update:search-keyword="searchKeyword = $event"
     @update:active-tab="activeTab = $event"
     @open-add="openAdd"
@@ -147,39 +218,46 @@ const duplicateEntry = async (entry: Entry) => {
     @deselect-all="deselectAll"
     @batch-delete="doBatchDelete"
     @open-detail="openDetail"
-    @open-edit="openEdit"
-    @delete="doDelete"
     @toggle-select="toggleSelect"
-    @toggle-password="togglePassword"
-    @copy-password="copyPassword"
-    @copy-text="copyToClipboard"
-    @open-url="openUrl"
-    @duplicate-entry="duplicateEntry"
     @retry-load="fetchEntries((msg) => toastStore.showToast(msg, 'error'))"
-  />
+  >
 
   <EntryFormDialog
     v-if="showForm"
+    ref="editor"
     :key="formEntry?.id ?? 'new'"
     :categories="categoryNames"
     :entry="formEntry"
-    @close="showForm = false"
+    @close="closeForm"
+    @busy="formBusy = $event"
+    @draft="draftName = $event"
     @saved="onFormSaved"
-    @open-url="openUrl"
   />
 
   <DetailDialog
-    v-if="detailEntry"
+    v-else-if="detailEntry"
     :key="detailEntry.id"
     :entry="detailEntry"
+    :preview="!detailId"
     :visible-passwords="visiblePasswords"
     :password-cache="passwordCache"
     @close="closeDetail"
     @edit="openEdit"
     @delete="doDelete($event, closeDetail)"
+    @duplicate="duplicateEntry"
     @toggle-password="togglePassword"
-    @copy-password="copyPassword"
-    @copy-text="copyToClipboard"
     @open-url="openUrl"
   />
+  <div v-else class="entries-empty-detail">
+    <AppIcon name="navEntries" :size="22" />
+    <h2>未选择条目</h2>
+    <p>选择左侧的收藏查看详情。</p>
+  </div>
+  </EntriesModule>
 </template>
+
+<style scoped>
+.entries-empty-detail { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-muted); }
+.entries-empty-detail h2, .entries-empty-detail p { margin: 0; font-size: var(--text-base); }
+.entries-empty-detail h2 { color: var(--text); }
+</style>

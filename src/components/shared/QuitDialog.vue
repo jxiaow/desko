@@ -86,7 +86,7 @@ function trapFocus(event: KeyboardEvent) {
 
 <style scoped>
 .quit-overlay { z-index: 1100; }
-.quit-dialog { max-width: calc(100vw - 32px); }
+.quit-dialog { width: min(380px, calc(100vw - 32px)); }
 .quit-description { margin: 0; color: var(--text-secondary); font-size: var(--text-base); line-height: 1.8; }
 .quit-hint { margin: var(--space-3) 0 0; color: var(--text-muted); font-size: var(--text-description); line-height: 1.6; }
 </style>

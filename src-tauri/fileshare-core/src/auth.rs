@@ -82,6 +82,15 @@ impl SessionStore {
         }
     }
 
+    /// 网页主动锁定时只撤销当前浏览器在此入口的会话。
+    pub fn revoke_token(&self, token: &str, scope: &str) {
+        if let Ok(mut map) = self.inner.lock() {
+            if map.get(token).is_some_and(|(owner, _)| owner == scope) {
+                map.remove(token);
+            }
+        }
+    }
+
     /// 某一归属的会话全部作废（口令换了）；别的归属不受影响
     pub fn revoke(&self, scope: &str) {
         if let Ok(mut map) = self.inner.lock() {

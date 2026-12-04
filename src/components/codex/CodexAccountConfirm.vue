@@ -1,29 +1,20 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useEscapeClose } from '../../composables/useEscapeClose'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import AppIcon from '../shared/AppIcon.vue'
 const props = defineProps<{ title: string; action: string; busy: boolean; done?: boolean; disabled?: boolean; stage?: string; error?: string; retry?: boolean }>()
 const emit = defineEmits<{ close: []; confirm: []; retry: [] }>()
-const panel = ref<HTMLElement>()
-const previousFocus = document.activeElement as HTMLElement | null
+const panel = ref<HTMLElement | null>(null)
+const { trapFocus } = useDialogFocus(panel, { initialFocus: '.dialog-footer .btn-secondary' })
 function close() { if (!props.busy) emit('close') }
 useEscapeClose(close)
-function trap(event: KeyboardEvent) {
-  const controls = [...panel.value!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href]')].filter(el => el.getClientRects().length)
-  if (!controls.length) { event.preventDefault(); return }
-  const first = controls[0]!, last = controls[controls.length - 1]!
-  if (!controls.includes(document.activeElement as HTMLElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
-  else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
-}
 watch(() => props.busy, busy => { if (busy) panel.value?.focus() }, { flush: 'post' })
-onMounted(() => panel.value?.focus())
-onUnmounted(() => { if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true }) })
 </script>
 <template>
   <Teleport to="body">
     <div class="dialog-overlay" @click.self="close">
-      <section ref="panel" class="dialog codex-account-confirm" role="dialog" aria-modal="true" :aria-label="title" :aria-busy="busy" tabindex="-1" @keydown.tab="trap">
+      <section ref="panel" class="dialog codex-account-confirm" role="dialog" aria-modal="true" :aria-label="title" :aria-busy="busy" tabindex="-1" @keydown.tab="trapFocus">
         <header class="dialog-header"><h3>{{ title }}</h3><button class="dialog-close" type="button" aria-label="关闭" :disabled="busy" @click="close"><AppIcon name="x" :size="15" /></button></header>
         <div class="dialog-body">
           <slot />
@@ -37,7 +28,7 @@ onUnmounted(() => { if (previousFocus?.isConnected) previousFocus.focus({ preven
   </Teleport>
 </template>
 <style>
-.codex-account-confirm { width: 360px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; outline: none; }
+.codex-account-confirm { width: 380px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; outline: none; }
 .codex-account-confirm .dialog-header { min-height: 44px; height: 44px; padding: 0 16px; flex-shrink: 0; }
 .codex-account-confirm .dialog-header h3 { font-size: var(--text-dialog-title); font-weight: 600; }
 .codex-account-confirm .dialog-body { padding: 16px; min-height: 0; overflow: auto; }

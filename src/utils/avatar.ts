@@ -12,6 +12,12 @@ export const avatarLetter = (category?: string | null): string => {
   return c ? c[0].toUpperCase() : UNGROUPED
 }
 
+export function brandInitials(name: string): string {
+  const words = name.trim().replace(/([a-z])([A-Z])/g, '$1 $2').split(/\s+/).filter(Boolean)
+  if (words.length > 1) return words.slice(0, 2).map(word => word[0]).join('').toUpperCase()
+  return Array.from(words[0] || '#').slice(0, 2).join('').toUpperCase()
+}
+
 /** 按身份稳定分配已有分类色，列表排序和筛选不会改变颜色。 */
 export function avatarHue(identity?: string | null): string {
   const value = (identity || '').trim()

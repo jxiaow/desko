@@ -93,7 +93,7 @@ for (const theme of ['paper', 'ink']) {
   await shot('7-form-edit', { element: '.entry-form-dialog' })
 
   // 8 密码自绘显隐钮：填值后点在显示，明文应落在同一颗 32px 字段里
-  const pwd = page.locator('.entry-fields input[placeholder="登录密码"]')
+  const pwd = page.locator('.entry-fields #entry-password')
   await pwd.fill('Tk#2026_ops')
   await page.locator('.entry-fields .pwd-act').click()
   await shot('8-pwd-reveal', { element: '.entry-fields .cred-row' })

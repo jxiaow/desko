@@ -10,7 +10,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import { Extension, mergeAttributes, Node } from '@tiptap/core'
+import { Extension, mergeAttributes, Node, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
@@ -76,12 +76,17 @@ const NoteRhythm = Extension.create({
 const props = withDefaults(defineProps<{
   initialContent?: string
   variant?: 'composer' | 'card' | 'full'
+  tabIndents?: boolean
+  focusOnCreate?: boolean
   placeholder?: string
+  defaultImageWidth?: string
   /** 剪贴板里的图片交外层落盘，换回正文用的 src。目标小记由包着它的那张面绑好，编辑器不问 */
   saveImage?: (source: File | string) => Promise<string | null>
 }>(), {
   initialContent: '',
   variant: 'card',
+  tabIndents: true,
+  focusOnCreate: true,
   placeholder: '输入 / 打开命令...',
   saveImage: undefined,
 })
@@ -99,6 +104,7 @@ const slashMenuEl = ref<HTMLElement | null>(null)
 // Slash command state
 const showSlashMenu = ref(false)
 const slashMenuIndex = ref(0)
+let slashFromToolbar = false
 type SlashMenuPos = { top?: number; left: number; bottom?: number }
 const slashMenuPos = ref<SlashMenuPos>({ left: 0 })
 const slashMenuMaxH = ref(0)
@@ -232,7 +238,7 @@ const SlashCommandExtension = Extension.create({
       // 全屏面有自己的焦点陷阱，Tab 不接管就只会把光标甩到工具栏上。
       // 列表里是嵌套层级，正文里是行首两格；卡片与胶囊没有陷阱，Tab 仍用来出门。
       Tab: ({ editor }) => {
-        if (props.variant !== 'full') return false
+        if (props.variant !== 'full' || !props.tabIndents) return false
         if (editor.isActive('taskItem')) { editor.commands.sinkListItem('taskItem'); return true }
         if (editor.isActive('listItem')) { editor.commands.sinkListItem('listItem'); return true }
         if (editor.isActive('codeBlock')) {
@@ -246,7 +252,7 @@ const SlashCommandExtension = Extension.create({
         return true
       },
       'Shift-Tab': ({ editor }) => {
-        if (props.variant !== 'full') return false
+        if (props.variant !== 'full' || !props.tabIndents) return false
         if (editor.isActive('taskItem')) { editor.commands.liftListItem('taskItem'); return true }
         if (editor.isActive('listItem')) { editor.commands.liftListItem('listItem'); return true }
         let tr = editor.state.tr
@@ -266,6 +272,23 @@ const TAG_PATTERN = /#([\w一-龥]+)/g
 
 /** 图片是正文里的一个块，src 只存附件的 asset 地址，字节留在附件目录里；
  *  width 存书写面百分比，默认半宽，拖右下角手柄调整 */
+const NoteFile = Node.create({
+  name: 'noteFile',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  addAttributes() {
+    return {
+      src: { default: '', parseHTML: element => element.getAttribute('src') },
+      name: { default: '', rendered: false, parseHTML: element => element.textContent },
+    }
+  },
+  parseHTML() { return [{ tag: 'span[data-note-file][src]' }] },
+  renderHTML({ node, HTMLAttributes }) {
+    return ['span', { ...HTMLAttributes, 'data-note-file': '' }, node.attrs.name]
+  },
+})
+
 const NoteImage = Node.create({
   name: 'image',
   group: 'block',
@@ -465,11 +488,12 @@ const editor = useEditor({
     TagHighlightExtension,
     SlashCommandExtension,
     NoteImage,
+    NoteFile,
     NoteRhythm,
   ],
   onCreate: ({ editor }) => {
     // 初次聚焦同步完成，避免延迟一帧后覆盖用户刚设置的选区。
-    if (props.variant !== 'composer' && pageActive.value && !editor.view.hasFocus()) {
+    if (props.focusOnCreate && props.variant !== 'composer' && pageActive.value && !editor.view.hasFocus()) {
       const selection = isBlankContent(props.initialContent)
         ? TextSelection.atStart(editor.state.doc)
         : TextSelection.atEnd(editor.state.doc)
@@ -549,11 +573,12 @@ watch(slashMenuIndex, (newIndex) => {
   }
 })
 
-const checkSlashMenu = (editor: any) => {
+const checkSlashMenu = (editor: Editor) => {
   // 几种书写形态共用同一份草稿：内容同步会在后台那个编辑器上也触发 onUpdate，
   // 只有正在输入的编辑器该跟 slash，否则全屏里会同时浮出两个菜单
   if (!editor.isFocused) return
 
+  slashFromToolbar = false
   const { from } = editor.state.selection
   // Look back up to 50 chars to find / and any query text
   const lineStart = Math.max(0, from - 50)
@@ -578,24 +603,37 @@ const checkSlashMenu = (editor: any) => {
     return
   }
 
+  positionSlashMenu(editor, afterSlash)
+}
+
+function openCommands(anchor?: HTMLElement | null) {
+  const current = editor.value
+  if (!current) return
+  current.commands.focus()
+  slashFromToolbar = true
+  positionSlashMenu(current, '', anchor)
+}
+
+function positionSlashMenu(editor: Editor, query: string, anchor?: HTMLElement | null) {
   // 先定位再显示：反过来会让菜单首帧画在旧坐标（首次进入时是 0,0），然后才跳到光标处
-  const coords = editor.view.coordsAtPos(from)
+  const coords = anchor?.getBoundingClientRect() ?? editor.view.coordsAtPos(editor.state.selection.from)
   const left = Math.max(MARGIN, Math.min(coords.left, window.innerWidth - MENU_W - MARGIN))
 
   // 高度交给内容，只被那一侧的剩余空间截断；下方不够就贴着光标向上翻，
   // 而不是钉在视口顶部——那样菜单会离光标很远，还盖住页面标题栏
   const below = window.innerHeight - coords.bottom - GAP - MARGIN
-  const above = coords.top - GAP - MARGIN
-  if (below >= MENU_MIN_H || below >= above) {
+  const top = anchor?.closest('.note-editor-bar')?.getBoundingClientRect().top ?? coords.top
+  const above = top - GAP - MARGIN
+  if (!anchor && (below >= MENU_MIN_H || below >= above)) {
     slashMenuPos.value = { top: coords.bottom + GAP, left }
     slashMenuMaxH.value = below
   } else {
-    slashMenuPos.value = { bottom: window.innerHeight - coords.top + GAP, left }
+    slashMenuPos.value = { bottom: window.innerHeight - top + GAP, left }
     slashMenuMaxH.value = above
   }
 
   showSlashMenu.value = true
-  slashQuery.value = afterSlash
+  slashQuery.value = query
   slashMenuIndex.value = 0
 }
 
@@ -606,11 +644,11 @@ const executeCommand = (cmd: typeof slashCommands[0]) => {
 
   // Check if current line has content besides the / command
   const lineStart = editor.value.state.doc.resolve(from).start()
-  const beforeSlash = from - 1 - queryLength
+  const beforeSlash = slashFromToolbar ? from : from - 1 - queryLength
   const hasOtherContent = beforeSlash > lineStart
 
-  // Delete / plus the query text
-  editor.value.chain().focus().deleteRange({ from: beforeSlash, to: from }).run()
+  if (!slashFromToolbar) editor.value.chain().focus().deleteRange({ from: beforeSlash, to: from }).run()
+  slashFromToolbar = false
 
   // 行上还有别的内容：先拆成新块，再让命令作用在这个空块上。
   // 早先用 insertContentAt('\n') 只是插了个段内硬换行，正文会掉到勾选框下面一行。
@@ -961,7 +999,7 @@ const redo = () => { editor.value?.chain().focus().redo().run() }
 const insertImage = (src: string) => {
   const ed = editor.value
   if (!ed) return
-  const width = props.variant === 'full' ? '55%' : '30%'
+  const width = props.defaultImageWidth ?? (props.variant === 'full' ? '55%' : '30%')
   ed.chain().focus().insertContent({ type: 'image', attrs: { src, width } }).run()
 }
 
@@ -990,9 +1028,13 @@ const onPaste = async (e: ClipboardEvent) => {
   }
 }
 
+const insertFile = (src: string, name: string) => {
+  editor.value?.chain().focus().insertContent({ type: 'noteFile', attrs: { src, name } }).run()
+}
+
 const scrollTarget = computed(() => props.variant !== 'full' ? editor.value?.view.dom ?? null : null)
 
-defineExpose({ focusEnd, insertText, insertImage, undo, redo, canUndo, canRedo })
+defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, undo, redo, canUndo, canRedo })
 </script>
 
 <template>
@@ -1335,7 +1377,7 @@ defineExpose({ focusEnd, insertText, insertImage, undo, redo, canUndo, canRedo }
 /* B / I / S 用字面形，不为一枚字母新增图标 */
 .fmt-glyph {
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1;
 }

@@ -5,10 +5,16 @@ const VOICE_MAX_CHARS = 40
 const HANG_RE = /^\s*(?:[-–—•·]|\d{1,2}[.、)])\s+/
 
 /** 给阅读层打排版类：空段只作段落分隔，手写列表要悬挂缩进。 */
-export function markNoteRhythm(html: string): string {
+export function markNoteRhythm(html: string, interactiveFiles = false): string {
   if (!html) return html
   const div = document.createElement('div')
   div.innerHTML = html
+  if (interactiveFiles) {
+    for (const file of div.querySelectorAll('[data-note-file][src]')) {
+      file.setAttribute('role', 'button')
+      file.setAttribute('tabindex', '0')
+    }
+  }
   for (const el of Array.from(div.children)) {
     if (el.tagName !== 'P') continue
     // 只剩图片、换行、勾选框的块仍是内容，不算空段
@@ -25,7 +31,7 @@ export function noteDisplay(html: string) {
   const first = div.firstElementChild
   const firstText = (first?.textContent ?? '').trim()
   // 混排图片或任务的块仍是正文，不能为提升文字标题把其中的内容一并藏掉。
-  const hasStructure = !!first?.querySelector('img, input, ul, ol, pre')
+  const hasStructure = !!first?.querySelector('img, input, ul, ol, pre, [data-note-file]')
   const hideFirstBlock = !!first && HEADINGS.has(first.tagName) && !!firstText && !hasStructure
   const voiceFirst = !hideFirstBlock && !!first && !hasStructure
     && (first.tagName === 'P' || HEADINGS.has(first.tagName))

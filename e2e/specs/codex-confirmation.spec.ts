@@ -33,6 +33,21 @@ test('API Key 账号没有不适用的刷新登录令牌入口', async ({ page }
   await expect(page.getByRole('button', { name: '刷新账号信息', exact: true })).toBeVisible()
 })
 
+test('账号删除确认从更多菜单打开，按 Esc 后归还焦点', async ({ page }) => {
+  await bootUnlocked(page, {
+    settings: { codex_enabled: 'true' },
+    codex: { accounts: [{ email: 'delete@example.invalid' }] },
+  }, '/codex')
+  const menu = page.getByRole('button', { name: '更多操作', exact: true })
+  await menu.click()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '删除账号', exact: true })
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(menu).toBeFocused()
+})
+
 
 test('导出凭据为 JSON 文件，取消确认或保存均不会读取凭据', async ({ page }) => {
   await bootUnlocked(page, {
@@ -54,6 +69,8 @@ test('导出凭据为 JSON 文件，取消确认或保存均不会读取凭据',
   await openExport()
   await confirm.getByRole('button', { name: '确定', exact: true }).click()
   await expect.poll(() => e2e.count(page, 'dialog:save')).toBe(1)
+  const descriptor = await page.evaluate(() => window.__E2E__!.invocations.find(call => call.cmd === 'dialog:save')!.args.descriptor)
+  expect(descriptor).toMatchObject({ defaultPath: 'codex-account-export@example.invalid.json' })
   expect(await e2e.count(page, 'export_codex_accounts')).toBe(0)
   expect(await e2e.count(page, 'fs:writeFile')).toBe(0)
 

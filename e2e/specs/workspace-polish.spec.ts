@@ -7,20 +7,15 @@ for (const theme of ['paper', 'ink']) {
     await page.setViewportSize({ width: 1040, height: 740 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await bootUnlocked(page, {
-      settings: { theme, mfa_enabled: 'true' },
+      settings: { theme },
       notes: [{ title: '会前准备', content_html: '<p>确认试用反馈与交付时间。</p>' }],
-      mfaTokens: [
-        { issuer: 'GitHub', label: 'alice@example.invalid' },
-        { issuer: 'Cloudflare', label: 'work@example.invalid' },
-        { issuer: 'Notion', label: 'docs@example.invalid' },
-      ],
     }, '/notes')
 
     const sheet = page.locator('.workspace-surface')
-    await expect(sheet).toHaveCSS('margin-left', '6px')
-    await expect(sheet).toHaveCSS('margin-right', '6px')
-    await expect(page.locator('.titlebar-count')).toContainText('1 条')
-    await expect(page.locator('.nav-item.active .nav-count')).toHaveCount(0)
+    await expect(sheet).toHaveCSS('margin-left', '0px')
+    await expect(sheet).toHaveCSS('margin-right', '0px')
+    await expect(page.locator('.workspace-page-count')).toContainText('1 条')
+    await expect(page.locator('.nav-item.active .nav-count')).toHaveText('1')
     const search = page.locator('#workspace-page-toolbar .search-box').first()
     const input = search.locator('input')
     await expect(input).toBeVisible()
@@ -35,11 +30,9 @@ for (const theme of ['paper', 'ink']) {
     await expect(search).not.toHaveCSS('border-top-color', searchBorder)
     expect(await search.boundingBox()).toEqual(searchBox)
 
-    const composer = page.locator('.composer')
+    const editor = page.getByRole('region', { name: '小记工作区' })
     const memo = page.locator('.memo').first()
-    const readBackground = await memo.evaluate(el => getComputedStyle(el).backgroundColor)
-    await expect(composer).not.toHaveCSS('background-color', readBackground)
-    for (const card of [composer, memo]) {
+    for (const card of [editor, memo]) {
       const before = await card.boundingBox()
       const shadow = await card.evaluate(el => getComputedStyle(el).boxShadow)
       await card.hover()
@@ -47,8 +40,20 @@ for (const theme of ['paper', 'ink']) {
       await expect(card).toHaveCSS('box-shadow', shadow)
       expect(await card.boundingBox()).toEqual(before)
     }
+  })
 
-    await page.locator('a.nav-item[href="/mfa"]').click()
+  test(`${theme} 验证码颜色与表单聚焦不改变布局`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-04T10:00:08Z'))
+    await page.setViewportSize({ width: 1040, height: 740 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await bootUnlocked(page, {
+      settings: { theme, mfa_enabled: 'true' },
+      mfaTokens: [
+        { issuer: 'GitHub', label: 'alice@example.invalid' },
+        { issuer: 'Cloudflare', label: 'work@example.invalid' },
+        { issuer: 'Notion', label: 'docs@example.invalid' },
+      ],
+    }, '/mfa')
     const cards = page.locator('.mfa-card')
     await expect(cards).toHaveCount(3)
     const card = cards.first()
@@ -59,11 +64,11 @@ for (const theme of ['paper', 'ink']) {
     const tiles = await cards.locator('.mfa-tile').evaluateAll(items => items.map(el => getComputedStyle(el).backgroundColor))
     expect(new Set(tiles).size).toBeGreaterThan(1)
 
-    await page.getByRole('button', { name: '新增验证码', exact: true }).click()
+    await page.getByRole('button', { name: '添加验证码', exact: true }).click()
     const overlay = page.locator('.dialog-overlay')
-    await expect(overlay).toHaveCSS('backdrop-filter', 'none')
-    await page.getByRole('tab', { name: '手动密钥' }).click()
-    const field = page.getByPlaceholder('如 GitHub')
+    await expect(overlay).toHaveCSS('backdrop-filter', 'blur(6px)')
+    await page.getByRole('tab', { name: '手动输入密钥' }).click()
+    const field = page.getByLabel('服务名称')
     const fieldBox = await field.boundingBox()
     const fieldBorder = await field.evaluate(el => getComputedStyle(el).borderBottomColor)
     await page.keyboard.press('Tab')
@@ -72,7 +77,6 @@ for (const theme of ['paper', 'ink']) {
     await expect(field).toHaveCSS('outline-style', 'none')
     await expect(field).not.toHaveCSS('border-bottom-color', fieldBorder)
     await expect(field).toHaveCSS('border-bottom-width', '1px')
-    await expect(field).toHaveCSS('box-shadow', /inset/)
     expect(await field.boundingBox()).toEqual(fieldBox)
   })
 }

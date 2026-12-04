@@ -54,13 +54,13 @@ describe('merge selected notes', () => {
     store.notes[0].starred = true
     store.mergeSelectedNotes()
     expect(notesApi.createNote).not.toHaveBeenCalled()
-    expect(useConfirmStore().confirmDialog).toMatchObject({ title: '合并小记', actionLabel: '合并', message: '2 条小记将合成一条，原条目将被删除，此操作不可撤销。' })
+    expect(useConfirmStore().confirmDialog).toMatchObject({ title: '合并笔记', actionLabel: '合并', message: '2 条笔记将合成一条，原条目将被删除，此操作不可撤销。' })
     await useConfirmStore().confirmDialog.onConfirm()
     expect(notesApi.createNote).toHaveBeenCalledWith({ title: 'old', content_html: '<p>old</p><p>new #工作</p>', category: '工作' })
     expect(store.notes).toHaveLength(1)
     expect(store.notes[0]).toMatchObject({ id: 'merged', pinned: false, starred: false, archived: false })
     expect(store.isBatchMode).toBe(false)
-    expect(useToastStore().toast.message).toBe('已合并 2 条小记')
+    expect(useToastStore().toast.message).toBe('已合并 2 条笔记')
   })
 
   it('rejects mixed encryption without confirmation or API calls', () => {
@@ -69,20 +69,20 @@ describe('merge selected notes', () => {
     store.mergeSelectedNotes()
     expect(useConfirmStore().confirmDialog.show).toBe(false)
     expect(notesApi.createNote).not.toHaveBeenCalled()
-    expect(useToastStore().toast.message).toContain('加密与未加密小记不能混合合并')
+    expect(useToastStore().toast.message).toContain('加密与未加密笔记不能混合合并')
   })
 
   it('counts locked notes and rechecks unlocking after confirmation', async () => {
     const store = selected(true)
     store.noteKey.is_open = false
     store.mergeSelectedNotes()
-    expect(useToastStore().toast.message).toBe('未合并：2 条小记未解锁')
+    expect(useToastStore().toast.message).toBe('未合并：2 条笔记未解锁')
     expect(useConfirmStore().confirmDialog.show).toBe(false)
     store.noteKey.is_open = true
     store.mergeSelectedNotes()
     delete store.notePlains.old
     await useConfirmStore().confirmDialog.onConfirm()
-    expect(useToastStore().toast.message).toBe('未合并：1 条小记未解锁')
+    expect(useToastStore().toast.message).toBe('未合并：1 条笔记未解锁')
     expect(notesApi.createNote).not.toHaveBeenCalled()
   })
 

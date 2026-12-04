@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { bootUnlocked, e2e, openSettings, tipButton, visiblePane } from '../helpers'
+import { bootUnlocked, e2e, openNoteEditor, openSettings, tipButton, visiblePane } from '../helpers'
 
 test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷键跟随当前页面', async ({ page }) => {
   await bootUnlocked(page, {
@@ -8,9 +8,8 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
     // 三页的搜索框都只在有内容时挂载，空库那一轮 .search-box 直接不存在
     fileShortcuts: [{ name: 'demo.txt', path: 'C:/Work/demo.txt', shortcut_type: 'file' }],
   })
-  await page.locator('.memo').hover()
-  await page.locator('.memo-edit').click()
-  await page.locator('.memo.editing .ProseMirror').fill('切换模块后继续编辑')
+  const editor = await openNoteEditor(page.locator('.memo'))
+  await editor.locator('.ProseMirror').fill('切换模块后继续编辑')
 
   for (const module of ['entries', 'files', 'notes']) {
     await page.locator(`a.nav-item[href="/${module}"]`).click()
@@ -21,9 +20,9 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
     await expect(search).toBeFocused()
   }
 
-  await expect(page.locator('.memo.editing')).toBeVisible()
-  await expect(page.locator('.memo.editing .ProseMirror')).toHaveText('切换模块后继续编辑')
-  await expect(page.locator('.titlebar-crumb')).toHaveText('小记')
+  await expect(editor).toBeVisible()
+  await expect(editor.locator('.ProseMirror')).toHaveText('切换模块后继续编辑')
+  await expect(page.locator('.workspace-page-title')).toHaveText('笔记')
   await expect(page.locator('#workspace-page-toolbar .page-bar')).toHaveCount(1)
   await expect(page.locator('#workspace-directory-content .directory-list')).toHaveCount(0)
   await expect.poll(async () => (await e2e.snapshot(page)).notes[0].content_html).toContain('切换模块后继续编辑')
@@ -39,15 +38,11 @@ test('切回小记保留列表滚动位置：卡片是摘要，读全文去阅�
           : Array.from({ length: 15 }, (_, line) => `<p>记录 ${i} 第 ${line} 行</p>`).join(''),
     })),
   })
+  await page.evaluate(() => document.fonts.ready)
   const first = page.locator('.memo').first()
-  const body = first.locator('.memo-body')
-  // 长正文按预算整块收行，卡上不再就地展开
-  await expect(first.locator('.memo-unfold')).toHaveCount(0)
-  await expect.poll(() => body.evaluate(el => el.style.maxHeight)).not.toBe('')
-  // 截断卡才带渐隐标记：读完就收口的短卡不淡
-  await expect(body).toHaveAttribute('data-clamped', '')
-  await expect(page.locator('.memo-body[data-clamped]')).toHaveCount(29)
-  await expect(body).toHaveCSS('mask-image', /linear-gradient/)
+  const body = first.locator('.note-row-excerpt')
+  await expect(body).toHaveCSS('text-overflow', 'ellipsis')
+  await expect.poll(() => body.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
   const clamped = await body.evaluate(el => el.getBoundingClientRect().height)
   const stream = page.locator('.stream')
   await stream.evaluate(el => { el.scrollTop = 600 })
@@ -81,18 +76,18 @@ test('切回收藏保留批量选择，隐藏页面不会响应 Escape', async (
 test('切回 Codex 保留子视图并恢复对应标题', async ({ page }) => {
   await bootUnlocked(page, { settings: { codex_enabled: 'true' } }, '/codex')
   await page.getByRole('navigation', { name: 'Codex 视图' }).getByRole('button', { name: '会话', exact: true }).click()
-  await expect(page.locator('.titlebar-crumb')).toHaveText('Codex 会话')
+  await expect(page.locator('.workspace-page-title')).toHaveText('Codex')
   await page.locator('a.nav-item[href="/notes"]').click()
-  await expect(page.locator('.titlebar-crumb')).toHaveText('小记')
+  await expect(page.locator('.workspace-page-title')).toHaveText('笔记')
   await page.locator('a.nav-item[href="/codex"]').click()
   await expect(page.locator('.cx-tab.active')).toHaveText('会话')
-  await expect(page.locator('.titlebar-crumb')).toHaveText('Codex 会话')
+  await expect(page.locator('.workspace-page-title')).toHaveText('Codex')
 })
 
 test('隐藏的小记不接收局域网传输页的原生拖放', async ({ page }) => {
   await bootUnlocked(page, {
     settings: { fileshare_enabled: 'true' },
-    fileshare: { running: true },
+    fileshare: { running: true, shareDirs: ['C:/test/Shared'] },
   })
   await page.locator('a.nav-item[href="/fileshare"]').click()
   await expect(page.getByRole('button', { name: '停止服务', exact: true })).toBeVisible()

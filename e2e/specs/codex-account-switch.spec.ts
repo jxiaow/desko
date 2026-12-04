@@ -13,7 +13,7 @@ async function boot(page: Page, switchUx: NonNullable<E2EConfig['codex']>['switc
   await expect(row(page, 0)).toBeVisible()
 }
 async function switchDialog(page: Page, i = 1) {
-  await row(page, i).locator('.action-btn.primary').click()
+  await row(page, i).getByRole('button', { name: /^(切换|重新应用)$/ }).click()
   await expect(modal(page)).toBeVisible()
   await expect(modal(page).getByRole('button', { name: /^切换/ })).toBeEnabled()
   return modal(page)
@@ -40,7 +40,7 @@ test('A/B 设置只有 Windows 重启开关，默认关闭，保留 WSL 用量�
 
 test('C/H WSL 徽标来自探测，当前项可重新应用，API Key 有禁用原因', async ({ page }) => {
   await boot(page, { wsl: { targets } })
-  await expect(row(page, 0).locator('.badge.wsl')).toHaveText('WSL 使用中')
+  await expect(row(page, 0).locator('.badge.wsl')).toHaveText('WSL')
   await shot(page, 'C-accounts')
   let pop = await menu(page, 0)
   await expect(pop.getByRole('button', { name: '重新应用到 WSL', exact: true })).toBeEnabled()
@@ -59,7 +59,7 @@ test('D1/D2 默认不勾 WSL，取消无写入，勾选后显示真实范围并�
   await expect(dialog.getByRole('checkbox')).not.toBeChecked()
   await expect(dialog).toContainText('WSL 继续使用 main@example.invalid')
   await expect(dialog.locator('.switch-scopes')).not.toContainText('后台')
-  expect(Math.round((await dialog.boundingBox())!.width)).toBe(360)
+  expect(Math.round((await dialog.boundingBox())!.width)).toBe(380)
   await shot(page, 'D1-switch-windows')
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   expect(await e2e.count(page, 'switch_codex_account')).toBe(0)
@@ -266,7 +266,7 @@ for (const theme of ['paper', 'ink']) for (const width of [800, 1040]) {
     expect(await e2e.count(page,'get_codex_wsl_assignment')).toBe(before)
     const box=(await settings.boundingBox())!
     expect(box.width).toBeLessThanOrEqual(width-32)
-    if(width===1040){expect(box.width).toBe(760);expect(box.height).toBe(560)}
+    if(width===1040){expect(box.width).toBe(760);expect(box.height).toBe(540)}
     await settings.getByRole('button',{name:'关闭',exact:true}).click()
     await shot(page,`${prefix}-B-accounts`)
     let pop=await menu(page,1)

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog'
 import jsQR from 'jsqr'
 import { mfaApi, type MfaCode } from '../../services/api/mfa'
-import { avatarHue, avatarLetter } from '../../utils/avatar'
+import { avatarHue } from '../../utils/avatar'
 import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
@@ -12,7 +12,6 @@ import { useDialogFocus } from '../../composables/useDialogFocus'
 import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import AppIcon from '../shared/AppIcon.vue'
-import CreateAction from '../shared/CreateAction.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { isWebRuntime } from '../../services/runtime'
 import { writeClipboardText } from '../../utils/clipboard'
@@ -23,14 +22,30 @@ const workspaceLayout = useWorkspaceLayout()
 const confirmStore = useConfirmStore()
 const webRuntime = isWebRuntime()
 
-/* 档面取发行方首字，淡染色由发行方与账号共同决定。 */
-
 const codes = ref<MfaCode[]>([])
 const loading = ref(true)
+const loadFailed = ref(false)
+const search = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
+const addButton = ref<HTMLButtonElement | null>(null)
+const emptyAddButton = ref<HTMLButtonElement | null>(null)
+const filteredCodes = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  if (!query) return codes.value
+  return codes.value.filter(({ issuer, label }) =>
+    issuer?.toLowerCase().includes(query) || label.toLowerCase().includes(query),
+  )
+})
+
+const clearSearch = () => {
+  search.value = ''
+  searchInput.value?.focus()
+}
+
 let timer: number | undefined
 let refreshing = false
 
-/** 刚复制成功的卡片 id：验证码区短暂翻成「已复制」再转回 */
+/** 只在成功写入剪贴板后显示卡片回执。 */
 const copiedId = ref<string | null>(null)
 let copiedTimer: number | undefined
 /** 本次刷新里码值变了的卡：换码闪光（只在数字真换新时走，不是入场动画） */
@@ -45,6 +60,7 @@ async function refresh() {
   const firstLoad = loading.value
   try {
     codes.value = await mfaApi.codes()
+    loadFailed.value = false
     if (!firstLoad) {
       const changed = new Set(
         codes.value.filter((c) => prev.get(c.id) !== c.code).map((c) => c.id),
@@ -56,6 +72,7 @@ async function refresh() {
       }
     }
   } catch (e) {
+    loadFailed.value = true
     toastStore.showToast(errText(e), 'error')
   } finally {
     refreshing = false
@@ -94,9 +111,14 @@ const grouped = (c: MfaCode) => {
   return c.digits > half ? `${c.code.slice(0, half)} ${c.code.slice(half)}` : c.code
 }
 
-/* 圆环倒计时：r=14 → 周长≈88，剩余越多描边越满（stroke-dashoffset 从 0 满环到 88 空环） */
-const RING = 88
-const ringOffset = (c: MfaCode) => RING * (1 - Math.max(c.remaining, 0) / Math.max(c.period, 1))
+const brandColors = new Map([
+  ['github', '#24292f'],
+  ['cloudflare', '#ea580c'],
+  ['aws console', '#d97706'],
+])
+const brandColor = (identity: string) => brandColors.get(identity.trim().toLowerCase()) ?? avatarHue(identity)
+
+const progress = (c: MfaCode) => Math.min(100, Math.max(0, c.remaining) / Math.max(1, c.period) * 100)
 
 const copyCode = async (c: MfaCode) => {
   try {
@@ -104,7 +126,7 @@ const copyCode = async (c: MfaCode) => {
     toastStore.showToast('验证码已复制')
     copiedId.value = c.id
     if (copiedTimer) window.clearTimeout(copiedTimer)
-    copiedTimer = window.setTimeout(() => { copiedId.value = null }, 1200)
+    copiedTimer = window.setTimeout(() => { copiedId.value = null }, 1400)
   } catch {
     toastStore.showToast('复制失败', 'error')
   }
@@ -130,7 +152,8 @@ const uriInput = ref('')
 const manualForm = ref({ issuer: '', label: '', secret: '' })
 const busy = ref(false)
 
-const openAdd = () => {
+const openAdd = (event: MouseEvent) => {
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
   addTab.value = 'uri'
   uriInput.value = ''
   manualForm.value = { issuer: '', label: '', secret: '' }
@@ -138,12 +161,23 @@ const openAdd = () => {
 }
 
 const closeAdd = () => {
+  if (busy.value) return
   showAddDialog.value = false
 }
 
 useEscapeClose(closeAdd, () => showAddDialog.value)
 const addDialog = ref<HTMLElement | null>(null)
-const { trapFocus } = useDialogFocus(addDialog, { when: () => showAddDialog.value, initialFocus: '.uri-box' })
+const { trapFocus } = useDialogFocus(addDialog, { when: () => showAddDialog.value, initialFocus: '.uri-box, #mfa-issuer' })
+
+const switchTabFromKeyboard = async (event: KeyboardEvent) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || busy.value) return
+  event.preventDefault()
+  if (event.key === 'Home') addTab.value = 'uri'
+  else if (event.key === 'End') addTab.value = 'manual'
+  else addTab.value = addTab.value === 'uri' ? 'manual' : 'uri'
+  await nextTick()
+  addDialog.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+}
 
 const submitAdd = async () => {
   if (busy.value) return
@@ -158,8 +192,11 @@ const submitAdd = async () => {
         manualForm.value.issuer.trim() || undefined,
       )
     }
-    closeAdd()
+    showAddDialog.value = false
+    const emptyTrigger = emptyAddButton.value
     await refresh()
+    // 首条验证码保存后，原来的空态按钮随空态卸载。
+    if (emptyTrigger && pageActive.value && document.activeElement === document.body) addButton.value?.focus()
     toastStore.showToast('已添加')
   } catch (e) {
     toastStore.showToast(errText(e), 'error')
@@ -247,6 +284,7 @@ const jsQRFrom = (img: ImageData): string | null =>
 
 /* 截图直接 Ctrl+V 贴进弹窗也能识别，省一次存盘再选文件 */
 const onPaste = async (e: ClipboardEvent) => {
+  if (busy.value) return
   const items = e.clipboardData?.items
   if (!items) return
   for (const item of items) {
@@ -270,146 +308,136 @@ const onPaste = async (e: ClipboardEvent) => {
 }
 
 const pageHead = usePageHeadStore()
+const tokenCount = computed(() => `${codes.value.length} 个令牌`)
 watchEffect(() => {
-  if (pageActive.value) pageHead.setHead('验证码', codes.value.length ? `${codes.value.length} 个账号` : '')
+  if (pageActive.value) pageHead.setHead('验证码', loading.value || (loadFailed.value && !codes.value.length) ? '' : tokenCount.value)
 })
 </script>
 
 <template>
-  <div class="content-inner" @paste="onPaste">
-    <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
-    <div v-if="loading || codes.length" class="page-bar">
-      <div class="page-actions">
-        <CreateAction label="新增验证码" @click="openAdd" />
-      </div>
-    </div>
-    </Teleport>
-
-    <div v-if="loading" class="card-grid">
-      <div class="mfa-card skeleton" v-for="n in 3" :key="n">
-        <div class="card-top">
-          <span class="skeleton-slot"></span>
-          <span class="skeleton-line w40"></span>
+  <div class="mfa-module">
+    <Teleport v-if="pageActive" :to="workspaceToolbarTarget" :disabled="!workspaceLayout" defer>
+      <div class="mfa-stage-actions" :class="{ 'stage-bar': !workspaceLayout }">
+        <div v-if="!workspaceLayout" class="mfa-stage-identity">
+          <h1 class="stage-title">验证码</h1>
+          <span v-if="!loading && (!loadFailed || codes.length)">{{ tokenCount }}</span>
         </div>
-        <span class="skeleton-line w70 tall"></span>
-      </div>
-    </div>
-
-    <div v-else-if="codes.length > 0" class="card-grid">
-      <div
-        v-for="c in codes"
-        :key="c.id"
-        class="mfa-card"
-        :class="{ expiring: c.remaining <= 5, flash: flashedIds.has(c.id) }"
-        role="button"
-        tabindex="0"
-        :aria-label="`复制 ${c.issuer || c.label} 的验证码`"
-        title="点击复制验证码"
-        @click="copyCode(c)"
-        @keydown.enter.self.prevent="copyCode(c)"
-        @keydown.space.self.prevent="copyCode(c)"
-      >
-        <!-- 服务和账号分行，长账号不挤占服务名称。 -->
-        <div class="card-top">
-          <span class="mfa-tile grid-slot" :style="{ '--gc-hue': avatarHue([c.issuer, c.label].filter(Boolean).join(':')) }" aria-hidden="true">{{ avatarLetter(c.issuer || c.label) }}</span>
-          <span class="card-identity">
-          <span class="card-issuer" :title="c.issuer || c.label">{{ c.issuer || c.label }}</span>
-          <span v-if="c.issuer && c.label" class="card-label" :title="c.label">{{ c.label }}</span>
-          </span>
-          <button class="ib danger card-del" type="button" title="删除" @click.stop="confirmDelete(c)">
-            <AppIcon name="trash" :size="14" />
+        <div class="mfa-controls">
+          <label class="search-wrap">
+            <AppIcon name="search" :size="13" />
+            <input ref="searchInput" v-model="search" type="search" aria-label="按服务名或账号搜索" placeholder="搜索服务名或账号" />
+          </label>
+          <button ref="addButton" class="btn btn-primary" type="button" @click="openAdd">
+            <AppIcon name="plus" :size="13" /> 添加验证码
           </button>
         </div>
-        <!-- 码行：24px 等宽六位/八位码 + 右下圆环倒计时（环心读秒） -->
-        <div class="card-code-row">
-          <div class="card-code" :class="{ copied: copiedId === c.id }" aria-live="polite">{{ copiedId === c.id ? '已复制' : grouped(c) }}</div>
-          <AppIcon class="card-copy" name="copy" :size="15" />
-          <span class="ring" aria-hidden="true">
-            <svg width="32" height="32">
-              <circle cx="16" cy="16" r="14" fill="none" stroke="var(--fill)" stroke-width="2.5" />
-              <circle
-                class="ring-fg"
-                cx="16"
-                cy="16"
-                r="14"
-                fill="none"
-                stroke-width="2.5"
-                stroke-linecap="round"
-                :stroke-dasharray="RING"
-                :stroke-dashoffset="ringOffset(c)"
-              />
-            </svg>
-            <b class="timer-text">{{ Math.max(c.remaining, 0) }}s</b>
-          </span>
+      </div>
+    </Teleport>
+
+    <div class="scroll-body mfa-scroll" :aria-busy="loading">
+      <div v-if="loading" class="mfa-loading" role="status" aria-label="正在加载验证码">
+        <span class="skel"></span>
+        <span class="skel"></span>
+        <span class="skel"></span>
+        <span class="skel"></span>
+      </div>
+
+      <div v-else-if="filteredCodes.length" class="mfa-grid">
+        <div
+          v-for="c in filteredCodes"
+          :key="c.id"
+          class="mfa-card mfa-token"
+          :class="{ expiring: c.remaining < 10, flash: flashedIds.has(c.id) }"
+        >
+          <button class="card-copy-target" type="button" :aria-label="`复制 ${c.issuer || c.label} 的验证码`" @click="copyCode(c)"></button>
+          <div class="card-top">
+            <div class="card-identity">
+              <span class="dot mfa-tile" :style="{ backgroundColor: brandColor(c.issuer || c.label) }" aria-hidden="true"></span>
+              <div class="card-issuer" :title="c.issuer || c.label">{{ c.issuer || c.label }}</div>
+              <div v-if="c.issuer && c.label" class="card-label" :title="c.label">{{ c.label }}</div>
+            </div>
+            <span class="timer-text" :aria-label="`剩余 ${Math.max(c.remaining, 0)} 秒`">{{ Math.max(c.remaining, 0) }}s</span>
+            <button class="card-del" type="button" title="删除" :aria-label="`删除 ${c.issuer || c.label} 的验证码`" @click="confirmDelete(c)">
+              <AppIcon name="x" :size="12" />
+            </button>
+          </div>
+          <div class="card-code">{{ grouped(c) }}</div>
+          <div class="card-copy" :class="{ copied: copiedId === c.id }" aria-live="polite">
+            <template v-if="copiedId === c.id"><AppIcon name="check" :size="13" /> 已复制</template>
+            <template v-else>点击复制</template>
+          </div>
+          <div class="mfa-progress" aria-hidden="true">
+            <div class="mfa-progress-fill" :style="{ width: `${progress(c)}%` }"></div>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="state-box" :class="{ 'mfa-empty-state': !codes.length && !loadFailed }">
+        <div v-if="codes.length" class="state-inner">
+          <h2>没有匹配的验证码</h2>
+          <p>尝试更换关键词或清除当前筛选。</p>
+          <button class="btn btn-ghost" type="button" @click="clearSearch">清除筛选</button>
+        </div>
+        <div v-else-if="loadFailed" class="state-inner">
+          <h2 class="state-error">读取验证码失败</h2>
+          <p>本地服务暂不可用或权限受限，请稍后重试。</p>
+          <button class="btn btn-primary" type="button" @click="refresh">重试</button>
+        </div>
+        <div v-else class="state-inner">
+          <h2>还没有验证码</h2>
+          <p>创建第一条记录后，内容将显示在这里。</p>
+          <button ref="emptyAddButton" class="btn btn-primary" type="button" @click="openAdd">
+            <AppIcon name="plus" :size="13" /> 添加第一条
+          </button>
         </div>
       </div>
     </div>
 
-    <div v-else class="empty-state mfa-empty-state module-empty-state">
-      <div class="empty-icon"><AppIcon name="navMfa" :size="24" /></div>
-      <div class="empty-title">暂无验证码</div>
-      <p class="empty-desc">集中查看动态验证码，点击卡片即可复制。</p>
-      <div class="empty-actions"><button class="btn-primary" type="button" @click="openAdd"><AppIcon name="plus" :size="14" />添加第一个验证码</button></div>
-      <p class="empty-note">支持 otpauth 链接、密钥和二维码图片</p>
-    </div>
-
-    <!-- Add Dialog -->
     <Transition name="dialog">
-      <div v-if="showAddDialog" class="dialog-overlay" @mousedown.self.prevent>
-        <div ref="addDialog" class="dialog" role="dialog" aria-modal="true" aria-label="添加验证码" tabindex="-1" @keydown.tab="trapFocus" @paste="onPaste">
-          <div class="dialog-header">
-            <div class="dialog-header-left">
-              <h3>添加验证码</h3>
-            </div>
-            <button class="dialog-close" @click="closeAdd" title="关闭">
+      <div v-if="showAddDialog" class="dialog-overlay mfa-overlay" @mousedown.self.prevent @click.self="closeAdd">
+        <div ref="addDialog" class="modal mfa-add-dialog" role="dialog" aria-modal="true" aria-labelledby="mfa-dialog-title" :aria-busy="busy" tabindex="-1" @keydown.tab="trapFocus" @paste="onPaste">
+          <div class="modal-head">
+            <h3 id="mfa-dialog-title">添加验证码</h3>
+            <button class="dialog-close modal-close" type="button" :disabled="busy" @click="closeAdd" title="关闭">
               <AppIcon name="x" :size="16" />
             </button>
           </div>
-          <div class="dialog-body">
-            <div class="seg" role="tablist">
-              <button class="seg-btn" :class="{ on: addTab === 'uri' }" type="button" role="tab" @click="addTab = 'uri'">otpauth 链接</button>
-              <button class="seg-btn" :class="{ on: addTab === 'manual' }" type="button" role="tab" @click="addTab = 'manual'">手动密钥</button>
-            </div>
-
-            <template v-if="addTab === 'uri'">
-              <div class="form-group">
-                <label>链接</label>
-                <textarea
-                  v-model="uriInput"
-                  class="uri-box"
-                  rows="3"
-                  placeholder="otpauth://totp/…"
-                  spellcheck="false"
-                ></textarea>
-              </div>
-              <div class="qr-row">
-                <input v-if="webRuntime" ref="imageInput" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,image/png,image/jpeg,image/webp,image/bmp" class="qr-file-input" aria-label="选择二维码图片" @change="onWebImageSelected" />
-                <button class="btn-secondary" @click="scanFromImageFile">
-                  <AppIcon name="image" :size="14" />
-                  识别图片
-                </button>
-                <span class="qr-hint">或 Ctrl+V 粘贴图片</span>
-              </div>
-            </template>
-
-            <template v-else>
-              <div class="form-group">
-                <label>服务名（可选）</label>
-                <input v-model="manualForm.issuer" placeholder="如 GitHub" />
-              </div>
-              <div class="form-group">
-                <label>账号</label>
-                <input v-model="manualForm.label" placeholder="如 alice@example.com" />
-              </div>
-              <div class="form-group">
-                <label>密钥（Base32）</label>
-                <input v-model="manualForm.secret" placeholder="如 JBSWY3DPEHPK3PXP" spellcheck="false" />
-              </div>
-            </template>
+          <div class="modal-tabs" role="tablist" aria-label="添加方式" @keydown="switchTabFromKeyboard">
+            <button id="mfa-uri-tab" class="modal-tab" :class="{ active: addTab === 'uri' }" type="button" role="tab" :aria-selected="addTab === 'uri'" :tabindex="addTab === 'uri' ? 0 : -1" aria-controls="mfa-uri-panel" :disabled="busy" @click="addTab = 'uri'">粘贴 otpauth URI</button>
+            <button id="mfa-manual-tab" class="modal-tab" :class="{ active: addTab === 'manual' }" type="button" role="tab" :aria-selected="addTab === 'manual'" :tabindex="addTab === 'manual' ? 0 : -1" aria-controls="mfa-manual-panel" :disabled="busy" @click="addTab = 'manual'">手动输入密钥</button>
           </div>
-          <div class="dialog-footer">
-            <button class="btn-secondary" @click="closeAdd">取消</button>
-            <button class="btn-primary" :disabled="busy" @click="submitAdd">添加</button>
+
+          <div v-show="addTab === 'uri'" id="mfa-uri-panel" class="modal-body" role="tabpanel" aria-labelledby="mfa-uri-tab">
+            <div>
+              <label class="field-lbl" for="mfa-uri">粘贴 otpauth:// 链接或直接 Ctrl+V 粘贴二维码图片</label>
+              <textarea id="mfa-uri" v-model="uriInput" class="input uri-box" placeholder="otpauth://totp/GitHub:alice?secret=..." :readonly="busy" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <input v-if="webRuntime" ref="imageInput" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,image/png,image/jpeg,image/webp,image/bmp" hidden aria-label="选择二维码图片" @change="onWebImageSelected" />
+              <button class="btn btn-ghost" type="button" :disabled="busy" @click="scanFromImageFile">识别二维码图片</button>
+            </div>
+          </div>
+
+          <div v-show="addTab === 'manual'" id="mfa-manual-panel" class="modal-body" role="tabpanel" aria-labelledby="mfa-manual-tab">
+            <div class="manual-fields">
+              <div>
+                <label class="field-lbl" for="mfa-issuer">服务名称</label>
+                <input id="mfa-issuer" v-model="manualForm.issuer" class="input" placeholder="如：GitHub" :readonly="busy" />
+              </div>
+              <div>
+                <label class="field-lbl" for="mfa-account">账号标签</label>
+                <input id="mfa-account" v-model="manualForm.label" class="input" placeholder="如：alice@example.com" :readonly="busy" />
+              </div>
+            </div>
+            <div>
+              <label class="field-lbl" for="mfa-secret">Base32 密钥 *</label>
+              <input id="mfa-secret" v-model="manualForm.secret" class="input secret-input" placeholder="JBSWY3DPEHPK3PXP" :readonly="busy" spellcheck="false" />
+            </div>
+          </div>
+
+          <div class="modal-foot">
+            <button class="btn btn-ghost" type="button" :disabled="busy" @click="closeAdd">取消</button>
+            <button class="btn btn-primary" type="button" :disabled="busy" @click="submitAdd">添加</button>
           </div>
         </div>
       </div>
@@ -418,143 +446,158 @@ watchEffect(() => {
 </template>
 
 <style scoped>
-.card-copy { color: var(--text-muted); flex-shrink: 0; }
-.mfa-card:is(:hover, :focus-visible) .card-copy { color: var(--accent); }
-.qr-file-input { display: none; }
-/* .content-inner / .page-bar / 主按钮走 global.css 的页面骨架；本页计数顶左、动作钮顶右 */
+:global(.workspace-head:has(.mfa-stage-actions)) { padding-inline: 18px; }
+.mfa-module { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.mfa-stage-actions, .mfa-stage-identity, .mfa-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mfa-stage-actions { flex: 1; justify-content: space-between; pointer-events: auto; }
+.mfa-controls { margin-inline-start: auto; }
+.mfa-stage-actions.stage-bar { flex: none; min-height: 44px; padding: 6px 18px; border-bottom: 1px solid var(--border); }
+.mfa-stage-identity { color: var(--text-3); font-size: 11px; white-space: nowrap; }
+.mfa-stage-identity .stage-title { margin: 0; color: var(--text-1); font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
 
-/* 身份与验证码分区，卡片高度不随复制反馈变化。 */
-.card-grid { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); margin-top: 4px; }
-.mfa-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 20px;
-  min-height: 146px;
-  overflow: hidden;
-  border: 1px solid var(--border-card);
-  border-radius: 8px;
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-card-rest);
-  padding: 18px 20px;
-  cursor: pointer;
-  transition: border-color var(--transition),
-    box-shadow var(--transition), background-color var(--transition);
-}
-/* 与收藏/文件卡片使用相同的悬停反馈：只压深线，不位移、不洗底。 */
-.mfa-card:hover {
-  border-color: var(--card-line-hover);
-}
-.mfa-card:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
-}
-
-/* 服务名称在上，账号在下；头像、文字与删除按钮各占独立位置。 */
-.card-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.card-identity { display: grid; gap: 4px; flex: 1; min-width: 0; }
-.mfa-card .grid-slot { width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; font-size: var(--text-sm); }
-.mfa-tile {
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.02em;
-}
-.card-issuer {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.card-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.card-del { margin-left: auto; flex: none; opacity: 0; transition: opacity var(--transition); }
-.mfa-card:hover .card-del, .mfa-card:focus-within .card-del { opacity: 1; }
-html.hover-suppressed .mfa-card:hover .card-del { opacity: 0; }
-
-/* 码行：大号等宽码 + 右下圆环 */
-.card-code-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; }
-.card-code {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xl);
-  line-height: 36px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
-  color: var(--text);
-  border-radius: var(--radius-sm);
-}
-/* 复制反馈：码区整块翻成「已复制」，1.2s 后转回——回执落在结果本身上 */
-.card-code.copied { font-size: var(--text-lg); letter-spacing: 0; color: var(--success); }
-/* 换码闪光：只在数字真换新的一瞬走一遍，是变化回执不是入场装饰 */
-@keyframes code-flash {
-  0% { background: color-mix(in srgb, var(--cat-3) 22%, transparent); }
-  100% { background: transparent; }
-}
-.mfa-card.flash .card-code { animation: code-flash 0.6s ease-out; }
-
-/* 圆环倒计时：32px，环心读秒；描边随剩余收放，临期转警示色 */
-.ring { margin-left: auto; position: relative; width: 32px; height: 32px; flex: none; }
-.ring svg { transform: rotate(-90deg); display: block; }
-.ring-fg { stroke: var(--accent); transition: stroke-dashoffset 1s linear, stroke var(--transition); }
-.ring .timer-text {
-  position: absolute;
-  inset: 0;
+.search-wrap {
   display: flex;
   align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.mfa-card.expiring { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
-.mfa-card.expiring .card-code { color: var(--warning); }
-.mfa-card.expiring .ring-fg { stroke: var(--warning); }
-.mfa-card.expiring .timer-text { color: var(--warning); }
-
-/* 加载骨架：呼吸走在容器上（与行卡页一致），条块只出静态色 */
-.mfa-card.skeleton {
-  cursor: default;
-  animation: skeleton-pulse 1.5s ease-in-out infinite;
-}
-.mfa-card.skeleton:hover { border-color: var(--border-card); background: var(--bg-surface); }
-.skeleton-line { height: 12px; border-radius: 5px; }
-.skeleton-line.tall { height: 26px; width: 120px; }
-
-/* 添加弹窗的页签走 global.css 的 .dialog .seg；凹槽+浮白药丸那一套已删 */
-
-.uri-box {
-  width: 100%;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--input-bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  padding: 6px 11px;
-  resize: vertical;
-  transition: all var(--transition);
+  border-radius: 6px;
+  color: var(--text-3);
 }
-.uri-box:focus {
+.search-wrap:focus-within { border-color: var(--accent); }
+.search-wrap > svg { flex-shrink: 0; }
+.search-wrap input {
+  width: 138px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
-  background: var(--bg-surface);
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
 }
 
-.qr-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.qr-hint { font-size: var(--text-xs); color: var(--text-muted); }
+.mfa-module .btn, .mfa-stage-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  height: 26px;
+  min-height: 0;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600; }
+.btn-primary:hover:not(:disabled) { background: var(--btn-primary-bg); filter: brightness(1.08); }
+.btn-ghost { background: var(--surface); border: 1px solid var(--border); color: var(--text-2); }
+.btn-ghost:hover:not(:disabled) { border-color: var(--border-hi); color: var(--text-1); }
+.btn:disabled { opacity: .45; }
+:is(button, .card-copy-target):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.mfa-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 18px 28px; display: flex; flex-direction: column; }
+.mfa-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+.mfa-grid .mfa-token {
+  --bg-card: var(--surface);
+  --material-surface-field: none;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: var(--rim);
+  padding: 16px 18px 18px;
+  transition: transform .14s, border-color .14s;
+}
+.mfa-grid .mfa-token:hover { border-color: var(--border-hi); }
+:global(:root[data-layout="workspace"][data-base="dark"] .mfa-grid .mfa-token:hover) { background-color: var(--surface); }
+.card-copy-target { position: absolute; z-index: 1; inset: 0; background: transparent; border: none; border-radius: inherit; cursor: pointer; }
+.card-top { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.card-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; flex: 1; min-width: 0; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.card-issuer, .card-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-issuer { color: var(--text-1); font-weight: 600; line-height: 20px; }
+.card-label { grid-column: 2; color: var(--text-2); font-size: 12px; }
+.timer-text { align-self: flex-start; flex: none; font: 11px/20px var(--font-mono); color: var(--text-3); }
+.card-del { display: grid; place-items: center; position: relative; z-index: 2; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; }
+.card-del:hover { background: var(--hover-bg); color: var(--danger); }
+.card-code {
+  width: fit-content;
+  margin: 12px 0 6px;
+  font: 700 26px/1.25 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .1em;
+  white-space: nowrap;
+  color: var(--text-1);
+  border-radius: 6px;
+}
+.card-copy { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 16px; white-space: nowrap; color: var(--text-brand); font-size: 11px; font-weight: 500; }
+.card-copy.copied { color: var(--ok); }
+.mfa-progress { position: absolute; inset: auto 0 0; height: 3px; background: var(--track-bg); }
+.mfa-progress-fill { height: 100%; background: var(--accent); }
+.mfa-grid .mfa-token.expiring { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.expiring :is(.card-code, .timer-text) { color: var(--danger); }
+.expiring .mfa-progress-fill { background: var(--danger); }
+
+.state-box { flex: 1; display: grid; place-items: center; padding: 32px; text-align: center; }
+.state-inner { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 340px; }
+.state-inner h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.state-inner p { margin: 0; color: var(--text-2); }
+.state-error { color: var(--danger); }
+.mfa-loading { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--rim); }
+.skel { height: 38px; border-radius: 5px; background: var(--chip-bg); }
+.skel:first-child { width: 32%; height: 14px; }
+.skel:last-child { width: 70%; }
+
+.mfa-add-dialog { background: var(--stage-bg); border-color: var(--border-hi); }
+.modal-head { justify-content: space-between; }
+.modal-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.modal-tabs { display: flex; flex-shrink: 0; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.modal-tab { flex-shrink: 0; height: 36px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.modal-tab:hover { color: var(--text-1); }
+.modal-tab.active { color: var(--text-brand); border-bottom-color: var(--accent); font-weight: 600; }
+.field-lbl { display: block; margin-bottom: 5px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.input { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--input-bg); color: var(--text-1); font-size: 13px; }
+.input:focus { border-color: var(--accent); outline: none; }
+.uri-box, .secret-input { font-family: var(--font-mono); }
+.uri-box { display: block; height: 76px; padding: 8px 10px; resize: none; }
+.manual-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mfa-add-dialog .modal-foot .btn { height: 30px; padding: 0 14px; border-radius: 7px; font-size: 12px; }
+
+@keyframes code-flash {
+  from { background: var(--accent-light); }
+  to { background: transparent; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mfa-token:hover { transform: translateY(-2px); }
+  .mfa-token.flash .card-code { animation: code-flash .6s ease-out; }
+  .mfa-progress-fill { transition: width 300ms linear; }
+  .mfa-loading { animation: skeleton-pulse 1.1s ease-in-out infinite; }
+}
+@media (max-width: 760px) {
+  :global(.workspace-head:has(.mfa-stage-actions)) { padding-inline: max(14px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  :global(#workspace-page-toolbar:has(> .mfa-stage-actions) > .workspace-page-identity) { flex-basis: 100%; }
+  .mfa-stage-actions { flex-basis: 100%; }
+  .mfa-stage-actions.stage-bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px 10px; }
+  .mfa-stage-identity .stage-title { font-size: 17px; font-weight: 700; }
+  .mfa-controls { flex: 1; gap: 6px; margin: 0; }
+  .search-wrap { flex: 1; }
+  .search-wrap input { width: 100%; font-size: 13px; }
+  .mfa-module .btn, .mfa-stage-actions .btn, .search-wrap { height: 32px; border-radius: 8px; }
+  .mfa-stage-actions .btn { padding-inline: 11px; font-size: 12px; }
+  .mfa-scroll { padding-inline: 14px; }
+  .mfa-grid { grid-template-columns: minmax(0, 1fr); }
+  :global(.app-root.web-runtime .mfa-token .card-del) { align-items: start; padding-top: 4px; }
+  .mfa-overlay > .mfa-add-dialog { width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+  .modal-head { padding-top: env(safe-area-inset-top); }
+  .mfa-add-dialog .modal-foot { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .manual-fields { grid-template-columns: 1fr; }
+}
+@media (min-width: 510px) and (max-width: 760px) {
+  .mfa-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 </style>

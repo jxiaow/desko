@@ -37,15 +37,21 @@ test.describe('Settings 设置', () => {
     })
     const dialog = await openSettings(page)
     await expect(dialog.locator('.settings-nav .nav-tab')).toHaveCount(11)
-    const scroll = dialog.locator('.settings-nav-scroll')
+    const scroll = dialog.locator('.settings-nav')
     expect(await scroll.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+    await expect(dialog).toHaveCSS('width', '752px')
+    await expect(dialog).toHaveCSS('height', '540px')
     const nav = (await dialog.locator('.settings-nav').boundingBox())!
+    const head = (await dialog.locator('.settings-head').boundingBox())!
+    expect(head.x).toBe(nav.x + nav.width)
+    expect(head.y).toBe(nav.y)
+    expect(nav.width).toBe(184)
     for (const tab of await dialog.locator('.settings-nav .nav-tab').all()) {
       const box = (await tab.boundingBox())!
       expect(box.y).toBeGreaterThanOrEqual(nav.y)
       expect(box.y + box.height).toBeLessThanOrEqual(nav.y + nav.height)
     }
-    await expect(dialog.locator('.nav-footer .nav-tab')).toBeInViewport()
+    await expect(dialog.locator('.settings-nav .nav-tab').filter({ hasText: '关于' })).toBeInViewport()
   })
 
   test('打开设置：加载数据库路径与已有配置', async ({ page }) => {
@@ -66,20 +72,17 @@ test.describe('Settings 设置', () => {
     expect(await e2e.count(page, 'get_setting')).toBeGreaterThanOrEqual(2)
   })
 
-  test('设置行组：无分割线 + 28px 控制轴 + 动作分三级', async ({ page }) => {
-    await bootUnlocked(page, SEED)
+  test('设置行组：面板分割线、26px 按钮与动作状态', async ({ page }) => {
+    await bootUnlocked(page, { settings: { ...SEED.settings, theme: 'paper' } })
     const dialog = await openSettings(page)
     await settingsTab(dialog, 'backup')
     const pane = visiblePane(dialog)
 
-    // 行组直接排在纸面上，靠间距分组
-    await expect(pane.locator('.group-content').first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const row = pane.locator('.setting-item', { hasText: '数据库路径' })
-    await expect(row).toHaveCSS('border-bottom-width', '0px')
-    await expect(row).toHaveCSS('min-height', '44px')
-    // 控制轴一档高：按钮与输入件同 28px，右缘成线
-    await expect(pane.locator('.setting-item', { hasText: '数据库路径' }).locator('button.action-btn')).toHaveCSS('height', '28px')
-    await expect(pane.locator('.setting-item', { hasText: '云端保留份数' }).locator('.number-input')).toHaveCSS('height', '28px')
+    await expect(row).toHaveCSS('border-bottom-width', '1px')
+    await expect(row).toHaveCSS('min-height', '46px')
+    await expect(row.getByRole('button')).toHaveCSS('height', '26px')
+    await expect(pane.locator('.setting-item', { hasText: '云端保留份数' }).locator('.number-input')).toHaveCSS('height', '26px')
 
     // 路径走等宽体，并且能一键复制
     expect(await pane.locator('.db-path').evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Consolas')
@@ -94,19 +97,16 @@ test.describe('Settings 设置', () => {
     await expect(conn.locator('.live-dot')).not.toHaveClass(/idle/)
     const danger = conn.locator('button.action-btn.danger')
     await expect(danger).toHaveCount(1)
-    await expect(danger).toHaveCSS('color', 'rgb(169, 68, 60)')
+    await expect(danger).toHaveCSS('color', 'rgb(225, 29, 72)')
     await expect(danger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
 
-    // 三级动作的最高档：能按时是品牌实底；按不动时洗成 --fill、字色不跟着淡掉
-    // （禁用态整颗 opacity .45 曾把标签压到 2.19:1，读不出这颗是干什么的）
-    // 文房工匠暖调基线：--fill #ece6dc / --text-secondary #57534e / 默认朱砂 #ba4b47。
     const backup = pane.locator('.setting-item', { hasText: '立即备份' }).locator('button.action-btn.primary')
-    await expect(backup).toHaveCSS('background-color', 'rgb(236, 230, 220)')
-    await expect(backup).toHaveCSS('color', 'rgb(87, 83, 78)')
-    await expect(backup).toHaveCSS('opacity', '1')
-    // 补齐备份密码 → schedulable，这一档才现出品牌底
+    await expect(backup).toHaveCSS('background-color', /rgba\(15, 23, 42, 0\.04[35]\)/)
+    await expect(backup).toHaveCSS('color', 'rgb(88, 97, 116)')
+    await expect(backup).toHaveCSS('opacity', '0.45')
+    // 补齐备份密码 → schedulable，这一档才显示主按钮底色
     await setBackupPwd(page, pane)
-    await expect(backup).toHaveCSS('background-color', 'rgb(186, 75, 71)')
+    await expect(backup).toHaveCSS('background-color', 'rgb(20, 22, 27)')
     await expect(backup).toHaveCSS('color', 'rgb(255, 255, 255)')
   })
 
@@ -114,48 +114,42 @@ test.describe('Settings 设置', () => {
     await bootUnlocked(page, SEED)
     const dialog = await openSettings(page, 'files')
     const pane = visiblePane(dialog)
-    const trigger = pane.locator('.setting-item', { hasText: '在终端中打开' }).locator('button.opt-trigger')
-    await expect(trigger).toHaveCount(1)
-    await expect(trigger).toHaveText('自动')
+    const terminal = pane.getByRole('group', { name: '默认终端' })
+    await expect(terminal.getByRole('button', { name: '自动' })).toHaveAttribute('aria-pressed', 'true')
     const before = await e2e.count(page, 'set_setting')
-    await trigger.click()
-    await page.locator('.popover.modal .opt-item', { hasText: '命令提示符' }).click()
+    await terminal.getByRole('button', { name: 'CMD' }).click()
     await expectToast(page, '已保存终端偏好')
     await expect.poll(() => e2e.count(page, 'set_setting')).toBeGreaterThan(before)
   })
 
-  test('模块配置页签：开关模块时对应页签出现/消失', async ({ page }) => {
+  test('模块配置页签始终可见，模块开关决定配置是否可用', async ({ page }) => {
     await bootUnlocked(page, SEED)
-    const dialog = await openSettings(page, 'modules')
-    const pane = visiblePane(dialog)
+    const dialog = await openSettings(page, 'fileshare')
+    await expect(dialog.locator('.settings-nav .nav-tab')).toHaveCount(11)
+    await expect(visiblePane(dialog)).toContainText('请先在功能模块页开启局域网传输')
 
-    // 默认开启的核心模块，设置左导航有独立配置页签
-    await expect(dialog.locator('.nav-tab', { hasText: '小记' })).toHaveCount(1)
-    await expect(dialog.locator('.nav-tab', { hasText: '文件快捷' })).toHaveCount(1)
-    // 默认关闭的模块不出现
-    await expect(dialog.locator('.nav-tab', { hasText: '局域网传输' })).toHaveCount(0)
-
-    // 关掉文件快捷 → 配置页签消失
-    await pane.locator('.setting-item', { hasText: '文件快捷' }).locator('label.switch').click()
+    await settingsTab(dialog, 'modules')
+    await visiblePane(dialog).locator('.setting-item', { hasText: '文件快捷' }).locator('label.switch').click()
     await expectToast(page, '设置已保存')
-    await expect(dialog.locator('.nav-tab', { hasText: '文件快捷' })).toHaveCount(0)
+    await settingsTab(dialog, 'files')
+    await expect(visiblePane(dialog)).toContainText('请先在功能模块页开启文件快捷')
 
-    // 开启局域网传输 → 配置页签出现，且能点进面板
-    await pane.locator('.setting-item', { hasText: '局域网传输' }).locator('label.switch').click()
+    await settingsTab(dialog, 'modules')
+    await visiblePane(dialog).locator('.setting-item', { hasText: '局域网传输' }).locator('label.switch').click()
     await expectToast(page, '局域网传输已开启')
-    await expect(dialog.locator('.nav-tab', { hasText: '局域网传输' })).toHaveCount(1)
     await settingsTab(dialog, 'fileshare')
     await expect(visiblePane(dialog).locator('.setting-item', { hasText: '端口' })).toBeVisible()
   })
 
-  test('点遮罩不关窗，Esc 只关最上面那层', async ({ page }) => {
+  test('点遮罩关闭设置，嵌套后 Esc 只关最上面那层', async ({ page }) => {
     await bootUnlocked(page, SEED)
-    const dialog = await openSettings(page, 'security')
+    let dialog = await openSettings(page, 'security')
     // 打在遮罩左上角，落在弹窗之外
     await page.locator('.dialog-overlay').click({ position: { x: 4, y: 4 } })
-    await expect(dialog).toBeVisible()
+    await expect(dialog).toBeHidden()
+    dialog = await openSettings(page, 'security')
 
-    await visiblePane(dialog).locator('.setting-item.clickable').click()
+    await visiblePane(dialog).getByRole('button', { name: '修改主密码' }).click()
     const pwdDialog = page.locator('.dialog').filter({ has: page.locator('h3', { hasText: '修改主密码' }) })
     await expect(pwdDialog).toBeVisible()
 
@@ -176,9 +170,9 @@ test.describe('Settings 设置', () => {
     const appearance = dialog.locator('.nav-tab').first()
     await expect(appearance).toBeFocused()
 
-    const atmosphere = dialog.getByRole('switch', { name: '背景氛围' })
+    const selectedAccent = dialog.getByRole('radio', { checked: true })
     await page.keyboard.press('Shift+Tab')
-    await expect(atmosphere).toBeFocused()
+    await expect(selectedAccent).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(appearance).toBeFocused()
     await expect(appearance).toHaveCSS('outline-width', '2px')
@@ -260,7 +254,7 @@ test.describe('Settings 设置', () => {
   test('切换关闭窗口时锁定', async ({ page }) => {
     await bootUnlocked(page, SEED)
     const dialog = await openSettings(page, 'security')
-    await dialog.locator('.setting-item', { hasText: '关闭窗口时锁定' }).locator('label.switch').click()
+    await dialog.locator('.setting-item', { hasText: '关闭主窗口时锁定' }).locator('label.switch').click()
     await expectToast(page, '设置已保存')
     expect((await e2e.snapshot(page)).settings.lock_on_close).toBe('true')
   })
@@ -268,7 +262,7 @@ test.describe('Settings 设置', () => {
   test('系统锁屏后锁定：默认关，打开即落盘', async ({ page }) => {
     await bootUnlocked(page, SEED)
     const dialog = await openSettings(page, 'security')
-    const item = dialog.locator('.setting-item', { hasText: '系统锁屏后锁定' })
+    const item = dialog.locator('.setting-item', { hasText: '系统锁屏时自动锁定' })
     await expect(item.locator('input[type="checkbox"]')).not.toBeChecked()
     await item.locator('label.switch').click()
     await expectToast(page, '设置已保存')
@@ -486,6 +480,8 @@ test.describe('Settings 设置', () => {
     await restoreDialog.locator('input[type="password"]').fill('backup-pass-1')
     await restoreDialog.locator('.dialog-footer button.btn-primary').click()
     await expectToast(page, '恢复完成')
+    await new AuthPage(page).expectUnlockPage()
+    await expect(dialog).toBeHidden()
     expect((await e2e.snapshot(page)).cloud.packages).toHaveLength(5)
   })
 
@@ -531,9 +527,33 @@ test.describe('Settings 设置', () => {
     await expect(restoreDialog.locator('.lead b')).toHaveText(dest)
     await restoreDialog.locator('.dialog-footer button.btn-primary').click()
     await expect(restoreDialog.locator('.dialog-err')).toHaveText('请输入备份密码')
-    await restoreDialog.locator('input[type="password"]').fill('backup-pass-1')
-    await restoreDialog.locator('.dialog-footer button.btn-primary').click()
+    const password = restoreDialog.locator('input[type="password"]')
+    await expect(password).toBeFocused()
+    await page.evaluate(async () => {
+      const { getBackend } = await import('/e2e/mocks/backend.ts' as string)
+      const backend = getBackend()
+      const invoke = backend.invoke.bind(backend)
+      backend.invoke = async (command, args) => {
+        if (command !== 'backup_restore_file' || args.password !== 'incorrect') return invoke(command, args)
+        await new Promise<void>(resolve => {
+          window.addEventListener('e2e:complete-restore', () => resolve(), { once: true })
+        })
+        throw new Error('备份密码错误')
+      }
+    })
+    await password.fill('incorrect')
+    await restoreDialog.getByRole('button', { name: '恢复', exact: true }).click()
+    await expect(restoreDialog.getByRole('button', { name: '取消' })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(restoreDialog).toBeVisible()
+    await page.evaluate(() => window.dispatchEvent(new Event('e2e:complete-restore')))
+    await expect(restoreDialog.getByRole('alert')).toHaveText('备份密码错误')
+    await expect(password).toBeFocused()
+    await password.fill('backup-pass-1')
+    await restoreDialog.getByRole('button', { name: '恢复', exact: true }).click()
     await expectToast(page, '恢复完成')
+    await new AuthPage(page).expectUnlockPage()
+    await expect(dialog).toBeHidden()
     expect((await invocations()).some((c: { cmd: string }) => c.cmd === 'backup_restore_file')).toBe(true)
   })
 
@@ -631,7 +651,7 @@ test.describe('Settings 设置', () => {
   test('修改主密码：校验与成功路径，新口令生效', async ({ page }) => {
     await bootUnlocked(page, SEED)
     const dialog = await openSettings(page, 'security')
-    await visiblePane(dialog).locator('.setting-item.clickable').click()
+    await visiblePane(dialog).getByRole('button', { name: '修改主密码' }).click()
 
     const pwdDialog = page.locator('.dialog').filter({ has: page.locator('h3', { hasText: '修改主密码' }) })
     await expect(pwdDialog.locator('h3')).toHaveText('修改主密码')
@@ -661,7 +681,7 @@ test.describe('Settings 设置', () => {
     // 修改成功后 SettingsDialog 仍在层叠顶部，先关闭它才能点标题栏锁定
     await page.locator('.settings-dialog button[title="关闭"]').click()
     await expect(page.locator('.settings-dialog')).toBeHidden()
-    await page.locator('button[title="锁定"]').click()
+    await page.getByRole('button', { name: '锁定', exact: true }).click()
     const auth = new AuthPage(page)
     await auth.unlock(E2E_PASSWORD)
     await expect(auth.unlockError).toHaveText('主密码错误，请重试')

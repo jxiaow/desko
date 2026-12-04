@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { isWebRuntime } from '../../services/runtime'
+import { useEscapeClose } from '../../composables/useEscapeClose'
 import { pickBrowserImage } from '../../services/browserImage'
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch, watchEffect } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -10,21 +11,23 @@ import { usePageActive } from '../../composables/usePageActive'
 import NoteCard from './NoteCard.vue'
 import NoteComposer from './NoteComposer.vue'
 import NoteFullscreen from './NoteFullscreen.vue'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import NoteLockDialog from './NoteLockDialog.vue'
 import NoteExportController from './NoteExportController.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
-import { htmlToLinkText, htmlToText } from '../../utils/format'
+import { formatAbsTime, htmlToLinkText, htmlToText } from '../../utils/format'
+import { noteDisplay } from '../../utils/noteDisplay'
+import { sanitizeNoteHtml } from '../../utils/sanitizeNoteHtml'
 import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
-import { attachmentSrc, collectAttachmentNames, type SaveImage } from '../../services/attachmentSrc'
+import { attachmentSrc, collectAttachmentNames, srcOf, type SaveImage } from '../../services/attachmentSrc'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import type { IconName } from '../../utils/icons'
 import type { Note } from '../../types'
-import type { NoteView } from '../../stores/notes'
+import { noteMeta, type NoteView } from '../../stores/notes'
 import { usePageHeadStore } from '../../stores/pageHead'
 import type { NoteExportFormat } from '../../utils/noteExport'
-import { useWorkspaceLayout, workspaceDirectoryTarget, workspaceToolbarTarget, workspaceSurfaceTarget } from '../layout/workspaceLayout'
-import WorkspaceDirectoryToggle from '../layout/WorkspaceDirectoryToggle.vue'
+import { useWorkspaceLayout, workspaceToolbarTarget, workspaceSurfaceTarget } from '../layout/workspaceLayout'
 
 const workspaceLayout = useWorkspaceLayout()
 const pageActive = usePageActive()
@@ -50,19 +53,21 @@ const {
 const {
   fetchNotes, findNote, publishNote, saveNoteContent, flushNoteSave, clearFilters, toggleTagFilter,
   doDeleteNote, togglePin, toggleStar, setArchived, batchSetArchived, unarchiveAllFiltered,
-  lockNote, unlockNote, relockNote, removeNoteLock, relockNoteDomain,
+  lockNote, setupNoteKey, unlockNoteDomain, recoverNoteDomain, relockNote, removeNoteLock, relockNoteDomain,
   toggleSelectNote, selectAllNotes, clearSelection, toggleNotePick, exitNoteBatch,
   batchDelete, mergeSelectedNotes, batchSetPinned, batchSetStarred,  loadAttachments, uploadAttachment, deleteAttachment, stageImage,
 } = notesStore
 
 const pageEl = ref<HTMLElement | null>(null)
+const streamEl = ref<HTMLElement | null>(null)
 const railEl = ref<HTMLElement | null>(null)
 const railToggleEl = ref<HTMLButtonElement | null>(null)
 const searchEl = ref<HTMLInputElement | null>(null)
 const moreTagsOpen = ref(false)
+const tagTrigger = ref<HTMLButtonElement | null>(null)
 const moreTagsAnchor = ref<HTMLElement | null>(null)
 const tagQuery = ref('')
-const kbdHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+const kbdHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K'
 const composerRef = ref<InstanceType<typeof NoteComposer> | null>(null)
 const fsRef = ref<InstanceType<typeof NoteFullscreen> | null>(null)
 const cardRefs = ref<InstanceType<typeof NoteCard>[]>([])
@@ -76,6 +81,19 @@ watch([isBatchMode, hasNoteSelection], ([batch, selected]) => {
 const editingId = ref<string | null>(null)
 const fsTarget = ref<'new' | string | null>(null)
 const fsMode = ref<'edit' | 'view'>('edit')
+const canvasTarget = ref<string | null>(null)
+const canvasMode = ref<'edit' | 'view'>('view')
+const canvasRef = ref<InstanceType<typeof NoteFullscreen> | null>(null)
+const unlockInput = ref<HTMLInputElement | null>(null)
+const notePassphrase = ref('')
+const confirmPassphrase = ref('')
+const settingCanvasPassphrase = computed(() => !noteKey.value.is_set)
+const canSubmitCanvasPassphrase = computed(() => !!notePassphrase.value && (
+  !settingCanvasPassphrase.value || ([...notePassphrase.value].length >= 8 && notePassphrase.value === confirmPassphrase.value)
+))
+const unlockError = ref('')
+const unlockBusy = ref(false)
+let canvasReturnFocus: HTMLElement | null = null
 let fullscreenReturnFocus: HTMLElement | null = null
 /** 全库小记口令弹窗：mode 决定要输什么，thenLock 是口令到手后要补做的那次加密 */
 const keyDialog = ref<{ mode: 'setup' | 'unlock' | 'change'; thenLock?: string } | null>(null)
@@ -85,11 +103,14 @@ const exportAllCount = computed(() => notes.value.filter(note => note.archived =
 const exportNotes = (ids: string[], scopeLabel: string, format?: NoteExportFormat, hidden = 0) => {
   if (!exportRequest.value && ids.length) exportRequest.value = { ids, scopeLabel, format, hidden }
 }
-const exportAll = () => exportNotes(notes.value.filter(note => note.archived === (noteView.value === 'archived')).map(note => note.id), noteView.value === 'archived' ? '全部归档小记' : '全部未归档小记')
+const exportNote = (note: Note, format?: NoteExportFormat) => exportNotes([note.id], note.title.trim() || '未命名笔记', format)
+const exportAll = () => exportNotes(notes.value.filter(note => note.archived === (noteView.value === 'archived')).map(note => note.id), noteView.value === 'archived' ? '全部归档笔记' : '全部未归档笔记')
 
 /** 便签流：置顶与未置顶分栏，采用轻盈舒适单列连续流 */
-const pinnedNotes = computed(() => filteredNotes.value.filter(note => note.pinned))
-const unpinnedNotes = computed(() => filteredNotes.value.filter(note => !note.pinned))
+const noteGroups = computed(() => [
+  { label: '置顶', pinned: true, notes: filteredNotes.value.filter(note => note.pinned) },
+  { label: '普通', pinned: false, notes: filteredNotes.value.filter(note => !note.pinned) },
+])
 
 const requestRemoveLock = async (id: string) => {
   const err = await removeNoteLock(id)
@@ -107,14 +128,9 @@ const requestEncrypt = (id: string) => {
   keyDialog.value = { mode: noteKey.value.is_set ? 'unlock' : 'setup', thenLock: id }
 }
 
-/** 打开一条锁着的：整库已开就是单条免密再开，否则先要口令 */
-const requestOpenNote = async (id: string) => {
-  if (!noteKey.value.is_open) {
-    keyDialog.value = { mode: noteKey.value.is_set ? 'unlock' : 'setup' }
-    return
-  }
-  const err = await unlockNote(id)
-  if (err) toastStore.showToast(err, 'error')
+const requestOpenNote = (id: string) => {
+  if (workspaceLayout) return showCanvas(id, 'view')
+  keyDialog.value = { mode: noteKey.value.is_set ? 'unlock' : 'setup' }
 }
 
 const onKeyDialogDone = async () => {
@@ -125,7 +141,7 @@ const onKeyDialogDone = async () => {
 
 const toggleNoteDomain = () => {
   if (noteKey.value.is_open) void relockNoteDomain()
-  else keyDialog.value = { mode: 'unlock' }
+  else keyDialog.value = { mode: noteKey.value.is_set ? 'unlock' : 'setup' }
 }
 
 const railRoom = ref(true)
@@ -135,8 +151,8 @@ const railFloatingOpen = ref(false)
 /** 侧栏真正在流内可见 = 放得下 且 用户没收起 */
 const showFilters = computed(() => notes.value.length > 0 || hasActiveFilters.value)
 const railOpen = computed(() => showFilters.value && railRoom.value && !noteRailCollapsed.value)
-const railOverlay = computed(() => showFilters.value && !workspaceLayout && !railRoom.value && railFloatingOpen.value)
-const railVisible = computed(() => showFilters.value && (workspaceLayout || railOpen.value || railOverlay.value))
+const railOverlay = computed(() => !workspaceLayout && showFilters.value && !railRoom.value && railFloatingOpen.value)
+const railVisible = computed(() => !workspaceLayout && showFilters.value && (railOpen.value || railOverlay.value))
 const closeRail = () => {
   noteRailCollapsed.value = true
   railFloatingOpen.value = false
@@ -154,9 +170,11 @@ const onRailOutsideClick = (event: MouseEvent) => {
   if (railEl.value?.contains(event.target) || railToggleEl.value?.contains(event.target)) return
   closeRail()
 }
-const selectView = (view: NoteView) => {
-  // 标签计数不含归档条目，带着旧标签进归档只会得到没有可见原因的空列表。
-  if (view === 'archived' && activeTags.value.size) activeTags.value = new Set()
+const selectView = async (view: NoteView) => {
+  if (workspaceLayout && view !== noteView.value) {
+    try { await flushNoteSave() } catch { return }
+  }
+  if (view !== noteView.value && (view === 'archived' || noteView.value === 'archived')) activeTags.value = new Set()
   noteView.value = view
   if (isWebRuntime() && railOverlay.value && !noteRailPinned.value) closeRail()
 }
@@ -166,6 +184,17 @@ watch(railRoom, (room) => {
 })
 
 const draftText = computed(() => htmlToText(draftHtml.value))
+const draftPreview = computed(() => {
+  const html = sanitizeNoteHtml(draftHtml.value)
+  const { title, hideFirstBlock } = noteDisplay(html)
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  if (hideFirstBlock) body.firstElementChild?.remove()
+  const summary = htmlToText(body.innerHTML).trim()
+  return {
+    title: title || summary.split('\n')[0] || '未命名新笔记',
+    summary: summary.replace(/\s+/g, ' ') || collectAttachmentNames(body.innerHTML).join(' · '),
+  }
+})
 const draftEmpty = computed(() => !draftText.value.trim() && !collectAttachmentNames(draftHtml.value).length)
 /** 归档视图只读不回书写面：书写框收掉，页栏搜索改口径 */
 const isArchivedView = computed(() => noteView.value === 'archived')
@@ -174,10 +203,26 @@ const isArchivedView = computed(() => noteView.value === 'archived')
  *  入口计数写已选枚数（没选时写总数），谁在筛一眼可见；挑哪几枚在面板里勾。 */
 const tagsGroupShown = computed(() => !isArchivedView.value && tagCounts.value.length > 0)
 const tagEntryCount = computed(() => activeTags.value.size || tagCounts.value.length)
+const visibleTagCounts = computed(() => {
+  if (!workspaceLayout || !isArchivedView.value) return tagCounts.value
+  const counts = new Map<string, number>()
+  for (const note of archivedNotes.value) {
+    for (const tag of noteMeta(note.content_html).tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+})
+const matchesAllTags = computed(() => '全部'.includes(tagQuery.value.trim()))
 const filteredTagCounts = computed(() => {
   const query = tagQuery.value.trim().toLowerCase()
-  return query ? tagCounts.value.filter(([tag]) => tag.toLowerCase().includes(query)) : tagCounts.value
+  return visibleTagCounts.value.filter(([tag]) => tag.toLowerCase().includes(query))
 })
+function chooseTag(tag?: string) {
+  if (tag) toggleTagFilter(tag)
+  else activeTags.value = new Set()
+  if (!workspaceLayout) return
+  closeMoreTags()
+  moreTagsAnchor.value?.focus()
+}
 const toggleMoreTags = (el: HTMLElement) => {
   if (moreTagsOpen.value) { closeMoreTags(); return }
   moreTagsAnchor.value = el
@@ -185,6 +230,7 @@ const toggleMoreTags = (el: HTMLElement) => {
   moreTagsOpen.value = true
 }
 function closeMoreTags() {
+  if (tagSearch.value?.closest('.tag-popover')?.contains(document.activeElement)) moreTagsAnchor.value?.focus()
   moreTagsOpen.value = false
 }
 /** 顶栏那个总数跟着视图走：归档行不该计进「全部」的条数里 */
@@ -192,14 +238,93 @@ const headTotal = computed(() => (isArchivedView.value ? viewCounts.value.archiv
 /** 空态分「没搜到」还是「这个视图本来就空」：光切视图不算无果，各视图自己说清内容从哪来 */
 const hasQueryFilter = computed(() => !!noteSearchKeyword.value.trim() || activeTags.value.size > 0)
 const emptyState = computed<{ icon: IconName; title: string; desc: string }>(() => {
-  if (hasQueryFilter.value) return { icon: 'searchEmpty', title: '未找到匹配的小记', desc: '试试清空筛选或其他关键词' }
-  if (isArchivedView.value) return { icon: 'archive', title: '还没有归档的小记', desc: '在小记菜单中选择「归档」' }
-  if (noteView.value === 'pinned') return { icon: 'pin', title: '还没有置顶的小记', desc: '在小记菜单中选择「置顶」' }
-  if (noteView.value === 'starred') return { icon: 'star', title: '还没有收藏的小记', desc: '在小记菜单中选择「收藏」' }
-  return { icon: 'navNotes', title: '还没有小记', desc: '在上方写第一条' }
+  if (hasQueryFilter.value) return { icon: 'searchEmpty', title: '未找到匹配的笔记', desc: '试试清空筛选或其他关键词' }
+  if (isArchivedView.value) return { icon: 'archive', title: '还没有归档的笔记', desc: '在笔记菜单中选择「归档」' }
+  if (noteView.value === 'pinned') return { icon: 'pin', title: '还没有置顶的笔记', desc: '在笔记菜单中选择「置顶」' }
+  if (noteView.value === 'starred') return { icon: 'star', title: '还没有收藏的笔记', desc: '在笔记菜单中选择「收藏」' }
+  return { icon: 'navNotes', title: '还没有笔记', desc: '在上方写第一条' }
 })
-const fsNote = computed(() =>
-  typeof fsTarget.value === 'string' ? findNote(fsTarget.value) : null)
+const fsNote = computed(() => fsTarget.value ? findNote(fsTarget.value) : null)
+const fsAccessLost = computed(() => !!fsTarget.value && fsTarget.value !== 'new'
+  && (!fsNote.value || (fsNote.value.encrypted && notePlains.value[fsNote.value.id] == null)))
+const shownCanvasTarget = canvasTarget
+const canvasNote = computed(() => canvasTarget.value ? findNote(canvasTarget.value) : null)
+const compactNotes = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 760px)') : null
+const tagSearch = ref<HTMLInputElement | null>(null)
+const draftPublishing = ref(false)
+const tagLabel = computed(() => {
+  if (!activeTags.value.size) return '全部'
+  if (activeTags.value.size === 1) return '#' + [...activeTags.value][0]
+  return `已选 ${activeTags.value.size} 个`
+})
+watch(moreTagsOpen, open => { if (open) tagSearch.value?.focus() }, { flush: 'post' })
+const canvasLocked = computed(() => !!canvasNote.value?.encrypted && notePlains.value[canvasNote.value.id] == null)
+
+watch([canvasTarget, canvasLocked], ([, locked]) => {
+  notePassphrase.value = ''
+  confirmPassphrase.value = ''
+  unlockError.value = ''
+  if (locked) unlockInput.value?.focus({ preventScroll: true })
+}, { flush: 'post' })
+
+async function unlockCanvas(recover = false) {
+  const note = canvasNote.value
+  if (!note || unlockBusy.value) return
+  if (!recover && !canSubmitCanvasPassphrase.value) return
+  unlockBusy.value = true
+  unlockError.value = ''
+  try {
+    const error = recover ? await recoverNoteDomain()
+      : settingCanvasPassphrase.value ? await setupNoteKey(notePassphrase.value)
+      : await unlockNoteDomain(notePassphrase.value)
+    if (canvasTarget.value === note.id && error) unlockError.value = error
+  } finally {
+    unlockBusy.value = false
+    notePassphrase.value = ''
+    confirmPassphrase.value = ''
+    if (unlockError.value && canvasTarget.value === note.id) {
+      await nextTick()
+      unlockInput.value?.focus({ preventScroll: true })
+    }
+  }
+}
+
+async function showCanvas(target: string, mode: 'edit' | 'view') {
+  try { await flushNoteSave() } catch { return }
+  if (target !== canvasTarget.value) {
+    canvasReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+  canvasMode.value = mode
+  canvasTarget.value = target
+  if (target !== 'new') void loadAttachments(target)
+  else if (streamEl.value && !compactNotes?.matches) streamEl.value.scrollTop = 0
+}
+
+async function closeCanvas(returnToList = false) {
+  try { await flushNoteSave() } catch { return }
+  if (!returnToList && canvasMode.value === 'edit' && canvasNote.value && !canvasLocked.value) {
+    canvasMode.value = 'view'
+    return
+  }
+  canvasMode.value = 'view'
+  canvasTarget.value = null
+  await nextTick()
+  const focusTarget = canvasReturnFocus?.getClientRects().length ? canvasReturnFocus : searchEl.value
+  focusTarget?.focus({ preventScroll: true })
+  canvasReturnFocus = null
+}
+
+useEscapeClose(() => void closeCanvas(), () => canvasLocked.value && !fsTarget.value, { afterTarget: true })
+
+async function selectNoteView(note: Note) {
+  if (workspaceLayout) await showCanvas(note.id, 'view')
+  else await openFullscreen(note.id, 'view')
+}
+
+function updateCanvas(html: string) {
+  if (canvasTarget.value === 'new') draftHtml.value = html
+  else if (canvasNote.value && !canvasLocked.value) saveNoteContent(canvasNote.value.id, html)
+}
 
 /** 侧栏脚注：全库口径，不受筛选影响，和顶栏那条「筛后 / 总数」分开表意 */
 const railSummary = computed(() => {
@@ -219,12 +344,24 @@ const afterPublish = async () => {
 }
 
 const publishDraft = async () => {
-  const note = await publishNote(draftHtml.value)
-  if (note) await afterPublish()
+  if (draftPublishing.value) return
+  draftPublishing.value = true
+  try {
+    const note = await publishNote(draftHtml.value)
+    if (!note) return
+    await afterPublish()
+    if (workspaceLayout) {
+      if (isArchivedView.value) noteView.value = 'all'
+      await showCanvas(note.id, 'view')
+    }
+  } finally {
+    draftPublishing.value = false
+  }
 }
 
 const openCard = (note: Note) => {
   if (fsTarget.value) return
+  if (workspaceLayout) { void showCanvas(note.id, 'edit'); return }
   // 锁着的没有明文，编辑无从谈起
   if (note.encrypted && notePlains.value[note.id] == null) return
   editingId.value = note.id
@@ -238,6 +375,7 @@ const closeCard = async () => {
 const toggleBatchMode = async () => {
   if (isBatchMode.value) { exitNoteBatch(); return }
   try { await closeCard() } catch { return }
+  canvasTarget.value = null
   toggleNotePick()
 }
 const selectNote = async (id: string) => {
@@ -246,24 +384,41 @@ const selectNote = async (id: string) => {
   }
   toggleSelectNote(id)
 }
-const openFullscreen = async (target: 'new' | string, mode: 'edit' | 'view' = 'edit') => {
-  fullscreenReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  await flushNoteSave()
-  if (target !== 'new') loadAttachments(target)
+const openFullscreen = async (target: 'new' | string, mode: 'edit' | 'view' = 'edit', fromCanvas = false) => {
+  if (workspaceLayout && !fromCanvas) {
+    if (compactNotes?.matches) return showCanvas(target, mode)
+    try { await flushNoteSave() } catch { return }
+    canvasTarget.value = target
+    canvasMode.value = mode
+  }
+  const focused = document.activeElement
+  fullscreenReturnFocus = !fromCanvas && focused instanceof HTMLElement && focused !== document.body ? focused : null
+  try { await flushNoteSave() } catch { return }
+  if (target !== 'new') void loadAttachments(target)
   editingId.value = null
   fsMode.value = mode
   fsTarget.value = target
 }
 const closeFullscreen = async () => {
   if (!fsTarget.value) return
-  await flushNoteSave()
+  try { await flushNoteSave() } catch { return }
   const wasNew = fsTarget.value === 'new'
   fsTarget.value = null
-  // 阅读切编辑会重建全屏组件，返回位置由页面保存，等原页重新可见再恢复。
+  // 预览画布重新挂载后，再恢复触发按钮的焦点。
   await nextTick()
-  if (wasNew) composerRef.value?.focus()
-  else if (fullscreenReturnFocus?.isConnected) fullscreenReturnFocus.focus({ preventScroll: true })
+  if (fsTarget.value) return
+  if (canvasLocked.value) unlockInput.value?.focus({ preventScroll: true })
+  else if (wasNew && !workspaceLayout) composerRef.value?.focus()
+  else {
+    fullscreenReturnFocus?.focus({ preventScroll: true })
+    if (!fullscreenReturnFocus || document.activeElement !== fullscreenReturnFocus) canvasRef.value?.focusFullscreen()
+  }
   fullscreenReturnFocus = null
+}
+async function finishFullscreenEdit() {
+  try { await flushNoteSave() } catch { return }
+  fsMode.value = 'view'
+  if (workspaceLayout) canvasMode.value = 'view'
 }
 const filterFullscreenTag = async (tag: string) => {
   await closeFullscreen()
@@ -274,6 +429,7 @@ const discardFullscreen = () => {
   if (fsTarget.value !== 'new') return
   draftHtml.value = ''
   fsTarget.value = null
+  if (workspaceLayout) void closeCanvas(true)
 }
 
 const onFsUpdate = (html: string) => {
@@ -287,10 +443,7 @@ const pickImagePath = async (): Promise<string | File | null> => {
   try {
     if (isWebRuntime()) return await pickBrowserImage()
     const { open } = await import('@tauri-apps/plugin-dialog')
-    const selected = await open({
-      multiple: false,
-      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
-    })
+    const selected = await open({ multiple: false, title: '插入图片或文件' })
     return typeof selected === 'string' ? selected : null
   } catch (e: any) {
     toastStore.showToast('选择文件失败：' + e.message, 'error')
@@ -310,6 +463,7 @@ const saveImage: SaveImage = async (source, noteId) => {
 /** 图落好盘，补进当前那张书写面：全屏优先，其次就地展开的卡，最后胶囊草稿 */
 const applyImage = (target: 'new' | string, src: string) => {
   if (fsTarget.value === target) fsRef.value?.insertImage(src)
+  else if (canvasTarget.value === target && canvasMode.value === 'edit') canvasRef.value?.insertImage(src)
   else if (target === 'new') composerRef.value?.insertImage(src)
   else cardRefs.value?.find((c) => c.noteId === target)?.insertImage(src)
 }
@@ -318,16 +472,25 @@ const applyImage = (target: 'new' | string, src: string) => {
 const imageTarget = (): 'new' | string | null => {
   if (fsTarget.value) return fsTarget.value
   if (editingId.value) return editingId.value
+  if (canvasTarget.value && canvasMode.value === 'edit' && !canvasLocked.value) return canvasTarget.value
   return isArchivedView.value ? null : 'new'
 }
 
-/** 已有小记配图：落盘即登记附件，再把图片块补进当前打开的书写面 */
-const addImageToNote = async (noteId: string) => {
+async function addMedia(target: string) {
   const path = await pickImagePath()
-  if (!path) return
-  const src = await saveImage(path, noteId)
-  if (src) applyImage(noteId, src)
+  if (!path || !active) return
+  const attachment = target === 'new' ? await stageImage(path) : await uploadAttachment(target, path)
+  if (!attachment || !active) return
+  if (attachment.mime_type.startsWith('image/')) {
+    applyImage(target, attachmentSrc(attachment.file_path))
+    return
+  }
+  const surface = fsTarget.value === target ? fsRef.value
+    : canvasTarget.value === target && canvasMode.value === 'edit' ? canvasRef.value
+    : target === 'new' ? composerRef.value : cardRefs.value?.find(card => card.noteId === target)
+  surface?.insertFile(srcOf(attachment.file_path), attachment.file_name)
 }
+const addImageToNote = (id: string) => addMedia(id)
 
 /** 上下键只搬焦点：焦点落到哪张卡，:focus-visible 的微环就长在哪张卡上 */
 const onStreamKeydown = (event: KeyboardEvent) => {
@@ -341,13 +504,7 @@ const onStreamKeydown = (event: KeyboardEvent) => {
   cards[at + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
 }
 
-/** 新小记配图：文件只收进附件目录（stage），发布时才按正文补附件记录——纯图小记也发得出去 */
-const addImageToDraft = async () => {
-  const path = await pickImagePath()
-  if (!path) return
-  const src = await saveImage(path, null)
-  if (src) applyImage('new', src)
-}
+const addImageToDraft = () => addMedia('new')
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i
 
@@ -363,6 +520,10 @@ const dropImages = async (sources: (File | string)[]) => {
     toastStore.showToast('归档视图里不能写，先退出归档', 'error')
     return
   }
+  if (target === 'new' && workspaceLayout && !fsTarget.value && canvasTarget.value !== 'new') {
+    await showCanvas('new', 'edit')
+    if (canvasTarget.value !== 'new') return
+  }
   for (const source of images) {
     const src = await saveImage(source, target === 'new' ? null : target)
     if (src) applyImage(target, src)
@@ -376,13 +537,26 @@ const onDomDrop = (event: DragEvent) => {
   void dropImages(Array.from(event.dataTransfer?.files ?? []))
 }
 
-const copyNote = (note: Note) =>
-  copyRichToClipboard(note.content_html, htmlToLinkText(note.content_html), '小记')
+const { copied, showCopied } = useCopyFeedback()
+async function copyNote(note: Note, surface = 'list') {
+  if (await copyRichToClipboard(note.content_html, htmlToLinkText(note.content_html), workspaceLayout ? undefined : '小记')) {
+    showCopied(`${surface}:${note.id}`)
+  }
+}
 
 const onKeyDown = (e: KeyboardEvent) => {
   if (!pageActive.value) return
   if (isPageShortcutBlocked(e)) return
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+  const modifier = e.ctrlKey || e.metaKey
+  if (modifier && !e.altKey && e.key.toLowerCase() === 'b' && workspaceLayout && isWebRuntime()) {
+    const trigger = tagTrigger.value
+    if (fsTarget.value || !trigger?.getClientRects().length
+        || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]'))) return
+    e.preventDefault()
+    toggleMoreTags(trigger)
+    return
+  }
+  if (modifier && e.key.toLowerCase() === 'k') {
     if (fsTarget.value || !searchEl.value) return
     e.preventDefault()
     searchEl.value.focus()
@@ -394,9 +568,10 @@ const onKeyDown = (e: KeyboardEvent) => {
   else if (!workspaceLayout && railVisible.value && !noteRailPinned.value) closeRail()
 }
 
-// 全屏里删掉当前这条之后，书写面要跟着收掉
-watch(notes, () => {
-  if (typeof fsTarget.value === 'string' && !findNote(fsTarget.value)) fsTarget.value = null
+// 删除或锁回时，先卸载全屏编辑器，再恢复画布与焦点。
+watch(fsAccessLost, lost => { if (lost) void closeFullscreen() })
+watch(canvasNote, note => {
+  if (canvasTarget.value && canvasTarget.value !== 'new' && !note) canvasTarget.value = null
 })
 
 let observer: ResizeObserver | null = null
@@ -446,282 +621,349 @@ watchEffect(() => {
   const total = filtered ? `${filteredNotes.value.length} / ${headTotal.value}` : `${headTotal.value}`
   // 条数跟着视图换口径，顶栏就得把视图名一起报出来，否则「0 条」看着像总数算错
   const view = noteView.value === 'all' ? '' : `${VIEWS.find(v => v.key === noteView.value)?.label} · `
-  pageHead.setHead('小记', showFilters.value ? `${view}${total} 条` : '')
+  pageHead.setHead('笔记', !workspaceLayout && showFilters.value ? `${view}${total} 条` : '')
 })
 </script>
 
 <template>
-  <div ref="pageEl" class="notes-page" :class="{ 'rail-over': railOverlay }" @dragover="onDomDragOver" @drop="onDomDrop">
-    <div class="stream">
-      <div class="stream-inner" @keydown="onStreamKeydown">
-        <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
-        <div v-if="showFilters" class="page-bar">
-          <div class="page-lead">
-            <div class="workspace-workbar notes-workbar" aria-label="小记视图">
-              <nav class="workspace-workbar-tabs">
-                <button
-                  v-for="v in VIEWS"
-                  :key="v.key"
-                  class="wb-tab pill-tab"
-                  :class="{ active: noteView === v.key }"
-                  type="button"
-                  :aria-pressed="noteView === v.key"
-                  @click="selectView(v.key)"
-                >
-                  <span>{{ v.label }}</span>
-                  <span class="wb-count pill-tag-count">{{ viewCounts[v.key] }}</span>
+  <div ref="pageEl" class="notes-page" :class="{ 'rail-over': railOverlay, 'notes-split': workspaceLayout, 'notes-has-detail': !!canvasTarget }" @dragover="onDomDragOver" @drop="onDomDrop">
+    <div v-if="workspaceLayout && isArchivedView" class="archive-bar note-archive-banner">
+      <span>归档笔记不会出现在「全部」中，仍可搜索（共 {{ viewCounts.archived }} 条）</span>
+      <button class="ab-btn" type="button" :disabled="!viewCounts.archived" @click="unarchiveAllFiltered(true)">全部取消归档</button>
+    </div>
+    <div class="notes-list-pane" :class="{ 'split-l': workspaceLayout }">
+      <div v-if="workspaceLayout" class="note-list-filters">
+        <button ref="tagTrigger" class="btn-secondary" type="button" :aria-label="`标签筛选，共 ${visibleTagCounts.length} 个标签`" :aria-expanded="moreTagsOpen"
+          @click="toggleMoreTags($event.currentTarget as HTMLElement)">
+          <span :class="{ on: activeTags.size }">标签：{{ tagLabel }}</span><AppIcon name="chevDown" :size="11" />
+        </button>
+        <button v-if="activeTags.size" type="button" class="bar-btn note-filter-tail" @click="activeTags = new Set()">清除</button>
+        <span v-else class="note-filter-tail">{{ visibleTagCounts.length }} 个标签</span>
+      </div>
+      <div ref="streamEl" class="stream">
+        <div class="stream-inner" @keydown="onStreamKeydown">
+          <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
+          <div v-if="workspaceLayout" class="page-bar notes-stage-tools">
+            <nav class="notes-segments seg" aria-label="笔记视图">
+              <button v-for="view in VIEWS" :key="view.key" type="button" :class="{ active: noteView === view.key }"
+                :aria-pressed="noteView === view.key" @click="selectView(view.key)">
+                {{ view.label }} <span>{{ viewCounts[view.key] }}</span>
+              </button>
+            </nav>
+            <div class="notes-stage-actions">
+              <label class="search-box notes-search">
+                <AppIcon name="search" :size="13" />
+                <input ref="searchEl" v-model="noteSearchKeyword" type="text" aria-label="搜索笔记"
+                  :placeholder="`搜索笔记 (${kbdHint})`" />
+                <button v-if="noteSearchKeyword" class="search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="noteSearchKeyword = ''">
+                  <AppIcon name="x" :size="12" />
                 </button>
-              </nav>
-              <template v-if="tagsGroupShown">
-                <span class="wb-divider" aria-hidden="true"></span>
+              </label>
+              <button class="bar-btn" type="button" :aria-pressed="isBatchMode" @click="toggleBatchMode">{{ isBatchMode ? '完成' : '选择' }}</button>
+              <button class="bar-btn note-domain" type="button" :aria-label="!noteKey.is_set ? '设置笔记口令' : noteKey.is_open ? '锁定全部加密笔记' : '解锁全部加密笔记'" @click="toggleNoteDomain">
+                <AppIcon :name="noteKey.is_open ? 'unlock' : 'lock'" :size="13" />
+              </button>
+              <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
+                <AppIcon name="plus" :size="13" />新建笔记
+              </button>
+            </div>
+          </div>
+          <div v-else-if="showFilters || (noteKey.is_set && !isArchivedView)" class="page-bar">
+            <div class="page-lead">
+              <div class="workspace-workbar notes-workbar" aria-label="小记视图">
+                <nav class="workspace-workbar-tabs">
+                  <button
+                    v-for="v in VIEWS"
+                    :key="v.key"
+                    class="wb-tab pill-tab"
+                    :class="{ active: noteView === v.key }"
+                    type="button"
+                    :aria-pressed="noteView === v.key"
+                    @click="selectView(v.key)"
+                  >
+                    <span>{{ v.label }}</span>
+                    <span class="wb-count pill-tag-count">{{ viewCounts[v.key] }}</span>
+                  </button>
+                </nav>
+                <template v-if="tagsGroupShown && !workspaceLayout">
+                  <span class="wb-divider" aria-hidden="true"></span>
+                  <button
+                    class="wb-tab wb-more pill-tab pill-tag-btn"
+                    :class="{ active: activeTags.size > 0 }"
+                    type="button"
+                    :aria-label="`标签筛选，共 ${tagCounts.length} 个标签`"
+                    :aria-expanded="moreTagsOpen"
+                    @click="toggleMoreTags($event.currentTarget as HTMLElement)"
+                  >
+                    <span>标签</span>
+                    <span class="wb-count pill-tag-count">{{ tagEntryCount }}</span>
+                    <AppIcon name="chevDown" :size="10" />
+                  </button>
+                </template>
+              </div>
+            </div>
+            <div class="search-box">
+              <span class="search-icon"><AppIcon name="search" :size="13" /></span>
+              <input
+                ref="searchEl"
+                v-model="noteSearchKeyword"
+                type="text"
+                :placeholder="isArchivedView ? '搜索归档小记…' : '搜索小记…'"
+                :aria-label="isArchivedView ? '搜索归档小记' : '搜索小记'"
+              />
+              <kbd v-if="!noteSearchKeyword" class="search-kbd">{{ kbdHint }}</kbd>
+              <button
+                v-if="noteSearchKeyword"
+                class="search-clear"
+                type="button"
+                title="清空搜索"
+                aria-label="清空搜索"
+                @click="noteSearchKeyword = ''"
+              >
+                <AppIcon name="x" :size="12" />
+              </button>
+            </div>
+
+            <div class="page-actions">
+              <button
+                v-if="filteredNotes.length || isBatchMode"
+                class="bar-btn"
+                :class="{ active: isBatchMode }"
+                type="button"
+                :title="isBatchMode ? '完成选择' : '选择小记'"
+                :aria-label="isBatchMode ? '完成选择' : '选择小记'"
+                @click="toggleBatchMode"
+              >
+                <AppIcon name="checkall" :size="13" />
+              </button>
+              <button v-if="!isWebRuntime() && exportAllCount" class="bar-btn" type="button" :title="isArchivedView ? '导出全部归档' : '导出全部小记'" :aria-label="isArchivedView ? '导出全部归档' : '导出全部小记'" :disabled="!!exportRequest" @click="exportAll">
+                <AppIcon name="download" :size="13" />
+              </button>
+              <!-- 口令只管加密小记，没加密过就不出现在顶栏；归档视图不做批量加解密 -->
+              <template v-if="noteKey.is_set && !isArchivedView">
+                <div class="bar-div"></div>
                 <button
-                  class="wb-tab wb-more pill-tab pill-tag-btn"
-                  :class="{ active: activeTags.size > 0 }"
+                  class="bar-btn"
+                  :class="{ active: noteKey.is_open }"
                   type="button"
-                  :aria-label="`标签筛选，共 ${tagCounts.length} 个标签`"
-                  :aria-expanded="moreTagsOpen"
-                  @click="toggleMoreTags($event.currentTarget as HTMLElement)"
+                  :title="noteKey.is_open ? '锁定全部加密小记' : '解锁全部加密小记'"
+                  :aria-label="noteKey.is_open ? '锁定全部加密小记' : '解锁全部加密小记'"
+                  @click="toggleNoteDomain"
                 >
-                  <span>标签</span>
-                  <span class="wb-count pill-tag-count">{{ tagEntryCount }}</span>
-                  <AppIcon name="chevDown" :size="10" />
+                  <AppIcon :name="noteKey.is_open ? 'lock' : 'unlock'" :size="13" />
                 </button>
               </template>
-            </div>
-          </div>
-          <div class="search-box">
-            <span class="search-icon"><AppIcon name="search" :size="13" /></span>
-            <input
-              ref="searchEl"
-              v-model="noteSearchKeyword"
-              type="text"
-              :placeholder="isArchivedView ? '搜索归档小记…' : '搜索小记…'"
-              :aria-label="isArchivedView ? '搜索归档小记' : '搜索小记'"
-            />
-            <kbd v-if="!noteSearchKeyword" class="search-kbd">{{ kbdHint }}</kbd>
-            <button
-              v-if="noteSearchKeyword"
-              class="search-clear"
-              type="button"
-              title="清空搜索"
-              aria-label="清空搜索"
-              @click="noteSearchKeyword = ''"
-            >
-              <AppIcon name="x" :size="12" />
-            </button>
-          </div>
-
-          <div class="page-actions">
-            <button
-              v-if="filteredNotes.length || isBatchMode"
-              class="bar-btn"
-              :class="{ active: isBatchMode }"
-              type="button"
-              :title="isBatchMode ? '完成选择' : '选择小记'"
-              :aria-label="isBatchMode ? '完成选择' : '选择小记'"
-              @click="toggleBatchMode"
-            >
-              <AppIcon name="checkall" :size="13" />
-            </button>
-            <button v-if="!isWebRuntime() && exportAllCount" class="bar-btn" type="button" :title="isArchivedView ? '导出全部归档' : '导出全部小记'" :aria-label="isArchivedView ? '导出全部归档' : '导出全部小记'" :disabled="!!exportRequest" @click="exportAll">
-              <AppIcon name="download" :size="13" />
-            </button>
-            <!-- 口令只管加密小记，没加密过就不出现在顶栏；归档视图不做批量加解密 -->
-            <template v-if="noteKey.is_set && !isArchivedView">
-              <div class="bar-div"></div>
               <button
+                v-if="!workspaceLayout"
+                ref="railToggleEl"
                 class="bar-btn"
-                :class="{ active: noteKey.is_open }"
+                :class="{ active: railVisible }"
                 type="button"
-                :title="noteKey.is_open ? '锁定全部加密小记' : '解锁全部加密小记'"
-                :aria-label="noteKey.is_open ? '锁定全部加密小记' : '解锁全部加密小记'"
-                @click="toggleNoteDomain"
+                :title="railVisible ? '收起侧栏' : '展开侧栏'"
+                :aria-label="railVisible ? '收起侧栏' : '展开侧栏'"
+                @click="toggleRail"
               >
-                <AppIcon :name="noteKey.is_open ? 'lock' : 'unlock'" :size="13" />
+                <AppIcon name="panel" :size="13" />
               </button>
-            </template>
-            <button
-              v-if="!workspaceLayout"
-              ref="railToggleEl"
-              class="bar-btn"
-              :class="{ active: railVisible }"
-              type="button"
-              :title="railVisible ? '收起侧栏' : '展开侧栏'"
-              :aria-label="railVisible ? '收起侧栏' : '展开侧栏'"
-              @click="toggleRail"
-            >
-              <AppIcon name="panel" :size="13" />
+            </div>
+          </div>
+          </Teleport>
+
+          <PopoverMenu v-if="moreTagsOpen && moreTagsAnchor" :anchor="moreTagsAnchor" align="start" panel-class="tag-popover" :width="248" @close="closeMoreTags">
+            <div class="tag-pop">
+              <div class="search-box flat tag-pop-search">
+                <AppIcon name="search" :size="13" />
+                <input ref="tagSearch" v-model="tagQuery" placeholder="搜索标签…" aria-label="搜索标签" />
+              </div>
+              <div class="tag-pop-list">
+                <button v-if="matchesAllTags" type="button" class="pop-item"
+                  :class="{ on: !activeTags.size }" :aria-pressed="!activeTags.size" @click="chooseTag()">
+                  <span class="tag-pop-name">全部</span><span class="tag-pop-count">{{ viewCounts[noteView] }}</span>
+                  <AppIcon v-if="!activeTags.size" name="check" :size="14" />
+                </button>
+                <button
+                  v-for="[tag, count] in filteredTagCounts"
+                  :key="tag"
+                  class="pop-item"
+                  :class="{ on: activeTags.has(tag) }"
+                  type="button"
+                  :aria-pressed="activeTags.has(tag)"
+                  @click="chooseTag(tag)"
+                >
+                  <span class="tag-pop-name">#{{ tag }}</span>
+                  <span class="tag-pop-count">{{ count }}</span>
+                  <AppIcon v-if="activeTags.has(tag)" name="check" :size="14" />
+                </button>
+                <div v-if="!filteredTagCounts.length && (!matchesAllTags || !visibleTagCounts.length)" class="tag-pop-empty">无匹配标签</div>
+              </div>
+            </div>
+          </PopoverMenu>
+
+          <div v-if="!workspaceLayout && isArchivedView" class="archive-bar">
+            <span class="ab-lead"><b>已归档</b> · 不出现在「全部」列表，可在本视图搜索</span>
+            <span v-if="archiveSummary" class="ab-sub">{{ archiveSummary }}</span>
+            <span class="ab-sp"></span>
+            <button class="ab-btn" type="button" :disabled="!viewCounts.archived" @click="unarchiveAllFiltered()">
+              <AppIcon name="unarchive" :size="14" />全部取消归档
             </button>
-            <WorkspaceDirectoryToggle v-if="isWebRuntime()" />
           </div>
+
+          <NoteComposer
+            v-if="!workspaceLayout && !isArchivedView && !isBatchMode"
+            ref="composerRef"
+            :html="draftHtml"
+            :empty="draftEmpty"
+            :save-image="saveImage"
+            @update="draftHtml = $event"
+            @publish="publishDraft"
+            @add-image="addImageToDraft"
+            @fullscreen="openFullscreen('new')"
+          />
+
+          <div v-if="workspaceLayout && canvasTarget === 'new'" class="note-draft-row">
+            <div><strong :title="draftPreview.title">{{ draftPreview.title }}</strong><span>草稿</span></div>
+            <p v-if="draftPreview.summary || draftEmpty">{{ draftPreview.summary || '正在右侧编辑新内容…' }}</p>
+            <small>刚刚 · 未保存</small>
+          </div>
+
+          <div v-if="notesLoading && !notes.length" class="slip-stream">
+            <div v-for="n in 3" :key="n" class="memo-skeleton">
+              <span class="sl sl-1"></span>
+              <span class="sl sl-2"></span>
+              <span class="sl sl-3"></span>
+            </div>
+          </div>
+
+          <template v-else>
+            <template v-for="group in noteGroups" :key="group.label">
+              <div v-if="group.notes.length" class="slip-section">
+                <div v-if="workspaceLayout || group.pinned" class="slip-label" :class="{ 'note-list-grp': workspaceLayout }">
+                  <AppIcon v-if="!workspaceLayout" name="pin" :size="12" />
+                  <span>{{ group.label }}</span>
+                  <span v-if="!workspaceLayout" class="slip-label-count">{{ group.notes.length }}</span>
+                </div>
+                <div class="slip-stream">
+                  <NoteCard
+                    v-for="note in group.notes"
+                    :key="note.id"
+                    ref="cardRefs"
+                    :note="note"
+                    :list-row="workspaceLayout"
+                    :class="{ 'note-current': shownCanvasTarget === note.id }"
+                    :editing="editingId === note.id"
+                    :save-image="saveImage"
+                    :is-batch-mode="isBatchMode"
+                    :is-selected="selectedNoteIds.has(note.id)"
+                    :attachments="noteAttachments[note.id] ?? []"
+                    :save-state="editingId === note.id ? noteSaveState : ''"
+                    :unlocked="notePlains[note.id] != null"
+                    :active-tags="activeTags"
+                    :archived-view="isArchivedView"
+                    :export-disabled="!!exportRequest"
+                    @open="openCard(note)"
+                    @update="saveNoteContent(note.id, $event)"
+                    @close="closeCard"
+                    @fullscreen="openFullscreen(note.id)"
+                    @view="selectNoteView(note)"
+                    @fullscreen-view="openFullscreen(note.id, 'view')"
+                    @encrypt="requestEncrypt(note.id)"
+                    @unlock="requestOpenNote(note.id)"
+                    @relock="relockNote(note.id)"
+                    @remove-lock="requestRemoveLock(note.id)"
+                    @add-image="addImageToNote(note.id)"
+                    @toggle-pin="togglePin(note)"
+                    @toggle-star="toggleStar(note)"
+                    @toggle-archive="setArchived(note, !note.archived)"
+                    @export="exportNote(note, $event)"
+                    :copied="copied === `list:${note.id}`"
+                    @copy="copyNote(note)"
+                    @delete="doDeleteNote(note)"
+                    @select="selectNote(note.id)"
+                    @tag-click="toggleTagFilter($event)"
+                    @remove-attachment="deleteAttachment(note.id, $event)"
+                  />
+                </div>
+              </div>
+            </template>
+            <div v-if="!filteredNotes.length && notesLoadError" class="error-state">
+              <div class="empty-icon">
+                <AppIcon name="alert" :size="24" />
+              </div>
+              <div class="empty-title">加载失败</div>
+              <div class="empty-desc">{{ notesLoadError }}</div>
+              <button class="btn-secondary retry-btn" @click="fetchNotes()">重试</button>
+            </div>
+
+            <div v-else-if="!filteredNotes.length" class="empty-state notes-empty-state" :class="{ 'is-filter': hasQueryFilter }">
+              <div class="empty-icon">
+                <AppIcon :name="emptyState.icon" :size="24" />
+              </div>
+              <div class="empty-title">{{ emptyState.title }}</div>
+              <div class="empty-desc">{{ workspaceLayout && !showFilters ? '写下第一条笔记。' : emptyState.desc }}</div>
+              <!-- 空态明说「试试清空筛选」，清空入口却只长在导轨里——导轨在工作台布局下
+                   是折起来的目录面板，用户得先去开一个面板才能执行一句话里提到的动作。
+                   把动作放到句子下面，说到哪按到哪。 -->
+              <button v-if="hasQueryFilter" class="btn-secondary empty-action" type="button" @click="clearFilters">清空筛选</button>
+
+            </div>
+          </template>
         </div>
-        </Teleport>
-
-        <PopoverMenu v-if="moreTagsOpen && moreTagsAnchor" :anchor="moreTagsAnchor" align="start" :width="224" @close="closeMoreTags">
-          <div class="tag-pop">
-            <div class="search-box flat tag-pop-search">
-              <AppIcon name="search" :size="13" />
-              <input v-model="tagQuery" placeholder="搜索标签…" aria-label="搜索标签" />
-            </div>
-            <div class="tag-pop-list">
-              <button
-                v-for="[tag, count] in filteredTagCounts"
-                :key="tag"
-                class="pop-item"
-                :class="{ on: activeTags.has(tag) }"
-                type="button"
-                :aria-pressed="activeTags.has(tag)"
-                @click="toggleTagFilter(tag)"
-              >
-                <span class="tag-pop-name">#{{ tag }}</span>
-                <span class="tag-pop-count">{{ count }}</span>
-                <AppIcon v-if="activeTags.has(tag)" name="check" :size="14" />
-              </button>
-              <div v-if="!filteredTagCounts.length" class="tag-pop-empty">无匹配标签</div>
-            </div>
-          </div>
-        </PopoverMenu>
-
-        <div v-if="isArchivedView" class="archive-bar">
-          <span class="ab-lead"><b>已归档</b> · 不出现在「全部」列表，可在本视图搜索</span>
-          <span v-if="archiveSummary" class="ab-sub">{{ archiveSummary }}</span>
-          <span class="ab-sp"></span>
-          <button class="ab-btn" type="button" :disabled="!viewCounts.archived" @click="unarchiveAllFiltered">
-            <AppIcon name="unarchive" :size="14" />全部取消归档
-          </button>
-        </div>
-
-        <NoteComposer
-          v-if="!isArchivedView && !isBatchMode"
-          ref="composerRef"
-          :html="draftHtml"
-          :empty="draftEmpty"
-          :save-image="saveImage"
-          @update="draftHtml = $event"
-          @publish="publishDraft"
-          @add-image="addImageToDraft"
-          @fullscreen="openFullscreen('new')"
-        />
-
-        <div v-if="notesLoading && !notes.length" class="slip-stream">
-          <div v-for="n in 3" :key="n" class="memo-skeleton">
-            <span class="sl sl-1"></span>
-            <span class="sl sl-2"></span>
-            <span class="sl sl-3"></span>
-          </div>
-        </div>
-
-        <template v-else>
-          <div v-if="pinnedNotes.length" class="slip-section">
-            <div class="slip-label">
-              <AppIcon name="pin" :size="12" />
-              <span>置顶</span>
-              <span class="slip-label-count">{{ pinnedNotes.length }}</span>
-            </div>
-            <div class="slip-stream">
-              <NoteCard
-                v-for="note in pinnedNotes"
-                :key="note.id"
-                ref="cardRefs"
-                :note="note"
-                :editing="editingId === note.id"
-                :save-image="saveImage"
-                :is-batch-mode="isBatchMode"
-                :is-selected="selectedNoteIds.has(note.id)"
-                :attachments="noteAttachments[note.id] ?? []"
-                :save-state="editingId === note.id ? noteSaveState : ''"
-                :unlocked="notePlains[note.id] != null"
-                :active-tags="activeTags"
-                :archived-view="isArchivedView"
-                :export-disabled="!!exportRequest"
-                @open="openCard(note)"
-                @update="saveNoteContent(note.id, $event)"
-                @close="closeCard"
-                @fullscreen="openFullscreen(note.id)"
-                @view="openFullscreen(note.id, 'view')"
-                @encrypt="requestEncrypt(note.id)"
-                @unlock="requestOpenNote(note.id)"
-                @relock="relockNote(note.id)"
-                @remove-lock="requestRemoveLock(note.id)"
-                @add-image="addImageToNote(note.id)"
-                @toggle-pin="togglePin(note)"
-                @toggle-star="toggleStar(note)"
-                @toggle-archive="setArchived(note, !note.archived)"
-                @export="exportNotes([note.id], '单条小记', $event)"
-                @copy="copyNote(note)"
-                @delete="doDeleteNote(note)"
-                @select="selectNote(note.id)"
-                @tag-click="toggleTagFilter($event)"
-                @remove-attachment="deleteAttachment(note.id, $event)"
-              />
-            </div>
-          </div>
-
-          <div v-if="unpinnedNotes.length" class="slip-section">
-            <div class="slip-stream">
-              <NoteCard
-                v-for="note in unpinnedNotes"
-                :key="note.id"
-                ref="cardRefs"
-                :note="note"
-                :editing="editingId === note.id"
-                :save-image="saveImage"
-                :is-batch-mode="isBatchMode"
-                :is-selected="selectedNoteIds.has(note.id)"
-                :attachments="noteAttachments[note.id] ?? []"
-                :save-state="editingId === note.id ? noteSaveState : ''"
-                :unlocked="notePlains[note.id] != null"
-                :active-tags="activeTags"
-                :archived-view="isArchivedView"
-                :export-disabled="!!exportRequest"
-                @open="openCard(note)"
-                @update="saveNoteContent(note.id, $event)"
-                @close="closeCard"
-                @fullscreen="openFullscreen(note.id)"
-                @view="openFullscreen(note.id, 'view')"
-                @encrypt="requestEncrypt(note.id)"
-                @unlock="requestOpenNote(note.id)"
-                @relock="relockNote(note.id)"
-                @remove-lock="requestRemoveLock(note.id)"
-                @add-image="addImageToNote(note.id)"
-                @toggle-pin="togglePin(note)"
-                @toggle-star="toggleStar(note)"
-                @toggle-archive="setArchived(note, !note.archived)"
-                @export="exportNotes([note.id], '单条小记', $event)"
-                @copy="copyNote(note)"
-                @delete="doDeleteNote(note)"
-                @select="selectNote(note.id)"
-                @tag-click="toggleTagFilter($event)"
-                @remove-attachment="deleteAttachment(note.id, $event)"
-              />
-            </div>
-          </div>
-          <div v-if="!filteredNotes.length && notesLoadError" class="error-state">
-            <div class="empty-icon">
-              <AppIcon name="alert" :size="24" />
-            </div>
-            <div class="empty-title">加载失败</div>
-            <div class="empty-desc">{{ notesLoadError }}</div>
-            <button class="btn-secondary retry-btn" @click="fetchNotes()">重试</button>
-          </div>
-
-          <div v-else-if="!filteredNotes.length" class="empty-state notes-empty-state" :class="{ 'is-filter': hasQueryFilter }">
-            <div class="empty-icon">
-              <AppIcon :name="emptyState.icon" :size="24" />
-            </div>
-            <div class="empty-title">{{ emptyState.title }}</div>
-            <div class="empty-desc">{{ emptyState.desc }}</div>
-            <!-- 空态明说「试试清空筛选」，清空入口却只长在导轨里——导轨在工作台布局下
-                 是折起来的目录面板，用户得先去开一个面板才能执行一句话里提到的动作。
-                 把动作放到句子下面，说到哪按到哪。 -->
-            <button v-if="hasQueryFilter" class="btn-secondary empty-action" type="button" @click="clearFilters">清空筛选</button>
-          </div>
-        </template>
       </div>
     </div>
 
-    <Teleport :to="workspaceDirectoryTarget" :disabled="!workspaceLayout || !pageActive" defer>
-    <aside v-if="railVisible" ref="railEl" class="rail" :class="{ overlay: railOverlay, 'directory-notes': workspaceLayout }">
+    <section v-if="workspaceLayout" class="notes-canvas split-r" aria-label="笔记工作区">
+      <div v-if="!shownCanvasTarget" class="notes-canvas-empty">
+        <span class="note-empty-icon"><AppIcon name="navNotes" :size="19" /></span>
+        <h2>未选择笔记</h2>
+        <span>点击左侧列表查看内容，或直接写一条新笔记。</span>
+        <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
+          <AppIcon name="plus" :size="13" />新建笔记
+        </button>
+      </div>
+
+      <div v-else-if="canvasLocked && canvasNote" class="notes-locked-view" role="region" aria-label="解锁笔记">
+        <header class="notes-lock-head">
+          <button class="bar-btn lock-mobile-back" type="button" @click="closeCanvas(true)">‹ 返回</button>
+          <div class="lock-desktop-meta"><time>{{ formatAbsTime(canvasNote.created_at) }}</time><span>已加密</span></div>
+          <strong>{{ canvasNote.title || '已加密笔记' }}</strong>
+          <button class="bar-btn lock-desktop-close" type="button" aria-label="关闭解锁" @click="closeCanvas(true)">✕</button>
+        </header>
+        <form class="notes-unlock-form" @submit.prevent="unlockCanvas()">
+          <p class="notes-unlock-hint"><AppIcon name="lock" :size="13" />
+            {{ settingCanvasPassphrase ? '设置至少 8 位笔记口令以查看内容' : '此笔记已加密，输入口令以查看内容' }}
+          </p>
+          <div class="note-unlock-actions" :class="{ 'note-passphrase-setup': settingCanvasPassphrase }">
+            <input ref="unlockInput" v-model="notePassphrase"
+              class="input" type="password" placeholder="输入笔记口令..." aria-label="笔记口令" :autocomplete="settingCanvasPassphrase ? 'new-password' : 'off'" :disabled="unlockBusy" />
+            <input v-if="settingCanvasPassphrase" v-model="confirmPassphrase" class="input" type="password"
+              placeholder="再次输入笔记口令…" aria-label="确认笔记口令" autocomplete="new-password" :disabled="unlockBusy" />
+            <button class="btn-primary note-unlock-submit" type="submit" :disabled="unlockBusy || !canSubmitCanvasPassphrase">
+              {{ unlockBusy ? '解锁中…' : settingCanvasPassphrase ? '设置并解锁' : '解锁' }}
+            </button>
+          </div>
+          <button v-if="noteKey.is_set" class="note-unlock-recovery" type="button" :disabled="unlockBusy" @click="unlockCanvas(true)">忘记口令？用主密码恢复</button>
+          <p v-if="unlockError" class="dialog-err" role="alert">{{ unlockError }}</p>
+        </form>
+      </div>
+
+      <NoteFullscreen v-else-if="!fsTarget" :key="`${shownCanvasTarget}:${canvasMode}`" ref="canvasRef" inline redesign :publishing="draftPublishing"
+        :note="canvasNote" :mode="canvasMode" :initial-html="canvasTarget === 'new' ? draftHtml : canvasNote?.content_html ?? ''"
+        :save-image="saveImage" :attachments="canvasNote ? noteAttachments[canvasNote.id] ?? [] : []"
+        :save-state="canvasNote ? noteSaveState : ''"
+        @update="updateCanvas" @close="closeCanvas()" @back="closeCanvas(true)" @publish="publishDraft"
+        @discard="draftHtml = ''; closeCanvas()" @edit="shownCanvasTarget && showCanvas(shownCanvasTarget, 'edit')"
+        @fullscreen="shownCanvasTarget && openFullscreen(shownCanvasTarget, canvasMode, true)"
+        @add-image="canvasNote ? addImageToNote(canvasNote.id) : addImageToDraft()"
+        @toggle-pin="canvasNote && togglePin(canvasNote)" @toggle-star="canvasNote && toggleStar(canvasNote)"
+        @toggle-archive="canvasNote && setArchived(canvasNote, !canvasNote.archived)" :copied="!!canvasNote && copied === `canvas:${canvasNote.id}`" @copy="canvasNote && copyNote(canvasNote, 'canvas')"
+        @export="canvasNote && exportNote(canvasNote, $event)"
+        @encrypt="canvasNote && requestEncrypt(canvasNote.id)" @relock="canvasNote && relockNote(canvasNote.id)"
+        @remove-lock="canvasNote && requestRemoveLock(canvasNote.id)" @delete="canvasNote && doDeleteNote(canvasNote)"
+        @remove-attachment="canvasNote && deleteAttachment(canvasNote.id, $event)" @tag-click="toggleTagFilter($event)"
+      />
+    </section>
+
+    <aside v-if="railVisible" ref="railEl" class="rail" :class="{ overlay: railOverlay }">
       <div v-if="!workspaceLayout" class="rail-title rail-heading">
         <span>视图</span>
         <div v-if="!workspaceLayout" class="rail-heading-actions">
@@ -773,55 +1015,54 @@ watchEffect(() => {
 
       <div class="rail-foot">{{ railSummary }}</div>
     </aside>
-    </Teleport>
 
-    <div v-if="isBatchMode && !fsTarget" class="batch-dock">
+    <div v-if="isBatchMode && !fsTarget" class="batch-dock" :class="{ 'note-batch-dock': workspaceLayout }">
       <span class="dock-count" :data-tip="hiddenSelectedNotes ? `其中 ${hiddenSelectedNotes} 条不在当前筛选结果里` : undefined">已选 {{ selectedNoteIds.size }} 条</span>
       <span v-if="!hasNoteSelection" class="dock-hint">点小记选择</span>
-      <button class="dock-btn" type="button" :disabled="!filteredNotes.length" @click="selectAllNotes">
+      <button class="dock-btn dock-secondary" type="button" :disabled="!filteredNotes.length" @click="selectAllNotes">
         <AppIcon name="checkall" :size="12" />{{ hasActiveFilters ? '全选筛选结果' : '全选' }}
       </button>
-      <button class="dock-btn" type="button" :disabled="!selectedNoteIds.size" @click="clearSelection">
+      <button class="dock-btn dock-secondary" type="button" :disabled="!selectedNoteIds.size" @click="clearSelection">
         <AppIcon name="x" :size="12" />{{ hasActiveFilters ? '取消本屏' : '取消全选' }}
       </button>
       <span class="dock-sep"></span>
-      <button v-if="!isWebRuntime()" class="dock-btn" type="button" :disabled="!selectedNoteIds.size || !!exportRequest" @click="exportNotes([...selectedNoteIds], '已选小记', undefined, hiddenSelectedNotes)">
+      <button v-if="!isWebRuntime()" class="dock-btn" type="button" :disabled="!selectedNoteIds.size || !!exportRequest" @click="exportNotes([...selectedNoteIds], `已选 ${selectedNoteIds.size} 条笔记`, undefined, hiddenSelectedNotes)">
         <AppIcon name="download" :size="12" />导出
+      </button>
+      <button v-if="!isArchivedView" class="dock-btn dock-merge" type="button" :disabled="selectedNoteIds.size < 2 || isMergingNotes" @click="mergeSelectedNotes">
+        合并
       </button>
       <button v-if="isArchivedView" class="dock-btn" type="button" :disabled="!hasNoteSelection" @click="batchSetArchived(false)">
         <AppIcon name="unarchive" :size="12" />取消归档
       </button>
-      <template v-else>
-      <button class="dock-btn" type="button" :disabled="!hasNoteSelection" @click="batchSetArchived(true)">
+      <button v-else class="dock-btn" type="button" :disabled="!hasNoteSelection" @click="batchSetArchived(true)">
         <AppIcon name="archive" :size="12" />归档
       </button>
-      <button ref="batchMoreAnchor" class="dock-btn" type="button" :disabled="!hasNoteSelection" aria-haspopup="menu" :aria-expanded="batchMoreOpen" @click="batchMoreOpen = !batchMoreOpen">
+      <button v-if="!isArchivedView || (workspaceLayout && !isWebRuntime() && exportAllCount)" ref="batchMoreAnchor" class="dock-btn dock-secondary" type="button" :disabled="!hasNoteSelection && (isWebRuntime() || !exportAllCount)" aria-haspopup="menu" :aria-expanded="batchMoreOpen" @click="batchMoreOpen = !batchMoreOpen">
         更多<AppIcon name="chevDown" :size="12" />
       </button>
       <PopoverMenu v-if="batchMoreOpen" :anchor="batchMoreAnchor" :width="148" @close="batchMoreOpen = false">
-        <button class="pop-item" type="button" @click="batchMoreOpen = false; batchSetPinned(true)"><AppIcon name="pin" :size="14" />置顶</button>
-        <button class="pop-item" type="button" @click="batchMoreOpen = false; batchSetPinned(false)"><AppIcon name="unpin" :size="14" />取消置顶</button>
-        <button class="pop-item" type="button" @click="batchMoreOpen = false; batchSetStarred(true)"><AppIcon name="star" :size="14" />收藏</button>
-        <button class="pop-item" type="button" @click="batchMoreOpen = false; batchSetStarred(false)"><AppIcon name="star" :size="14" />取消收藏</button>
+        <button v-if="workspaceLayout && !isWebRuntime() && exportAllCount" class="pop-item" type="button" @click="batchMoreOpen = false; exportAll()">导出全部笔记</button>
+        <button v-if="!isArchivedView" class="pop-item" type="button" :disabled="!hasNoteSelection" @click="batchMoreOpen = false; batchSetPinned(true)"><AppIcon name="pin" :size="14" />置顶</button>
+        <button v-if="!isArchivedView" class="pop-item" type="button" :disabled="!hasNoteSelection" @click="batchMoreOpen = false; batchSetPinned(false)"><AppIcon name="unpin" :size="14" />取消置顶</button>
+        <button v-if="!isArchivedView" class="pop-item" type="button" :disabled="!hasNoteSelection" @click="batchMoreOpen = false; batchSetStarred(true)"><AppIcon name="star" :size="14" />收藏</button>
+        <button v-if="!isArchivedView" class="pop-item" type="button" :disabled="!hasNoteSelection" @click="batchMoreOpen = false; batchSetStarred(false)"><AppIcon name="star" :size="14" />取消收藏</button>
       </PopoverMenu>
-      <button class="dock-btn" type="button" :disabled="selectedNoteIds.size < 2 || isMergingNotes" @click="mergeSelectedNotes">
-        合并
-      </button>
-      </template>
       <span class="dock-sep"></span>
       <button class="dock-btn danger" type="button" :disabled="!selectedNoteIds.size" @click="batchDelete">
         <AppIcon name="trash" :size="12" />删除
       </button>
-      <button class="dock-btn" type="button" @click="exitNoteBatch">
+      <button class="dock-btn dock-done" type="button" @click="exitNoteBatch">
         <AppIcon name="check" :size="12" />完成
       </button>
     </div>
 
     <Teleport :to="workspaceSurfaceTarget" :disabled="!workspaceLayout || !pageActive" defer>
     <NoteFullscreen
-      v-if="fsTarget"
+      v-if="fsTarget && !fsAccessLost"
       :key="`${fsTarget}:${fsMode}`"
       ref="fsRef"
+      :redesign="workspaceLayout" :publishing="draftPublishing"
       :note="fsNote"
       :mode="fsMode"
       :save-image="saveImage"
@@ -830,6 +1071,9 @@ watchEffect(() => {
       :save-state="fsNote ? noteSaveState : ''"
       @update="onFsUpdate"
       @close="closeFullscreen"
+      @back="closeFullscreen"
+      @fullscreen="closeFullscreen"
+      @done="finishFullscreenEdit"
       @discard="discardFullscreen"
       @publish="publishDraft"
       @edit="fsMode = 'edit'"
@@ -837,8 +1081,9 @@ watchEffect(() => {
       @toggle-pin="fsNote && togglePin(fsNote)"
       @toggle-star="fsNote && toggleStar(fsNote)"
       @toggle-archive="fsNote && setArchived(fsNote, !fsNote.archived)"
-      @copy="fsNote && copyNote(fsNote)"
-      @export="fsNote && exportNotes([fsNote.id], '单条小记', $event)"
+      :copied="!!fsNote && copied === `full:${fsNote.id}`"
+      @copy="fsNote && copyNote(fsNote, 'full')"
+      @export="fsNote && exportNote(fsNote, $event)"
       @encrypt="fsNote && requestEncrypt(fsNote.id)"
       @relock="fsNote && relockNote(fsNote.id)"
       @remove-lock="fsNote && requestRemoveLock(fsNote.id)"
@@ -860,6 +1105,45 @@ watchEffect(() => {
 </template>
 
 <style scoped>
+.notes-page.notes-split { display: grid; grid-template-columns: var(--split-list-width, 280px) minmax(0, 1fr); --memo-max-h: 46px; }
+.notes-list-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.notes-split .split-l { border-right: 1px solid var(--border); }
+.notes-split .stream { min-height: 0; overflow-anchor: none; isolation: isolate; }
+:global(.codex-layout .workspace-main .notes-split .stream-inner) { padding: 0 0 16px; }
+.notes-split .slip-stream { gap: 0; }
+.notes-split .slip-section { margin-top: 0; gap: 0; }
+.notes-split .slip-section .slip-stream { margin: 0; }
+.notes-split .slip-label { margin: 0; padding: 8px 14px 4px; border-bottom: 1px solid var(--border); background: var(--head-bg); color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.notes-split .slip-stream :deep(.memo) { min-height: 46px; padding: 7px 16px; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; box-shadow: none; background: transparent; }
+.notes-split .slip-stream :deep(.memo:hover) { transform: none; }
+.notes-split .slip-stream :deep(.memo.note-current) { background: var(--selected-bg); }
+.notes-split .slip-stream :deep(.memo:hover:not(.note-current)) { background: var(--hover); }
+.note-list-filters {
+  display: flex; flex: 0 0 41px; align-items: center; gap: 6px; box-sizing: border-box;
+  padding: 0 12px; background: var(--stage-bg); border-bottom: 1px solid var(--border);
+}
+.note-list-filters button { min-width: 0; margin: 0; min-height: 24px; white-space: nowrap; }
+.note-filter-tail { margin-inline-start: auto; font: var(--text-xs) var(--font-mono); color: var(--text-muted); }
+.notes-canvas { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.notes-canvas-empty, .notes-unlock-form { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; padding: 16px; color: var(--text-muted); text-align: center; }
+.notes-canvas-empty h2 { margin: 0; font-size: var(--text-base); color: var(--text); }
+.notes-locked-view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.notes-lock-head { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); }
+.notes-lock-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-lock-head button { white-space: nowrap; }
+.notes-lock-mark, .notes-lock-time { font-size: var(--text-xs); color: var(--text-muted); }
+.notes-unlock-hint { margin: 0; }
+.note-unlock-actions { display: flex; gap: 6px; max-width: 100%; }
+.note-unlock-actions input { min-width: 0; width: 220px; }
+.note-unlock-actions button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .notes-page.notes-split { display: flex; }
+  .notes-split .split-l { border-right: 0; }
+  .notes-split:not(.notes-has-detail) .notes-canvas, .notes-split.notes-has-detail .split-l { display: none; }
+  .notes-canvas { flex: 1; }
+  :global(.workspace-main:has(.notes-split.notes-has-detail) .workspace-head) { display: none; }
+}
+
 .notes-page {
   flex: 1;
   display: flex;
@@ -895,40 +1179,43 @@ watchEffect(() => {
 .pill-tab {
   border: none;
   background: transparent;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
+  height: 28px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 400;
   color: var(--text-muted);
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 140ms var(--ease-out, ease), color 140ms var(--ease-out, ease);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
 }
 .pill-tab:hover {
   color: var(--text);
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--bg-hover, rgba(15, 23, 42, 0.042));
 }
 :global(:root[data-base="dark"]) .pill-tab:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-hover, rgba(255, 255, 255, 0.05));
 }
 .pill-tab.active {
-  background: var(--panel-bg, #ffffff);
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.02);
+  background: var(--bg-sunken, rgba(15, 23, 42, 0.042));
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: none;
 }
 :global(:root[data-base="dark"]) .pill-tab.active {
-  background: #1c1e24;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  background: var(--bg-sunken, rgba(255, 255, 255, 0.045));
+  box-shadow: none;
 }
 .pill-tag-count {
-  font-size: 10.5px;
+  font-size: 11px;
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
+}
+.pill-tab.active .pill-tag-count {
+  color: var(--text-muted);
 }
 .notes-workbar .wb-divider {
   width: 1px;
@@ -947,8 +1234,7 @@ watchEffect(() => {
   overflow-y: auto;
   scrollbar-gutter: stable;
   overflow-x: hidden;
-  scroll-behavior: smooth;
-  /* 拆面轮：微光画布已上移到 .app-root，本页不再自铺 */
+
 }
 /* 一行一张：正常窗口铺满，宽窗跟壳层同一条阅读列（--workspace-content-max），
    非工作台布局（Web / 手机）退回 --stream-max。
@@ -956,7 +1242,7 @@ watchEffect(() => {
    工具栏、书写框与小记共用居中阅读列，窄窗口保留最小内距。 */
 .stream-inner {
   width: 100%;
-  max-width: 760px;
+  max-width: 960px;
   margin: 0 auto;
   padding: 0 var(--page-gutter) 22px;
 }
@@ -970,7 +1256,7 @@ watchEffect(() => {
 
 /* 「标签」面板：保持打开以支持连续多选，搜索与选中状态都在面板内完成。 */
 .tag-pop { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.tag-pop-search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; }
+.tag-pop .search-box.tag-pop-search { display: flex; width: 100%; max-width: 100%; min-width: 0; align-items: center; gap: 6px; height: 30px; padding: 0 8px; }
 .tag-pop-search input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; font: inherit; font-size: var(--text-sm); color: var(--text); }
 .tag-pop-list { max-height: 220px; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; }
 .tag-pop-list .pop-item { display: flex; align-items: center; gap: 8px; }
@@ -1033,7 +1319,7 @@ watchEffect(() => {
 .slip-stream {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   width: 100%;
   margin-top: 10px;
   padding-bottom: 8px;
@@ -1041,19 +1327,19 @@ watchEffect(() => {
 .slip-stream .memo-skeleton {
   width: 100%;
 }
-/* 置顶小标 (Featherlight 流标记) */
+/* 分组小标 */
 .slip-label {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
-  margin-top: 10px;
-  margin-bottom: 2px;
+  height: 22px;
+  margin-top: 8px;
+  margin-bottom: 0;
   padding-left: 2px;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--accent);
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: normal;
 }
 .slip-label.unpinned-label {
   margin-top: 16px;
@@ -1061,11 +1347,10 @@ watchEffect(() => {
 }
 .slip-label :deep(svg) { color: var(--accent); flex: 0 0 auto; }
 .slip-label-count {
-  font-weight: 600;
-  color: var(--accent);
+  font-weight: 400;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-  margin-left: 2px;
-  background: var(--accent-soft);
+  background: var(--bg-sunken, var(--fill));
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
@@ -1167,4 +1452,157 @@ watchEffect(() => {
 }
 
 /* ---------- 批量底栏的骨架在 global.css，条目页共用同一套 ---------- */
+.notes-page.notes-split {
+  --note-mono: Consolas, 'JetBrains Mono', var(--font-ui);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--split-list-width, 280px) minmax(0, 1fr);
+}
+.notes-page.notes-split:has(.note-archive-banner) { grid-template-rows: auto minmax(0, 1fr); }
+.notes-split .split-l { background: var(--stage-bg); }
+.notes-split .stream { scrollbar-gutter: auto; }
+.notes-split .slip-stream { padding-bottom: 0; }
+.notes-split .slip-stream :deep(.memo.note-list-row) { padding: 11px 14px; }
+.notes-split .slip-stream :deep(.memo.note-list-row.batchable) { padding-inline-start: 36px; }
+.notes-split .slip-stream :deep(.memo.note-list-row.is-sel) { background: var(--selected-bg); }
+.notes-split .slip-stream :deep(.memo.note-list-row:hover:not(.note-current):not(.is-sel)) { background: var(--hover-bg); }
+.note-list-filters .btn-secondary {
+  display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--text-2);
+}
+.note-list-filters .btn-secondary:has(.on) { border-color: var(--accent-border); color: var(--accent); }
+.note-list-filters .btn-secondary span { overflow: hidden; text-overflow: ellipsis; }
+.note-list-filters .btn-secondary svg, .note-filter-tail { flex: none; }
+.note-filter-tail { font: 11px var(--note-mono); white-space: nowrap; }
+.tag-pop-list { max-height: 190px; display: flex; flex-direction: column; gap: 2px; }
+.tag-pop-list .pop-item { flex: none; }
+
+:global(.codex-layout .workspace-main:has(.notes-split) #workspace-page-toolbar) { padding: 6px 18px; }
+:global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-identity) { margin-inline-end: 10px; }
+:global(#workspace-page-toolbar > .page-bar.notes-stage-tools) {
+  height: auto; min-height: 26px; justify-content: space-between; gap: 8px;
+}
+:global(#workspace-page-toolbar .page-bar.notes-stage-tools > .notes-segments:first-child) { margin-left: 0; }
+.notes-segments, .notes-stage-actions { display: flex; min-width: 0; align-items: center; }
+.notes-segments { flex: none; gap: 2px; padding: 3px; border-radius: 7px; background: var(--seg-bg); }
+.notes-segments button {
+  display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text-2); font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.notes-segments button.active { color: var(--text-1); background: var(--surface-2); font-weight: 600; box-shadow: var(--rim); }
+.notes-segments button span { font-variant-numeric: tabular-nums; }
+.notes-stage-actions { gap: 8px; margin-inline-start: auto; }
+:global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) {
+  flex: 1 1 175px; width: 175px; min-width: 142px; margin: 0; gap: 5px;
+  padding-inline: 7px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.notes-search > svg { flex: none; color: var(--text-3); }
+.notes-search input { min-width: 0; }
+.notes-stage-actions .bar-btn, .notes-split .note-create {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 26px; height: 26px;
+  padding: 0 10px; border-radius: 6px; white-space: nowrap; font-size: 12px; flex: none;
+}
+.notes-stage-actions .bar-btn { width: auto; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); }
+.notes-stage-actions .bar-btn.note-domain { width: 28px; justify-content: center; padding: 0; }
+.notes-split .note-create { color: var(--btn-primary-text); background: var(--btn-primary-bg); }
+.notes-split .note-create:hover { filter: brightness(1.08); }
+
+.notes-split .note-archive-banner {
+  grid-column: 1 / -1; justify-content: space-between; margin: 0; padding: 8px 16px;
+  border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--head-bg); font-size: 12px;
+}
+.note-archive-banner .ab-btn { height: 22px; border-radius: 6px; }
+.note-draft-row {
+  padding: 11px 12px; border-left: 2px solid var(--accent); border-bottom: 1px solid var(--border);
+  background: var(--selected-bg); font-size: 13px; color: var(--accent);
+}
+.note-draft-row div { display: flex; align-items: center; gap: 6px; }
+.note-draft-row strong { min-width: 0; font-weight: 600; }
+.note-draft-row :is(strong, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-draft-row div span { flex: none; padding: 1px 6px; background: var(--accent-soft); border-radius: 8px; font-size: 10px; }
+.note-draft-row p { margin: 3px 0 0; font-size: 12px; color: var(--text-3); }
+.note-draft-row small { display: block; margin-top: 6px; font: 10.5px var(--note-mono); color: var(--text-3); }
+.notes-canvas-empty { gap: 10px; font-size: 12px; }
+.notes-canvas-empty h2 { font-size: 14px; font-weight: 600; }
+.note-empty-icon {
+  display: grid; place-items: center; width: 40px; height: 40px;
+  background: var(--chip-bg); border-radius: 10px; color: var(--text-3);
+}
+.notes-canvas-empty .note-create { margin-top: 4px; }
+.notes-locked-view { min-height: 0; overflow-y: auto; }
+.notes-locked-view .notes-lock-head {
+  min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
+  padding: 18px 28px 0; border: 0;
+}
+.notes-lock-head strong { grid-row: 2; grid-column: 1 / -1; padding-block: 2px 4px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.lock-desktop-meta { display: flex; align-items: center; gap: 8px; font: 11.5px var(--note-mono); color: var(--text-3); }
+.lock-desktop-meta span {
+  display: inline-flex; align-items: center; height: 20px; padding-inline: 7px; border-radius: 5px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.notes-lock-head .lock-mobile-back { display: none; }
+.notes-lock-head .lock-desktop-close {
+  width: auto; height: 24px; min-height: 24px; padding: 0 8px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
+}
+.notes-unlock-form { gap: 12px; padding: 0 28px 54px; font-size: 12px; }
+.notes-unlock-hint { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-3); }
+.note-unlock-actions { width: min(300px, 90%); align-items: center; }
+.note-unlock-actions input, .note-unlock-actions button { height: 30px; min-height: 30px; }
+.note-unlock-actions input {
+  flex: 1; width: 0; padding: 0 9px; border-radius: 6px;
+  background: var(--input-bg); border: 1px solid var(--border); font-size: 12px; box-shadow: none;
+}
+.note-unlock-actions input:focus { border-color: var(--accent); }
+.note-unlock-actions.note-passphrase-setup { flex-direction: column; }
+.note-passphrase-setup input { flex: none; width: 100%; }
+.note-unlock-actions .note-unlock-submit {
+  flex: none; padding: 0 14px; margin-inline: auto; border-radius: 6px; font-size: 12px;
+}
+.note-unlock-recovery {
+  height: 22px; padding: 0 7px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-3); font-size: 12px;
+}
+.note-unlock-recovery:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-1); }
+
+.notes-split .note-batch-dock {
+  position: absolute; left: 50%; bottom: 14px; z-index: 15; width: max-content;
+  max-width: calc(100% - 16px); justify-content: center; flex-wrap: wrap;
+}
+.note-batch-dock .dock-hint { display: none; }
+.note-batch-dock .dock-count { color: var(--text-1); }
+.note-batch-dock .dock-btn { border: 1px solid var(--border); background: var(--surface); }
+.note-batch-dock .dock-btn:not(:disabled) { cursor: pointer; }
+.note-batch-dock .dock-btn.danger { background: var(--danger-bg); }
+.note-batch-dock .dock-btn.dock-done { background: var(--btn-primary-bg); color: var(--btn-primary-text); }
+.notes-page.notes-split:has(.batch-dock) .stream-inner { padding-bottom: 104px; }
+
+@media (max-width: 760px) {
+  :global(.codex-layout .workspace-main:has(.notes-split) #workspace-page-toolbar) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; padding: 0 14px;
+  }
+  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-head) { padding-block: 12px 10px; }
+  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-identity) { margin: 0; min-height: 26px; flex-basis: 100%; }
+  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-title) { font-size: 17px; font-weight: 700; }
+  :global(#workspace-page-toolbar > .page-bar.notes-stage-tools) { display: contents; }
+  .notes-segments { justify-self: end; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .notes-stage-actions { grid-column: 1 / -1; width: 100%; gap: 6px; flex-wrap: wrap; }
+  :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) { flex: 1 1 140px; min-width: 0; }
+  .notes-stage-actions .bar-btn, .notes-split .note-create { height: 32px; min-height: 32px; border-radius: 8px; }
+  .notes-page.notes-split { flex-direction: column; }
+  .notes-split.notes-has-detail .note-archive-banner { display: none; }
+  .notes-split .slip-stream :deep(.memo.note-list-row) { padding-block: 14px; }
+  .notes-locked-view .notes-lock-head {
+    grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) minmax(72px, 1fr);
+    min-height: 48px; padding: 0 14px; border-bottom: 1px solid var(--border);
+  }
+  .notes-lock-head strong { grid-row: 1; grid-column: 2; padding: 0; text-align: center; font-size: 14px; }
+  .notes-unlock-form { padding-inline: 14px; }
+  .notes-lock-head .lock-mobile-back {
+    display: block; text-align: left; padding: 0; color: var(--accent); border: 0; background: none;
+  }
+  .notes-lock-head :is(.lock-desktop-meta, .lock-desktop-close) { display: none; }
+  .notes-split .note-batch-dock { gap: 4px; padding: 6px 8px; }
+  .note-batch-dock .dock-btn { padding-inline: 6px; }
+  .note-batch-dock :is(.dock-btn svg, .dock-sep) { display: none; }
+}
 </style>

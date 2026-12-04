@@ -5,6 +5,7 @@ import { open as dialogOpen } from '@tauri-apps/plugin-dialog'
 import qrcode from 'qrcode-generator'
 import { fileshareApi } from '../../services/api/fileshare'
 import type { MessageEntry } from '../../services/api/fileshare'
+import { fileShortcutsApi } from '../../services/api/fileShortcuts'
 import { errText } from '../../services/api/backup'
 import {
   fsStatus,
@@ -23,13 +24,17 @@ import AppIcon from '../shared/AppIcon.vue'
 import OptionSelect from '../shared/OptionSelect.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { usePageActive } from '../../composables/usePageActive'
+import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import { isWebRuntime } from '../../services/runtime'
 import { uploadSharedFile } from '../../services/transport'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { writeClipboardText } from '../../utils/clipboard'
+import { openExternal } from '../../utils/openExternal'
 
 const toastStore = useToastStore()
 const pageActive = usePageActive()
 const webRuntime = isWebRuntime()
+const inWorkspace = useWorkspaceLayout()
 const fileInput = ref<HTMLInputElement | null>(null)
 let active = true
 let poll: ReturnType<typeof setInterval> | undefined
@@ -49,19 +54,20 @@ const historyDirections = [
   { value: 'sent', label: '发出' },
 ] as const
 const historyQuery = ref('')
-const historySearchOpen = ref(false)
 const historySearchInput = ref<HTMLInputElement | null>(null)
 const historySearchButton = ref<HTMLButtonElement | null>(null)
-
-async function toggleHistorySearch() {
-  historySearchOpen.value = !historySearchOpen.value
-  if (!historySearchOpen.value) historyQuery.value = ''
-  await nextTick()
-  if (historySearchOpen.value) historySearchInput.value?.focus()
-  else historySearchButton.value?.focus()
+function clearHistorySearch() {
+  historyQuery.value = ''
+  historySearchButton.value?.focus()
 }
 
+const historyCounts = computed(() => {
+  const sent = messages.value.filter(message => message.dir === selfDir).length
+  return { all: messages.value.length, received: messages.value.length - sent, sent }
+})
+
 const draft = ref('')
+const showOfflineComposer = ref(false)
 const pushing = ref(false)
 /** 长文本折叠：默认只摊一部分，点开看全文 */
 const expanded = ref(new Set<string>())
@@ -84,12 +90,9 @@ let knownIds = new Set<string>()
 let messageRequest = 0
 const textPolled = ref(false)
 const historyUnavailable = ref(false)
-const textBytes = computed(() => new TextEncoder().encode(draft.value).length)
+const textEncoder = new TextEncoder()
+const textBytes = computed(() => textEncoder.encode(draft.value).length)
 const draftTooLong = computed(() => textBytes.value > 64 * 1024)
-const draftHint = computed(() => {
-  if (!draft.value.trim()) return '最多 64 KB'
-  return `${draft.value.split('\n').length} 行 · ${formatBytes(textBytes.value)} / 64 KB`
-})
 /** 流是两端共读一份：说"我"的是谁，取决于此刻坐在哪一端 */
 const selfDir = webRuntime ? 'web' : 'app'
 const normalizedHistoryQuery = computed(() => historyQuery.value.trim().toLowerCase())
@@ -115,6 +118,12 @@ function downloadHref(m: MessageEntry) {
 function formatBytes(n: number) {
   if (n < 1024) return `${n} B`
   return `${(n / 1024).toFixed(1)} KB`
+}
+
+function sendShortcut(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.isComposing) return
+  event.preventDefault()
+  void pushText()
 }
 
 /** 读一次消息。对面新到的条目报一声，其余静默 —— 3 秒一次，不能每次都弹提示 */
@@ -165,9 +174,12 @@ async function pushText() {
   }
 }
 
+const { copied, showCopied } = useCopyFeedback()
+
 async function copyText(entry: MessageEntry) {
   try {
     await writeClipboardText(entry.text)
+    showCopied(entry.id)
     toastStore.showToast('已复制')
   } catch {
     toastStore.showToast('复制失败', 'error')
@@ -194,6 +206,17 @@ async function revealFile(entry: MessageEntry) {
   }
 }
 
+async function openFile(entry: MessageEntry) {
+  const dir = dirs.value[messageShare(entry)]
+  const name = entry.name
+  if (!dir || !name || name === '.' || name === '..' || /[\\/:]/.test(name)) return
+  try {
+    await fileShortcutsApi.openFile(`${dir}/${name}`)
+  } catch (e) {
+    toastStore.showToast(errText(e), 'error')
+  }
+}
+
 /** 打开时从最新的一条开始 */
 const streamEl = ref<HTMLElement | null>(null)
 async function showLatest() {
@@ -203,13 +226,19 @@ async function showLatest() {
 }
 
 const running = fsRunning
+watch(running, () => { showOfflineComposer.value = false })
 const status = fsStatus
 const dirs = computed(() => fsConfig.value?.shareDirs ?? [])
 function messageShare(entry: MessageEntry) {
   return entry.dirHint ? dirs.value.indexOf(entry.dirHint) : (dirs.value[entry.share] ? entry.share : -1)
 }
+function recordDirectory(entry: MessageEntry) {
+  const dir = entry.dirHint || dirs.value[entry.share]
+  return dir ? dir.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : extOf(entry.name)
+}
 const canAttach = computed(() => running.value && !fsBusy.value && !dropping.value && !!dirs.value.length)
 const transferStatus = ref('')
+const transferProgress = ref<number>()
 /** 局域网开放且没口令：任何人都能读写共享目录，要提醒一句 */
 const openWarn = computed(() => running.value && !fsLocalOnly.value && !fsHasPassword.value)
 /** 按路径记住投递目标：设置里删掉别的目录时，选中项不会跟着下标漂移 */
@@ -222,10 +251,6 @@ watch(dirs, (list) => {
 }, { immediate: true })
 const targetName = computed(() => baseName(targetPathValue.value))
 const dirOptions = computed(() => dirs.value.map((dir, index) => ({ value: index, label: baseName(dir) })))
-/** 连接卡说明访问范围，页条只说明服务是否监听。 */
-const exposure = computed(() => {
-  return fsLocalOnly.value ? '仅本机可访问' : '同网段设备可访问'
-})
 /** 仅本机模式使用本机地址，不生成其他设备无法访问的二维码。 */
 const bannerUrl = computed(() => {
   const s = status.value
@@ -240,16 +265,24 @@ const qrImage = computed(() => {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true }))}`
 })
 
-/* 二维码收成卡头一颗按钮：常驻会占掉一整列（上一版左栏 300px 的空白就是它撑出来的）。
-   Esc 与点空白处都收起来，跟菜单一个手感。 */
 const qrOpen = ref(false)
+const connectionPanel = ref<HTMLElement | null>(null)
+function onQrOutside(event: PointerEvent) {
+  if (!connectionPanel.value?.contains(event.target as Node)) qrOpen.value = false
+}
 function onQrKey(ev: KeyboardEvent) {
   if (ev.key === 'Escape') qrOpen.value = false
 }
 watch(qrOpen, (open) => {
-  if (open) window.addEventListener('keydown', onQrKey)
-  else window.removeEventListener('keydown', onQrKey)
+  if (open) {
+    window.addEventListener('keydown', onQrKey)
+    document.addEventListener('pointerdown', onQrOutside, true)
+  } else {
+    window.removeEventListener('keydown', onQrKey)
+    document.removeEventListener('pointerdown', onQrOutside, true)
+  }
 })
+onUnmounted(() => document.removeEventListener('pointerdown', onQrOutside, true))
 // 服务停了 / 切到仅本机：浮层里的地址已失效，顺手收起
 watch(qrImage, (img) => { if (!img) qrOpen.value = false })
 
@@ -287,9 +320,10 @@ async function toggle() {
   }
 }
 
-async function copyUrl(url: string) {
+async function copyUrl(url: string, key: string) {
   try {
     await writeClipboardText(url)
+    showCopied(key)
     toastStore.showToast('地址已复制')
   } catch {
     toastStore.showToast('复制失败', 'error')
@@ -305,6 +339,7 @@ async function importPaths(paths: string[]) {
   if (!dirs.value.length) return
   const index = target.value
   dropping.value = true
+  transferProgress.value = undefined
   transferStatus.value = `正在保存 ${paths.length} 个文件…`
   try {
     const r = await fileshareApi.importFiles(index, paths)
@@ -333,6 +368,7 @@ async function importBrowserFiles(files: File[]) {
   if (!canAttach.value || !files.length) return
   const targetPath = targetPathValue.value
   dropping.value = true
+  transferProgress.value = undefined
   let count = 0
   const failed: string[] = []
   try {
@@ -350,6 +386,7 @@ async function importBrowserFiles(files: File[]) {
       } catch (e) {
         failed.push(`${file.name}：${errText(e)}`)
       }
+      transferProgress.value = (position + 1) / files.length
     }
     if (!active) return
     if (count) {
@@ -369,7 +406,7 @@ function chooseBrowserFiles(event: Event) {
   void importBrowserFiles(files)
 }
 function dropBrowserFiles(event: DragEvent) {
-  if (!webRuntime) return
+  if (!webRuntime || !event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
   dragActive.value = false
   void importBrowserFiles(Array.from(event.dataTransfer?.files ?? []))
@@ -413,11 +450,32 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 
 <template>
   <div class="content-inner lan-page">
+    <Teleport v-if="pageActive" :to="inWorkspace ? workspaceToolbarTarget : undefined" :disabled="!inWorkspace" defer>
+      <div class="lan-stage-actions">
+        <h1 v-if="!inWorkspace" class="stage-title">局域网传输</h1>
+        <div class="history-filters seg" role="group" aria-label="筛选传输方向">
+          <button v-for="direction in historyDirections" :key="direction.value" type="button"
+            :class="{ active: historyDirection === direction.value }" :aria-label="direction.label" :aria-pressed="historyDirection === direction.value"
+            @click="historyDirection = direction.value">{{ direction.label }} <span v-if="messages.length" class="mono">{{ historyCounts[direction.value] }}</span></button>
+        </div>
+        <div class="stage-actions-right">
+          <div class="history-search">
+            <button ref="historySearchButton" type="button" aria-label="搜索传输记录"
+              aria-controls="lan-history-search" @click="historySearchInput?.focus()"><AppIcon name="search" :size="13" /></button>
+            <input id="lan-history-search" ref="historySearchInput" v-model="historyQuery" type="search"
+              aria-label="按文件名或文字内容搜索" placeholder="搜索传输记录…"
+              @keydown.esc.stop.prevent="clearHistorySearch" />
+          </div>
+          <button class="btn-secondary bar-btn" type="button" @click="requestOpenSettingsTab('fileshare')">共享设置</button>
+          <button v-if="!webRuntime && running && status?.localUrl" class="btn-secondary bar-btn" type="button" @click="openExternal(status.localUrl).catch(error => toastStore.showToast(errText(error), 'error'))">预览独立网页</button>
+        </div>
+      </div>
+    </Teleport>
     <div v-if="!fsLoaded" class="lan-loading-state" role="status" aria-label="正在读取共享配置">
       <div class="loading-chat" aria-hidden="true">
         <div class="loading-head"><span></span><span></span><span></span></div>
-        <div class="loading-composer"></div>
         <div class="loading-stream"><span></span><span></span><span></span></div>
+        <div class="loading-composer"></div>
       </div>
     </div>
     <section v-else-if="!fsConfig || !status" class="lan-load-error" aria-labelledby="lan-error-title">
@@ -426,103 +484,52 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 
     <div v-else class="lan-content">
       <section class="transfer-workspace" :class="{ active: dragActive && canAttach }" aria-label="局域网传输"
-        @dragover="webRuntime && $event.preventDefault()"
+        @dragover="webRuntime && $event.dataTransfer?.types.includes('Files') && $event.preventDefault()"
         @dragenter="webRuntime && $event.dataTransfer?.types.includes('Files') && (dragActive = true)"
         @dragleave="webRuntime && !($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (dragActive = false)"
         @drop="dropBrowserFiles">
-        <div class="transfer-controls">
-          <section class="connection-panel" aria-labelledby="lan-chat-title">
-            <header class="chat-head" :class="{ 'qr-open': qrOpen }">
-              <h2 id="lan-chat-title">设备连接</h2>
-              <span class="chip" :class="{ live: running }" role="status"><span class="status-dot" aria-hidden="true"></span>{{ running ? '监听中' : '已停止' }}</span>
-              <button v-if="running && bannerUrl" class="head-addr" type="button" :title="`复制 ${bannerUrl}`" @click="copyUrl(bannerUrl)">
-                <span class="banner-url">{{ bannerUrl }}</span><AppIcon name="copy" :size="14" />
-              </button>
-              <p v-else-if="running" class="connection-detail">当前没有可用的访问地址</p>
-              <div class="head-actions">
-                <button v-if="running" class="bar-btn qr-btn" type="button" :aria-expanded="qrOpen" :disabled="!qrImage" :title="qrImage ? '扫码在网页端打开' : '没有可扫码的地址'" @click="qrOpen = !qrOpen">二维码</button>
-                <button class="bar-btn service-toggle" :class="{ 'btn-primary': !running }" type="button" :disabled="fsBusy || dropping" @click="toggle">{{ serviceAction === 'stop' ? '正在停止…' : serviceAction === 'start' ? '正在启动…' : running ? '停止服务' : '启动服务' }}</button>
-              </div>
-              <button class="bar-btn manage-btn" type="button" aria-label="共享设置" title="共享设置" @click="requestOpenSettingsTab('fileshare')"><AppIcon name="gear" :size="16" /></button>
-              <div v-if="qrOpen" class="qr-pop" role="dialog" aria-label="扫码在网页端打开">
-                <img v-if="qrImage" class="connection-qr" :src="qrImage" :data-url="bannerUrl" alt="扫描二维码，在浏览器中打开共享文件" />
-                <p class="banner-title">{{ exposure }}</p>
-                <button class="qr-url" type="button" title="复制访问地址" @click="copyUrl(bannerUrl)"><span>{{ bannerUrl }}</span><AppIcon name="copy" :size="12" /></button>
-                <button v-if="!fsLocalOnly" class="local-address" type="button" :title="status.localUrl" @click="copyUrl(status.localUrl)"><span>本机</span><span>{{ status.localUrl }}</span></button>
-                <p class="qr-hint">{{ fsLocalOnly ? '仅本机能打开，其他设备连不上' : '手机或平板扫码，同一网络下直接打开' }}</p>
-              </div>
-            </header>
-            <p v-if="running && (fsLocalOnly || openWarn || fsPortDrifted)" class="chat-warn">
-              <AppIcon name="lock" :size="12" />
-              <span v-if="fsLocalOnly">仅本机可访问，其他设备连不上。<button class="lan-text-button" type="button" @click="requestOpenSettingsTab('fileshare')">更改访问范围</button></span>
-              <span v-else-if="openWarn">未设访问口令，同网段的设备都能读写这些目录。<button class="lan-text-button" type="button" @click="requestOpenSettingsTab('fileshare')">去设置</button></span>
-              <span v-if="fsPortDrifted">端口 {{ status.configuredPort }} 被占用，实际监听在 {{ status.boundPort }}</span>
-            </p>
-          </section>
-
-          <section class="send-panel" aria-labelledby="lan-send-title">
-            <h2 id="lan-send-title">发送内容</h2>
-            <form class="transfer-composer" @submit.prevent="pushText">
-              <textarea
-                id="lan-message"
-                v-model="draft"
-                class="transfer-text-input"
-                rows="2"
-                aria-label="要发送的文字"
-                aria-describedby="lan-text-hint"
-                spellcheck="false"
-                :placeholder="running ? '输入或粘贴要发送的文字…' : '输入文字，启动服务前可先暂存…'"
-                @keydown.ctrl.enter.prevent="pushText"
-                @keydown.meta.enter.prevent="pushText"
-              ></textarea>
-              <div class="transfer-composer-bar">
-                <div class="file-tools">
-                  <template v-if="dirs.length">
-                    <input v-if="webRuntime" ref="fileInput" type="file" multiple hidden aria-label="选择要发的文件" @change="chooseBrowserFiles" />
-                    <button class="transfer-button send-file" type="button" :disabled="!canAttach" @click="chooseFiles">
-                      <AppIcon :name="dropping ? 'clock' : 'file'" :size="16" />{{ dropping ? '保存中…' : '发送文件' }}
-                    </button>
-                    <span class="chat-dir" :title="targetPathValue">
-                      <span class="chat-dir-label">存到</span>
-                      <OptionSelect id="lan-target" class="chat-dir-select" :model-value="target" :options="dirOptions" :disabled="fsBusy || dropping" :title="targetPathValue" :menu-width="320" aria-label="文件保存到哪个共享目录" @update:model-value="targetPathValue = dirs[Number($event)] ?? ''" />
-                    </span>
-                  </template>
-                  <button v-else class="transfer-button" type="button" @click="requestOpenSettingsTab('fileshare')">
-                    <AppIcon name="folder" :size="16" />添加共享目录
-                  </button>
-                </div>
-                <span id="lan-text-hint" class="text-hint" role="status" :class="{ err: draftTooLong }">{{ draftTooLong ? '超过 64 KB，删减一些再发' : draftHint }}</span>
-                <button class="transfer-button transfer-primary composer-send" type="submit" :disabled="pushing || !draft.trim() || draftTooLong" title="Ctrl 或 ⌘ + Enter">{{ pushing ? '发送中…' : running ? '发送' : '暂存' }}</button>
-              </div>
-            </form>
-            <p v-if="dropping" class="file-status" role="status">{{ transferStatus }}</p>
-          </section>
-        </div>
-
-        <div v-if="qrOpen" class="qr-scrim" @click="qrOpen = false"></div>
-
-        <section class="activity-panel" aria-labelledby="lan-history-title">
-          <header class="activity-head">
-            <h2 id="lan-history-title">传输记录</h2>
-            <span v-if="messages.length" class="panel-meta" role="status">{{ visibleMessages.length }} 条</span>
-            <div class="history-tools">
-              <div class="history-filters" role="group" aria-label="筛选传输方向">
-                <button v-for="direction in historyDirections" :key="direction.value" type="button"
-                  :aria-pressed="historyDirection === direction.value"
-                  @click="historyDirection = direction.value">{{ direction.label }}</button>
-              </div>
-              <button ref="historySearchButton" class="history-search-toggle" type="button" aria-label="搜索传输记录"
-                title="搜索传输记录" :aria-expanded="historySearchOpen" aria-controls="lan-history-search"
-                @click="toggleHistorySearch"><AppIcon name="search" :size="16" /></button>
+        <section v-if="running" ref="connectionPanel" class="connection-panel" aria-labelledby="lan-chat-title">
+          <header class="chat-head">
+            <h2 id="lan-chat-title" class="sr-only">设备连接</h2>
+            <div class="connection-address" role="status">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span class="sr-only">监听中</span>
+              <span v-if="bannerUrl" class="banner-url mono" :title="bannerUrl">{{ bannerUrl }}</span>
+              <span v-else class="connection-detail">当前没有可用的访问地址</span>
+            </div>
+            <div class="head-actions">
+              <button v-if="bannerUrl" class="bar-btn head-addr" :class="{ 'copy-confirmed': copied === 'banner' }"
+                type="button" @click="copyUrl(bannerUrl, 'banner')">{{ copied === 'banner' ? '✓ 已复制' : '复制地址' }}</button>
+              <button class="bar-btn qr-btn" type="button" :aria-expanded="qrOpen" :aria-controls="qrOpen ? 'lan-qr' : undefined"
+                :disabled="!qrImage" :title="qrImage ? '手机扫码在网页端打开' : '没有可扫码的地址'"
+                @click="qrOpen = !qrOpen">手机扫码</button>
+              <button class="bar-btn service-toggle ghost-danger" type="button" :disabled="fsBusy || dropping" @click="toggle">{{ serviceAction === 'stop' ? '正在停止…' : '停止' }}</button>
             </div>
           </header>
-          <div v-show="historySearchOpen" id="lan-history-search" class="history-search">
-            <AppIcon name="search" :size="16" />
-            <input ref="historySearchInput" v-model="historyQuery" type="search"
-              aria-label="按文件名或文字内容搜索" placeholder="按文件名或文字内容搜索"
-              @keydown.esc.stop.prevent="toggleHistorySearch" />
+          <div v-if="qrOpen" id="lan-qr" class="qr-pop" role="region" aria-label="扫码在网页端打开">
+              <img v-if="qrImage" class="connection-qr" :src="qrImage" :data-url="bannerUrl" alt="扫描二维码，在浏览器中打开共享文件" />
+              <div class="qr-content">
+                <p class="banner-title">同局域网手机扫码打开独立传输网页</p>
+                <button class="qr-url" type="button" title="复制访问地址" @click="copyUrl(bannerUrl, 'qr')"><span class="mono">{{ bannerUrl }}</span><span v-if="copied === 'qr'" class="copy-confirmed">✓ 已复制</span><AppIcon v-else name="copy" :size="12" /></button>
+                <button v-if="status.localUrl" class="local-address" type="button" :title="status.localUrl" @click="copyUrl(status.localUrl, 'local')"><span>本机</span><span class="mono">{{ status.localUrl }}</span><span v-if="copied === 'local'" class="copy-confirmed">✓ 已复制</span></button>
+              </div>
+              <button class="bar-btn qr-close" type="button" aria-label="关闭二维码" @click="qrOpen = false"><AppIcon name="x" :size="14" /></button>
           </div>
+          <p v-if="running && (fsLocalOnly || openWarn || fsPortDrifted)" class="chat-warn">
+            <AppIcon name="lock" :size="12" />
+            <span v-if="fsLocalOnly">仅本机可访问，其他设备连不上。<button class="lan-text-button" type="button" @click="requestOpenSettingsTab('fileshare')">更改访问范围</button></span>
+            <span v-else-if="openWarn">未设访问口令，同网段的设备都能读写这些目录。<button class="lan-text-button" type="button" @click="requestOpenSettingsTab('fileshare')">去设置</button></span>
+            <span v-if="fsPortDrifted">端口 {{ status.configuredPort }} 被占用，实际监听在 {{ status.boundPort }}</span>
+          </p>
+        </section>
+
+        <section class="activity-panel" aria-labelledby="lan-history-title">
+          <h2 id="lan-history-title" class="sr-only">传输记录</h2>
           <div ref="streamEl" class="stream" aria-label="传输记录" aria-live="polite">
+            <div v-if="dropping" class="transfer-progress" role="status">
+              <span>{{ transferStatus }}</span>
+              <progress class="bar" max="1" :value="transferProgress" :aria-label="transferStatus" />
+            </div>
             <div v-if="historyUnavailable" class="stream-empty history-error">
               <strong>暂时无法读取传输记录</strong>
               <button type="button" class="lan-text-button" @click="loadMessages">重试</button>
@@ -530,7 +537,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
             <p v-else-if="!textPolled" class="stream-empty" role="status">正在读取传输记录…</p>
             <p v-else-if="!messages.length" class="stream-empty">
               <strong>{{ running ? '等候接收' : '暂无传输记录' }}</strong>
-              {{ running ? emptyHint : '发送或接收的内容会显示在这里。' }}
+              {{ running ? emptyHint : '启动共享服务后，即可与同一网络的设备收发文件和文字。' }}
             </p>
             <p v-else-if="!visibleMessages.length" class="stream-empty">
               <strong>{{ normalizedHistoryQuery ? '没有匹配的记录' : historyDirection === 'sent' ? '还没有发出的记录' : '还没有收到的记录' }}</strong>
@@ -538,31 +545,84 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
             </p>
             <article v-for="m in visibleMessages" :key="m.id" class="msg"
               :data-dir="m.dir === selfDir ? 'me' : 'peer'" :data-kind="m.kind">
-              <span class="mic">{{ m.kind === 'file' ? extOf(m.name) : '文字' }}</span>
+              <span class="mic" :title="m.kind === 'file' ? extOf(m.name) : '文字'">{{ m.dir === selfDir ? '发出' : '收到' }}</span>
               <div class="payload">
                 <div v-if="m.kind === 'file'" class="mfile">
                   <span class="mname" :title="m.name">{{ m.name }}</span>
-                  <span class="msize">{{ m.sizeText }}</span>
                 </div>
                 <template v-else>
                   <p class="mtext" :class="{ clamp: !expanded.has(m.id) && isLong(m.text) }">{{ m.text }}</p>
                   <button v-if="isLong(m.text)" class="mmore" type="button" :aria-expanded="expanded.has(m.id)" @click="toggleExpand(m.id)">{{ expanded.has(m.id) ? '收起' : '展开全文' }}</button>
                 </template>
-                <div class="mmeta"><span>{{ m.dir === selfDir ? '我发出' : `${peerLabel}发来` }}</span><span>{{ m.time }}</span></div>
+                <div class="mmeta">
+                  <span v-if="m.kind === 'file'" class="msize mono">{{ m.sizeText }}</span>
+                  <span v-else class="mono">{{ formatBytes(textEncoder.encode(m.text).length) }}</span>
+                  <span v-if="m.kind === 'file'" class="record-detail">{{ recordDirectory(m) }}</span>
+                  <span v-else class="record-detail">纯文本</span>
+                  <span v-if="webRuntime" class="sr-only">{{ m.dir === selfDir ? '我发出' : `${peerLabel}发来` }}</span>
+                  <time class="mono">{{ m.time }}</time>
+                </div>
               </div>
               <div class="message-actions">
-                <button v-if="m.kind === 'text'" class="mget" type="button" @click="copyText(m)">复制</button>
+                <button v-if="m.kind === 'text'" class="mget" type="button" :class="{ 'copy-confirmed': copied === m.id }" @click="copyText(m)">{{ copied === m.id ? '✓ 已复制' : '复制' }}</button>
                 <span v-else-if="messageShare(m) < 0" class="msize">目录已移除</span>
                 <a v-else-if="webRuntime" class="mget" :href="downloadHref(m)" :download="m.name">下载</a>
-                <button v-else class="mget" type="button" @click="revealFile(m)">定位</button>
+                <template v-else>
+                  <button class="mopen" type="button" @click="openFile(m)">打开</button>
+                  <button class="mget" type="button" @click="revealFile(m)">定位</button>
+                </template>
                 <button class="mact" type="button" :title="m.kind === 'file' ? '只删这条记录，共享目录里的文件还在' : '删掉这条'" @click="removeMessage(m)">删除</button>
               </div>
             </article>
           </div>
         </section>
+
+        <div v-if="!running && !showOfflineComposer" class="start-guide">
+          <span class="status-dot" aria-hidden="true"></span>
+          <p role="status">局域网传输服务未启动，当前仅可浏览历史记录。</p>
+          <button v-if="!dirs.length" class="transfer-button" type="button" @click="requestOpenSettingsTab('fileshare')">添加共享目录</button>
+          <button class="transfer-button" type="button" @click="showOfflineComposer = true">暂存文字</button>
+          <button class="transfer-button transfer-primary start-service" type="button" :disabled="fsBusy" @click="toggle">{{ serviceAction === 'start' ? '正在启动…' : '启动服务' }}</button>
+        </div>
+        <section v-show="running || showOfflineComposer" class="send-panel" aria-labelledby="lan-send-title">
+          <h2 id="lan-send-title" class="sr-only">发送内容</h2>
+          <form class="transfer-composer" @submit.prevent="pushText">
+            <textarea
+              id="lan-message"
+              v-model="draft"
+              class="transfer-text-input"
+              rows="2"
+              aria-label="要发送的文字"
+              aria-describedby="lan-text-hint"
+              spellcheck="false"
+              :placeholder="running ? '输入多行文字、代码片段（Ctrl+Enter 发送），或直接拖入文件到窗口任意位置…' : '输入文字，启动服务前可先暂存…'"
+              @keydown="sendShortcut"
+            ></textarea>
+            <div class="transfer-composer-bar">
+              <div class="file-tools">
+                <template v-if="dirs.length">
+                  <input v-if="webRuntime" ref="fileInput" type="file" multiple hidden aria-label="选择要发的文件" @change="chooseBrowserFiles" />
+                  <button class="transfer-button send-file" type="button" :disabled="!canAttach" @click="chooseFiles">
+                    <AppIcon :name="dropping ? 'clock' : 'file'" :size="16" />{{ dropping ? '保存中…' : '发送文件' }}
+                  </button>
+                  <span class="chat-dir" :title="targetPathValue">
+                    <span class="chat-dir-label">目录：</span>
+                    <OptionSelect id="lan-target" class="chat-dir-select" :model-value="target" :options="dirOptions" :disabled="fsBusy || dropping" :title="targetPathValue" :menu-width="320" aria-label="文件保存到哪个共享目录" @update:model-value="targetPathValue = dirs[Number($event)] ?? ''" />
+                  </span>
+                </template>
+                <button v-else class="transfer-button" type="button" @click="requestOpenSettingsTab('fileshare')">
+                  <AppIcon name="folder" :size="16" />添加共享目录
+                </button>
+              </div>
+              <span id="lan-text-hint" class="text-hint mono" role="status" :class="{ err: draftTooLong }">{{ draftTooLong ? `${textBytes} B` : formatBytes(textBytes) }} / 64 KB<span v-if="draftTooLong" class="sr-only">，超过 64 KB</span></span>
+              <button v-if="!running" class="transfer-button start-service" type="button" :disabled="fsBusy" @click="toggle">{{ serviceAction === 'start' ? '正在启动…' : '启动服务' }}</button>
+              <button class="transfer-button transfer-primary composer-send" type="submit" :disabled="pushing || !draft.trim() || draftTooLong" aria-keyshortcuts="Control+Enter Meta+Enter">{{ pushing ? '发送中…' : running ? '发送' : '暂存' }}</button>
+            </div>
+          </form>
+        </section>
       </section>
     </div>
-    <Teleport to="body" :disabled="!pageActive"><div v-if="dragActive && running && !dropping && dirs.length" class="fs-drop-hint" aria-hidden="true"><b>松手即投进 {{ targetName }}</b></div></Teleport>
+    <Teleport to="body"><div v-if="pageActive && dragActive && canAttach" class="drop-zone fs-drop-hint" aria-hidden="true"><b>松手即投进 {{ targetName }}</b></div></Teleport>
   </div>
 </template>
 
@@ -571,261 +631,257 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
   display: flex;
   flex-direction: column;
   font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
   container-type: inline-size;
 }
-.lan-page :is(h1, h2, p) { margin: 0; }
-.lan-page h2 { font-size: var(--text-sm); font-weight: 600; line-height: 22px; }
+:global(.app-root.codex-layout .workspace-main .content-inner.lan-page) { padding: 0; scrollbar-gutter: auto; }
+:global(.workspace-main:has(.lan-stage-actions) .workspace-head) { padding-inline: 18px; }
+.lan-stage-actions, .stage-actions-right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.lan-stage-actions { flex: 1 1 auto; justify-content: space-between; pointer-events: auto; }
+.lan-stage-actions .stage-title { margin: 0; font: 600 13.5px var(--font-ui); }
+.stage-actions-right { margin-inline-start: auto; }
+.lan-stage-actions button, .lan-page :is(button, .mget, .chip) { white-space: nowrap; }
+.lan-page :is(h2, p) { margin: 0; }
+:is(.lan-page, .lan-stage-actions) :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .lan-page button:disabled { cursor: not-allowed; }
-.lan-page :is(button, a):focus-visible { outline: 2px solid var(--text-brand); outline-offset: 2px; }
-.lan-page .transfer-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-ib);
-  background: var(--bg-surface);
-  color: var(--text);
-  font: 500 var(--text-sm) var(--font-ui);
-  cursor: pointer;
-}
-.lan-page .transfer-button:hover:enabled { background: var(--hover-chrome); }
-.lan-page .transfer-button:disabled { background: var(--fill); color: var(--text-secondary); cursor: not-allowed; }
-.lan-page .transfer-primary:enabled { border-color: transparent; background: var(--text); color: var(--bg-surface); }
-.lan-page .transfer-primary:hover:enabled { background: var(--text-secondary); }
-.lan-content { flex: 1 1 auto; min-height: 0; display: flex; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
-/* 顶部工具区按内容定高，记录区占用剩余空间。 */
+.lan-content { flex: 1 1 auto; min-height: 0; display: flex; }
 .transfer-workspace {
-  position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 340px;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(160px, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
-.transfer-controls { min-width: 0; }
-.connection-panel { padding-bottom: 10px; border-bottom: 1px solid var(--border-card); }
-.send-panel { padding-block: 12px; }
-.chat-head {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-}
-.chat-head .chip {
-  justify-self: start;
-  padding: 0;
-  gap: 5px;
-  background: transparent;
-  color: var(--text-secondary);
-}
-.chat-head .chip.live { color: var(--success); }
-.status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.chat-head.qr-open { z-index: 21; }
-.qr-btn[aria-expanded="true"] { background: var(--hover-chrome); color: var(--text); }
-.manage-btn { grid-column: 5; grid-row: 1; justify-self: end; width: 32px; padding-inline: 0; }
-.head-addr, .connection-detail { grid-column: 3; }
-.head-actions { grid-column: 4; }
-.head-actions { display: flex; gap: 6px; }
-.head-actions .bar-btn { min-height: 32px; }
-.service-toggle:not(.btn-primary):hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
-.head-addr {
+.connection-panel { grid-row: 1; min-width: 0; border-bottom: 1px solid var(--border); background: var(--head-bg); }
+.chat-head, .connection-address, .head-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  min-width: 0;
-  min-height: 32px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-ib);
-  background: transparent;
-  color: var(--text-brand);
-  font: inherit;
-  cursor: pointer;
 }
-.head-addr:hover { background: var(--hover-chrome); }
-.banner-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.head-addr svg { flex: none; }
+.chat-head { flex-wrap: wrap; justify-content: space-between; padding: 7px 18px; }
+.connection-address { min-width: 0; color: var(--accent); font-size: 12px; }
+.connection-address .status-dot { color: var(--ok); }
+.head-actions { flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
+.status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chat-head .bar-btn, .qr-close { height: 22px; min-height: 22px; padding-inline: 7px; font-size: 12px; }
+.service-toggle.ghost-danger:enabled { color: var(--danger); }
+.qr-btn[aria-expanded="true"] { color: var(--accent); }
+.banner-url, .qr-content .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-content button:hover { background: var(--hover-bg); }
 .connection-detail, .chat-warn { color: var(--text-secondary); font-size: var(--text-xs); }
-.chat-warn { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; padding-top: 10px; color: color-mix(in srgb, var(--warning) 68%, var(--text)); }
+.chat-warn { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; padding: 0 16px 8px; color: color-mix(in srgb, var(--warning) 68%, var(--text)); }
 .chat-warn > svg { flex: none; align-self: center; }
 .lan-text-button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .chat-warn .lan-text-button { margin-left: 4px; }
 
-.qr-scrim { position: absolute; inset: 0; z-index: 20; }
 .qr-pop {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
-  display: flex; flex-direction: column; align-items: center; gap: 9px;
-  width: min(236px, 100%); padding: 16px 16px 14px;
-  border: 1px solid var(--border-card); border-radius: 10px;
-  background: var(--bg-surface); box-shadow: var(--shadow-card-rest); /* taste-skill-ignore: QR popover */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
-.connection-qr { display: block; width: 172px; height: 172px; border-radius: var(--radius-sm); background: #fff; }
-.banner-title { color: var(--text-muted); font-size: var(--text-xs); line-height: 18px; }
-.qr-url { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 9px; border: 0; border-radius: var(--radius-sm); background: var(--fill); color: var(--text); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-.qr-url span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qr-url svg { flex: none; }
-.qr-url:hover { background: var(--hover-chrome); }
-.local-address { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 11px; cursor: pointer; }
-.local-address span:last-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.local-address:hover { color: var(--text); }
-.qr-hint { color: var(--text-muted); font-size: 11px; line-height: 16px; text-align: center; }
-
-.file-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.chat-dir { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; color: var(--text-secondary); font-size: var(--text-xs); }
-.chat-dir-label { flex: none; }
-.chat-dir :deep(.select) { flex: 1; min-width: 0; max-width: 200px; min-height: 32px; border-color: transparent; background: transparent; font-size: var(--text-sm); }
-.chat-dir :deep(.select:hover:enabled) { background: var(--hover-chrome); }
-.send-file { flex: none; white-space: nowrap; }
-.file-status { padding-top: 6px; color: var(--text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.activity-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-top: 1px solid var(--border-card); }
-.activity-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 42px; padding-block: 8px; }
-.history-tools { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-.history-filters { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--fill); }
-.history-filters button, .history-search-toggle {
-  display: inline-grid;
-  place-items: center;
-  min-height: 28px;
-  padding: 0 9px;
+.connection-qr { display: block; width: 64px; height: 64px; border-radius: 7px; background: #fff; }
+.qr-content { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.banner-title { color: var(--text); font-size: 13px; font-weight: 600; }
+.qr-content button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0 4px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
+  font: 11px var(--font-ui);
   cursor: pointer;
-  white-space: nowrap;
 }
-.history-filters button[aria-pressed="true"], .history-search-toggle[aria-expanded="true"] { background: var(--bg-surface); color: var(--text); }
-.history-filters button[aria-pressed="true"] { font-weight: 600; }
-.history-filters button:hover, .history-search-toggle:hover { color: var(--text); }
-.history-search-toggle { width: 32px; padding: 0; }
+.qr-content button > :not(.mono) { flex: none; }
+.qr-close { align-self: start; }
+.connection-panel .copy-confirmed, .lan-page .copy-confirmed { color: var(--ok); }
+
+.seg { display: inline-flex; flex: none; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--seg-bg); }
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 11.5px var(--font-ui);
+  cursor: pointer;
+}
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); box-shadow: var(--rim); }
+.seg button:hover { color: var(--text); }
 .history-search {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-  padding-inline: 10px;
-  border: 1px solid var(--border-card);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
+  gap: 6px;
+  width: 176px;
+  min-width: 0;
+  height: 26px;
+  padding-inline: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--input-bg);
   color: var(--text-secondary);
 }
 .history-search:focus-within { border-color: var(--accent); }
-.history-search input { flex: 1; min-width: 0; min-height: 34px; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
-.stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 10px; scrollbar-gutter: stable; }
-.stream-empty { padding-block: 16px; color: var(--text-secondary); font-size: var(--text-xs); line-height: 1.7; }
-.stream-empty strong { display: block; color: var(--text); font-size: var(--text-sm); font-weight: 600; }
-.history-error .lan-text-button { min-height: 32px; }
-.msg { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); }
-.payload { min-width: 0; }
-.mmeta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); }
-.msg[data-dir="peer"] .mmeta > span:first-child { color: var(--text-brand); }
-.message-actions { display: flex; align-items: center; gap: 4px; }
-.mact, .mget { display: inline-flex; align-items: center; min-height: 30px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font: inherit; text-decoration: none; cursor: pointer; }
-.mget { padding-inline: 9px; background: var(--fill); color: var(--text); }
-.mact:hover, .mget:hover { background: var(--hover-chrome); color: var(--text); }
-.mtext { color: var(--text); font: var(--text-sm)/1.6 var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
-.mtext.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.mmore { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--text-brand); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.mfile { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
-.mic { display: grid; place-items: center; min-height: 32px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-secondary); font: 600 11px/19px var(--font-ui); }
-.msg[data-dir="peer"] .mic { background: var(--accent-soft); color: var(--text-brand); }
-.mname { min-width: 0; color: var(--text); font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msize { color: var(--text-secondary); font-size: var(--text-xs); white-space: nowrap; }
+.history-search button { display: grid; place-items: center; flex: none; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.history-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: 11.5px var(--font-ui); }
+.activity-panel { grid-row: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-top: 10px; }
+.stream { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; overscroll-behavior: contain; padding: 4px 18px 14px; scrollbar-gutter: stable; }
+.stream-empty, .lan-load-error {
+  margin: auto;
+  padding: 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+.stream > .stream-empty { margin: auto; }
+.stream-empty strong, .lan-load-error h2 { display: block; color: var(--text); font-size: 14px; font-weight: 600; }
+.history-error .lan-text-button { min-height: 28px; }
 
-.lan-page .transfer-composer {
-  display: grid;
-  min-width: 0;
-  margin: 8px 0 0;
-  border: 1px solid var(--border-card);
-  border-radius: var(--radius-ib);
-  background: var(--bg-surface);
+.msg, .transfer-progress {
+  flex: none;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--rim);
 }
-.lan-page .transfer-composer:focus-within {
-  border-color: var(--accent);
+.msg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.payload { min-width: 0; }
+.mic { padding: 0 7px; border-radius: 6px; background: var(--chip-bg); color: var(--text-secondary); font: 500 11px/20px var(--font-ui); }
+.msg[data-dir="peer"] .mic { background: var(--accent-soft); color: var(--accent); }
+.mmeta { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 2px; color: var(--text-muted); font-size: 11px; }
+.mmeta > :is(.record-detail, time)::before { content: "·"; margin-inline-end: 6px; }
+.record-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-actions { display: flex; align-items: center; gap: 4px; }
+.mact, .mget, .mopen {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 11.5px var(--font-ui);
+  text-decoration: none;
+  cursor: pointer;
 }
+.mact { border-color: transparent; color: var(--danger); background: var(--danger-soft); }
+:is(.mget, .mopen):hover { border-color: var(--border-hi); color: var(--text); }
+.mact:hover { border-color: var(--danger); }
+.mtext { color: var(--text); font: 13px/1.6 var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mtext.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.mmore { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.mname { display: block; color: var(--text); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msize { font-size: 11px; white-space: nowrap; }
+.transfer-progress { position: sticky; z-index: 1; top: 4px; display: grid; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
+.transfer-progress .bar { appearance: none; width: 100%; height: 3px; border: 0; border-radius: 3px; overflow: hidden; background: var(--track-bg); color: var(--accent); }
+.transfer-progress .bar::-webkit-progress-bar { background: var(--track-bg); }
+.transfer-progress .bar::-webkit-progress-value { background: var(--accent); }
+.transfer-progress .bar::-moz-progress-bar { background: var(--accent); }
+.transfer-progress .bar:indeterminate {
+  background: linear-gradient(90deg, var(--accent) 28%, var(--track-bg) 28%) 0 0 / 200% 100%;
+  animation: transfer-indeterminate 1.6s linear infinite alternate;
+}
+.transfer-progress .bar:indeterminate::-webkit-progress-bar { background: transparent; }
+@keyframes transfer-indeterminate { to { background-position: 100% 0; } }
+
+.send-panel { grid-row: 3; min-width: 0; padding: 10px 16px 14px; border-top: 1px solid var(--border); background: var(--stage-bg); }
+.start-guide { grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); background: var(--head-bg); color: var(--text-secondary); font-size: 12px; }
+.start-guide .status-dot { color: var(--text-muted); }
+.start-guide p { flex: 1 1 200px; }
+.lan-page .transfer-composer { display: grid; min-width: 0; padding: 10px 12px; gap: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.transfer-composer:focus-within { border-color: var(--accent); }
 .lan-page .transfer-text-input {
   width: 100%;
-  min-height: 56px;
+  min-height: 68px;
   max-height: 140px;
-  padding: 8px 12px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-ib) var(--radius-ib) 0 0;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font: var(--text-sm)/1.55 var(--font-ui);
-  resize: vertical;
-}
-.lan-page .transfer-text-input:focus,
-.lan-page .transfer-text-input:focus-visible {
   outline: none;
   box-shadow: none;
+  background: transparent;
+  color: var(--text);
+  font: 13px/1.6 var(--font-ui);
+  resize: none;
 }
 .transfer-text-input::placeholder { color: var(--text-muted); }
-.transfer-composer-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 300px) minmax(0, 1fr) auto;
+.transfer-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.file-tools, .chat-dir { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-dir { color: var(--text-secondary); font-size: 12px; }
+.chat-dir-label, .send-file { flex: none; }
+.chat-dir :deep(.select) { flex: 1; min-width: 0; max-width: 200px; height: 26px; min-height: 26px; border-color: transparent; background: transparent; font-size: 12px; }
+.chat-dir :deep(.select:hover:enabled) { background: var(--hover-bg); }
+.lan-page .transfer-button {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-top: 1px solid var(--border-subtle);
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: 500 11.5px var(--font-ui);
+  cursor: pointer;
 }
-.lan-page .composer-send { min-width: 62px; }
-.text-hint { justify-self: end; color: var(--text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.lan-page .transfer-button:hover:enabled { border-color: var(--border-hi); color: var(--text); }
+.lan-page .transfer-button:disabled { opacity: .65; }
+.lan-page .transfer-primary { padding-inline: 14px; border-color: transparent; background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600; }
+.lan-page .transfer-primary:hover:enabled { color: var(--btn-primary-text); filter: brightness(1.08); }
+.text-hint { margin-inline-start: auto; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
 .text-hint.err { color: var(--danger); }
-.panel-meta { color: var(--text-muted); font-size: var(--text-xs); font-weight: 400; line-height: 18px; }
-.lan-load-error { display: flex; align-items: flex-start; flex-direction: column; gap: 10px; padding: 48px 20px; color: var(--text-muted); }
-.lan-load-error h2 { color: var(--text); }
-.lan-load-error p { font-size: var(--text-xs); }
-.lan-load-error .transfer-button { margin-top: 4px; }
-/* 骨架屏沿用连接栏、输入区和记录列表的阅读顺序。 */
-.lan-loading-state { flex: 1 1 auto; min-height: 0; display: flex; }
-.loading-chat { flex: 1 1 auto; min-height: 340px; display: flex; flex-direction: column; }
-.loading-head { flex: none; display: flex; align-items: center; gap: 10px; height: 45px; border-bottom: 1px solid var(--border-card); }
-.loading-head span { display: block; height: 12px; border-radius: var(--radius-sm); background: var(--fill); }
-.loading-head span:nth-child(1) { width: 44px; height: 14px; }
+
+.lan-load-error { display: grid; justify-items: center; gap: 8px; }
+.lan-loading-state, .loading-chat { flex: 1 1 auto; min-height: 0; display: flex; }
+.loading-chat { flex-direction: column; padding-inline: 18px; }
+.loading-head { flex: none; display: flex; align-items: center; gap: 10px; height: 45px; border-bottom: 1px solid var(--border); }
+.loading-head span, .loading-stream span { display: block; height: 12px; border-radius: 6px; background: var(--fill); }
+.loading-head span:nth-child(1) { width: 44px; }
 .loading-head span:nth-child(2) { width: 62px; }
 .loading-head span:nth-child(3) { width: 132px; }
-.loading-stream { flex: 1 1 auto; display: flex; flex-direction: column; gap: 36px; padding-block: 22px; border-top: 1px solid var(--border-card); }
-.loading-stream span { display: block; height: 12px; border-radius: var(--radius-sm); background: var(--fill); }
+.loading-stream { flex: 1 1 auto; display: flex; flex-direction: column; gap: 36px; padding-block: 22px; }
 .loading-stream span:nth-child(1) { width: 62%; }
 .loading-stream span:nth-child(2) { width: 48%; }
 .loading-stream span:nth-child(3) { width: 70%; }
-.loading-composer { flex: none; height: 92px; margin-block: 16px; border-radius: var(--radius-ib); background: var(--fill); }
-.fs-drop-hint { position: fixed; z-index: 800; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--bg-surface) 88%, transparent); pointer-events: none; }
-.fs-drop-hint b { padding: 16px 24px; border-radius: var(--radius-ib); background: var(--bg-surface); color: var(--text); font-size: var(--text-lg); font-weight: 500; }
+.loading-composer { flex: none; height: 118px; margin-block: 14px; border-radius: 10px; background: var(--fill); }
+.drop-zone { position: fixed; z-index: 800; inset: 8px; display: grid; place-items: center; border: 1.5px dashed var(--accent); border-radius: 12px; background: linear-gradient(180deg, var(--accent-soft), transparent); pointer-events: none; }
+.drop-zone b { padding: 16px 24px; border-radius: 10px; background: var(--surface); color: var(--text); font-size: var(--text-lg); font-weight: 500; overflow-wrap: anywhere; }
 
-@container (max-width: 620px) {
-  .chat-head { grid-template-columns: auto auto minmax(0, 1fr) auto; }
-  .manage-btn { grid-column: 4; }
-  .head-addr, .connection-detail { grid-column: 1 / 4; width: 100%; }
-  .head-actions { grid-column: 4; }
+@container (max-width: 420px) {
+  .transfer-composer-bar .file-tools { flex: 1 0 100%; }
+  .transfer-composer-bar .text-hint { margin-inline-start: 0; }
+  .composer-send { margin-inline-start: auto; }
+  .msg { grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; padding-inline: 10px; }
+  .mic { align-self: start; }
+  .message-actions { grid-column: 2; justify-self: end; }
 }
-@container (max-width: 480px) {
-  .chat-head { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .manage-btn { grid-column: 3; }
-  .head-addr, .head-actions, .connection-detail { grid-column: 1 / -1; }
-  .chat-head { gap: 6px 8px; }
-  .transfer-composer-bar { grid-template-columns: minmax(0, 1fr) auto; }
-  .file-tools { grid-column: 1 / -1; }
-  .text-hint { justify-self: start; padding-left: 4px; }
-  .transfer-composer-bar .transfer-button, .head-actions .bar-btn { min-height: 38px; }
-  .msg { grid-template-columns: 36px minmax(0, 1fr); gap: 4px 8px; }
-  .mic { grid-row: span 2; }
-  .message-actions { grid-column: 2; }
-  .mact, .mget { min-height: 36px; }
-  .lan-page .transfer-text-input { font-size: var(--text-base); }
+@media (max-width: 760px) {
+  .chat-head, .stream, .send-panel { padding-inline: 14px; }
+  .lan-page .transfer-text-input { font-size: 16px; }
+  :global(.app-root.web-runtime .workspace-main:has(.lan-stage-actions) .workspace-head) { padding-inline: 14px; }
+  :is(.lan-page, .lan-stage-actions) :is(.transfer-button, .seg button, .chat-head .bar-btn, .stage-actions-right .bar-btn) { min-height: 32px; }
+  .stage-actions-right { flex: 1 1 190px; }
+  .history-search { flex: 1 1 110px; width: auto; height: 32px; }
+  .chat-dir :deep(.select) { min-height: 32px; }
+  .lan-page :is(.mget, .mopen, .mact) { min-height: 30px; }
 }
-@media (prefers-reduced-motion: reduce) { .lan-page :is(button, input, select) { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .transfer-progress .bar { animation: none; } }
 </style>

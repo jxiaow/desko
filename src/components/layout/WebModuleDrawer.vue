@@ -7,14 +7,15 @@ import { modulePath } from '../../modules/registry'
 import AppIcon from '../shared/AppIcon.vue'
 import BrandLogo from '../shared/BrandLogo.vue'
 
-const emit = defineEmits<{ close: []; openSettings: [] }>()
+const emit = defineEmits<{ close: []; openSettings: []; lock: [] }>()
 const drawer = ref<HTMLDialogElement | null>(null)
 const route = useRoute()
-const compactScreen = window.matchMedia('(max-width: 760px), (hover: none) and (max-width: 1024px)')
+const compactScreen = window.matchMedia('(max-width: 760px)')
 const close = () => emit('close')
 const onScreenChange = () => { if (!compactScreen.matches) close() }
 function onTab(event: KeyboardEvent) {
-  const controls = drawer.value?.querySelectorAll<HTMLElement>('button, a[href]')
+  const controls = [...(drawer.value?.querySelectorAll<HTMLElement>('button, a[href]') ?? [])]
+    .filter(control => control.getClientRects().length)
   if (!controls?.length) return
   const first = controls[0]!
   const last = controls[controls.length - 1]!
@@ -53,14 +54,15 @@ onBeforeUnmount(() => {
           :aria-label="module.title" @click="close"
           :aria-current="route.path === modulePath(module.id) ? 'page' : undefined"
         >
-          <AppIcon :name="module.icon" :size="20" />
+          <AppIcon :name="module.icon" :size="16" />
           <span class="web-drawer-copy"><span>{{ module.title }}</span><span class="web-drawer-description">{{ module.id === 'files' ? '浏览和下载电脑上的文件' : module.brief }}</span></span>
           <AppIcon v-if="route.path === modulePath(module.id)" class="web-drawer-current" name="check" :size="16" />
         </router-link>
         </div>
         </section>
       </nav>
-      <button class="web-drawer-item web-drawer-settings" type="button" aria-label="设置" @click="emit('openSettings')"><AppIcon name="gear" :size="20" /><span>设置</span><span class="web-drawer-device">当前浏览器</span><AppIcon name="chevRight" :size="14" /></button>
+      <button class="web-drawer-item web-drawer-settings" type="button" aria-label="设置" @click="emit('openSettings')"><AppIcon name="sidebarSettings" :size="16" /><span>设置</span><span class="web-drawer-device">当前浏览器</span><AppIcon name="chevRight" :size="14" /></button>
+      <button class="web-drawer-item web-drawer-logout" type="button" @click="emit('lock')"><AppIcon name="sidebarLock" :size="16" />退出浏览器访问</button>
       </div>
     </div>
   </dialog>
@@ -94,4 +96,20 @@ onBeforeUnmount(() => {
 .web-drawer-device { margin-left:auto; color:var(--text-muted); font-size:var(--text-xs); }
 .web-drawer-settings > svg:last-child { width:14px; }
 .web-drawer-item:focus-visible, .web-drawer-close:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.web-drawer-logout { display: none; }
+@media (max-width: 760px) {
+  .web-module-drawer { right: auto; width: min(250px, calc(100vw - 40px)); }
+  .web-module-drawer::backdrop { background: rgb(0 0 0 / 50%); }
+  .web-drawer-panel { background: var(--shell-bg); border-right: 1px solid var(--border); }
+  .web-drawer-header { padding-right: 12px; }
+  .web-drawer-body { padding-right: 12px; }
+  .web-drawer-title { margin-bottom: 14px; }
+  .web-drawer-nav { gap: 14px; }
+  .web-drawer-list { padding: 0; background: transparent; }
+  .web-drawer-item { min-height: 44px; gap: 8px; padding: 6px 8px; }
+  .web-drawer-settings { margin-top: 14px; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
+  .web-drawer-device { display: none; }
+  .web-drawer-settings > svg:last-child { margin-left: auto; }
+  .web-drawer-logout { display: flex; width: 100%; border: 0; background: transparent; cursor: pointer; }
+}
 </style>

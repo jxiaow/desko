@@ -107,27 +107,25 @@ async function copyImage() {
   <div class="dialog-overlay" @click.self="!action && emit('close')">
     <section ref="dialog" class="dialog usage-share-dialog" role="dialog" aria-modal="true" aria-label="分享" aria-describedby="usage-share-summary" tabindex="-1" @keydown.tab="trapFocus">
       <header class="dialog-header">
-        <h3>分享</h3>
+        <h3>分享用量图片</h3>
         <button class="dialog-close" type="button" aria-label="关闭" :disabled="!!action" @click="emit('close')"><AppIcon name="x" :size="16" /></button>
       </header>
       <div class="dialog-body usage-share-body">
+        <div class="poster-options">
+          <div class="poster-control">
+            <div class="seg" role="group" aria-label="图片配色">
+              <button v-for="option in [{ key: 'dark', label: '深色' }, { key: 'light', label: '浅色' }] as const" :key="option.key" type="button" :class="{ on: theme === option.key }" :aria-pressed="theme === option.key" :disabled="!!action" @click="theme = option.key">{{ option.label }}</button>
+            </div>
+          </div>
+          <label class="poster-cost-toggle"><input v-model="showCost" type="checkbox" :disabled="!!action">展示估算金额</label>
+        </div>
         <div class="poster-preview" :aria-busy="rendering">
           <img v-if="preview && !error" :src="preview" :alt="summary" :width="USAGE_POSTER_SIZE.width" :height="USAGE_POSTER_SIZE.height">
           <div v-if="error" class="poster-message" role="alert"><p>{{ error }}</p><button class="btn-secondary" type="button" @click="generate">重试</button></div>
           <span v-else-if="rendering" class="poster-generating" role="status">正在生成图片…</span>
         </div>
-        <div class="poster-options">
-          <p id="usage-share-summary" class="poster-summary">{{ summary }}</p>
-          <div class="poster-control">
-            <span>图片配色</span>
-            <div class="seg" role="group" aria-label="图片配色">
-              <button v-for="option in [{ key: 'light', label: '浅色' }, { key: 'dark', label: '深色' }] as const" :key="option.key" type="button" :class="{ on: theme === option.key }" :aria-pressed="theme === option.key" :disabled="!!action" @click="theme = option.key">{{ option.label }}</button>
-            </div>
-          </div>
-          <label class="poster-cost-toggle"><input v-model="showCost" type="checkbox" :disabled="!!action">展示估算金额</label>
-          <p class="poster-image-info">PNG · {{ USAGE_POSTER_SIZE.width }} × {{ USAGE_POSTER_SIZE.height }}</p>
-          <p class="poster-snapshot">截至 {{ data.asOf }}。预览期间保留这份统计。</p>
-        </div>
+        <p id="usage-share-summary" class="poster-summary">{{ summary }}</p>
+        <p class="poster-image-info">PNG · {{ USAGE_POSTER_SIZE.width }} × {{ USAGE_POSTER_SIZE.height }} · 截至 {{ data.asOf }}</p>
       </div>
       <footer class="dialog-footer">
         <button v-if="canCopy" class="btn-secondary" type="button" :disabled="busy || !image" @click="copyImage"><AppIcon name="copy" :size="14" />{{ action === 'copy' ? '正在复制…' : '复制图片' }}</button>
@@ -138,30 +136,25 @@ async function copyImage() {
 </template>
 
 <style scoped>
-.usage-share-dialog { width:min(740px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); }
-.usage-share-body { display:grid; grid-template-columns:minmax(0,1fr) 190px; gap:24px; min-height:0; overflow:auto; }
-.poster-preview { position:relative; display:flex; align-items:center; justify-content:center; min-width:0; aspect-ratio:9 / 10; background:var(--sunken); border-radius:var(--radius-sm); overflow:hidden; }
+.usage-share-dialog { width:min(440px,calc(100vw - 24px)); max-height:calc(100dvh - 32px); }
+.usage-share-body { display:flex; flex-direction:column; gap:12px; min-height:0; overflow:auto; }
+.usage-share-body > * { flex-shrink:0; }
+.poster-preview { position:relative; display:flex; align-items:center; justify-content:center; min-width:0; aspect-ratio:1200 / 840; background:var(--sunken); border-radius:var(--radius-sm); overflow:hidden; }
 .poster-preview img { display:block; width:100%; height:auto; }
 .poster-generating { position:absolute; inset:0; display:grid; place-items:center; background:color-mix(in srgb,var(--bg-surface) 75%,transparent); color:var(--text-secondary); font-size:var(--text-sm); }
 .poster-message { padding:20px; text-align:center; font-size:var(--text-sm); color:var(--text-secondary); }
-.poster-options { display:flex; flex-direction:column; align-items:stretch; gap:20px; min-width:0; padding-top:4px; font-size:var(--text-sm); }
+.poster-options { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; min-width:0; font-size:var(--text-sm); }
 .poster-summary { margin:0; font-weight:500; line-height:1.7; color:var(--text-secondary); }
 .poster-control { display:flex; flex-direction:column; gap:8px; }
-.poster-control > span { color:var(--text-muted); font-size:var(--text-xs); }
 .poster-control .seg { display:flex; padding:3px; border-radius:var(--radius-sm); background:var(--sunken); }
-.poster-control .seg button { flex:1; }
+.poster-control .seg button, .dialog-footer button { white-space:nowrap; flex-shrink:0; }
 .poster-cost-toggle { display:flex; align-items:center; gap:7px; cursor:pointer; color:var(--text-secondary); }
 .poster-cost-toggle input { accent-color:var(--accent); }
-.poster-image-info, .poster-snapshot { margin:0; color:var(--text-muted); font-size:var(--text-xs); line-height:1.7; }
+.poster-image-info { margin:0; color:var(--text-muted); font-size:var(--text-xs); line-height:1.7; }
 .poster-image-info { margin-top:auto; font-variant-numeric:tabular-nums; }
 .dialog-footer button { display:inline-flex; align-items:center; gap:6px; }
-@media(max-width:560px) {
+@media(max-width:360px) {
   .usage-share-dialog { width:calc(100vw - 24px); }
-  .usage-share-body { grid-template-columns:1fr; gap:16px; }
-  .poster-preview { width:min(100%,320px); justify-self:center; }
-  .poster-options { display:grid; grid-template-columns:1fr 1fr; gap:14px; padding:0; }
-  .poster-summary, .poster-snapshot { grid-column:1 / -1; }
-  .poster-cost-toggle { align-self:end; min-height:32px; }
-  .poster-image-info { margin:0; grid-column:1 / -1; }
+  .poster-cost-toggle { min-height:32px; }
 }
 </style>

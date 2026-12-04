@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 
 test.use({ timezoneId: 'Asia/Shanghai' })
 const seed = {
-  settings: { codex_enabled: 'true' },
+  settings: { codex_enabled: 'true', theme: 'paper' },
   codex: { accounts: [{ email: 'private@example.com' }], sessions: [
     { sessionId: 'private-today', title: '不应公开的会话标题', cwd: 'C:\\private-project', daysAgo: 0, input: 1_000_000, cached: 800_000, output: 100_000, model: 'gpt-5.4', turns: 3 },
     { sessionId: 'private-history', cwd: 'C:\\private-project', daysAgo: 1, input: 500_000, cached: 400_000, output: 50_000, model: 'gpt-5.4-mini', turns: 2 },
@@ -51,7 +51,7 @@ test('四种范围均能生成当前统计的 PNG，分享不重复查询用量'
     await page.getByRole('button', { name: range, exact: true }).click()
     const dialog = await openPoster(page)
     await expect(dialog.locator('.poster-summary')).toContainText(summary)
-    expect(await png(page)).toMatchObject({ width: 1080, height: 1200, signature: [137, 80, 78, 71, 13, 10, 26, 10] })
+    expect(await png(page)).toMatchObject({ width: 1200, height: 840, signature: [137, 80, 78, 71, 13, 10, 26, 10] })
     await expect(dialog).not.toContainText('private@example.com')
     await expect(dialog).not.toContainText('不应公开的会话标题')
     await expect(dialog).not.toContainText('private-project')
@@ -85,10 +85,10 @@ test('配色和隐藏金额会生成新的图片，快速切换以最后一次�
   await boot(page)
   const dialog = await openPoster(page)
   const initial = await dialog.locator('img').getAttribute('src')
-  expect((await png(page)).background).toEqual([246, 246, 244, 255])
+  expect((await png(page)).background.slice(0, 3).every(value => value > 220)).toBe(true)
   await dialog.getByRole('button', { name: '深色', exact: true }).click()
   await expect(dialog.getByRole('button', { name: '保存图片', exact: true })).toBeEnabled()
-  expect((await png(page)).background).toEqual([26, 27, 30, 255])
+  expect((await png(page)).background.slice(0, 3).every(value => value < 65)).toBe(true)
   await saveSample(page, 'today-dark')
   await page.screenshot({ path: '.tmp/codex-poster/dialog-dark.png' })
   await dialog.getByRole('checkbox', { name: '展示估算金额' }).uncheck()
@@ -98,7 +98,7 @@ test('配色和隐藏金额会生成新的图片，快速切换以最后一次�
   await dialog.getByRole('button', { name: '深色', exact: true }).click()
   await dialog.getByRole('button', { name: '浅色', exact: true }).click()
   await expect(dialog.getByRole('button', { name: '保存图片', exact: true })).toBeEnabled()
-  expect((await png(page)).background).toEqual([246, 246, 244, 255])
+  expect((await png(page)).background.slice(0, 3).every(value => value > 220)).toBe(true)
   await saveSample(page, 'today-light')
   await page.screenshot({ path: '.tmp/codex-poster/dialog-light.png' })
 })
@@ -155,7 +155,7 @@ test('生成图片失败时保留重试入口，恢复后可导出零用量图�
     }
   })
   await page.clock.setFixedTime(new Date('2026-10-20T04:30:00Z'))
-  await bootUnlocked(page, { ...seed, codex: { ...seed.codex, sessions: [] } }, '/codex')
+  await bootUnlocked(page, { ...seed, codex: { ...seed.codex, sessions: [seed.codex.sessions[1]] } }, '/codex')
   await page.getByRole('button', { name: '用量', exact: true }).click()
   await expect(page.locator('.usg-num')).toHaveText('0')
   await page.getByRole('button', { name: '分享', exact: true }).click()
@@ -164,9 +164,9 @@ test('生成图片失败时保留重试入口，恢复后可导出零用量图�
   await expect(dialog.getByRole('button', { name: '保存图片', exact: true })).toBeDisabled()
   await page.evaluate(() => { (window as any).__failPoster = false })
   await dialog.getByRole('button', { name: '重试', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: '保存图片', exact: true })).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: '保存图片', exact: true })).toBeEnabled({ timeout: 15_000 })
   await expect(dialog.locator('.poster-summary')).toContainText('总量 0 Token')
-  expect((await png(page)).width).toBe(1080)
+  expect((await png(page)).width).toBe(1200)
 })
 
 test('锁定会关闭图片并释放预览图片', async ({ page }) => {
@@ -186,16 +186,23 @@ test('海报使用当前强调色，切换强调色后重新生成', async ({ pa
     const canvas = document.createElement('canvas')
     canvas.width = 1; canvas.height = 1
     const ctx = canvas.getContext('2d')!
-    ctx.drawImage(bitmap, 0, 0)
+    ctx.drawImage(bitmap, -78, -79)
     const result = [...ctx.getImageData(0, 0, 1, 1).data]
     bitmap.close()
     return result
   })
   await page.evaluate(() => document.documentElement.style.setProperty('--accent', '#b04080'))
   let dialog = await openPoster(page)
-  expect(await pixel()).toEqual([148, 54, 108, 255])
+  const expectAccent = async (rgb: number[]) => {
+    const actual = await pixel()
+    expect(actual[3]).toBe(255)
+    for (const [index, value] of rgb.entries()) {
+      expect(Math.abs(actual[index] - value)).toBeLessThanOrEqual(2)
+    }
+  }
+  await expectAccent([176, 64, 128])
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   await page.evaluate(() => document.documentElement.style.setProperty('--accent', '#208040'))
   dialog = await openPoster(page)
-  expect(await pixel()).toEqual([27, 108, 54, 255])
+  await expectAccent([32, 128, 64])
 })

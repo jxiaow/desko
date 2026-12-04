@@ -11,7 +11,7 @@ import { usePasswordStore } from './stores/password'
 import { flushModulesBeforeLock } from './modules/state'
 
 vi.mock('./services/api/auth', () => ({ authApi: { isInitialized: vi.fn(async () => true), lock: vi.fn() } }))
-vi.mock('./modules/state', () => ({ bootEnabledModules: vi.fn(), flushModulesBeforeLock: vi.fn(), lockEnabledModules: vi.fn() }))
+vi.mock('./modules/state', () => ({ enabledModules: { value: [] }, bootEnabledModules: vi.fn(), flushModulesBeforeLock: vi.fn(), lockEnabledModules: vi.fn() }))
 vi.mock('./composables/useAutoLock', () => ({ useAutoLock: vi.fn() }))
 vi.mock('./composables/useClipboard', () => ({ useClipboard: () => ({ clearClipboardTimer: vi.fn() }) }))
 vi.mock('./utils/hoverGuard', () => ({ installHoverGuard: vi.fn() }))
@@ -20,7 +20,7 @@ vi.mock('./utils/hoverGuard', () => ({ installHoverGuard: vi.fn() }))
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),
   useRoute: () => ({ name: 'notes', path: '/notes', meta: {} }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), currentRoute: { value: { name: 'notes' } } }),
 }))
 
 let meta: HTMLMetaElement
@@ -36,7 +36,7 @@ it('expiration clears private state immediately while logout is stalled and neve
   vi.mocked(authApi.lock).mockImplementation(() => new Promise(resolve => { finish = resolve }))
   const wrapper = mount(App, { global: { stubs: {
     TitleBar: true, Sidebar: true, SetupPage: true, UnlockPage: true, SettingsDialog: true,
-    WebSettingsDialog: true, ChangePasswordDialog: true, NoteLockDialog: true,
+    WebSettingsDialog: true, WebTabBar: true, ChangePasswordDialog: true, NoteLockDialog: true,
     ToastNotification: true, ConfirmDialog: true, ModuleRouterView: true,
   } } })
   await flushPromises()
