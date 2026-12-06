@@ -29,7 +29,8 @@ const tip = computed(() => {
 <template>
   <button
     v-if="visible"
-    class="titlebar-btn tb-util backup-badge"
+    class="titlebar-btn backup-badge"
+    type="button"
     :class="syncing ? 'bb-sync' : note ? 'bb-error' : pending ? 'bb-wait' : 'bb-idle'"
     :title="tip"
     aria-label="云端同步"
@@ -47,11 +48,20 @@ const tip = computed(() => {
 
 .bb-text {
   position: absolute;
-  right: 0;
-  top: 1px;
-  font-size: var(--text-2xs);
-  line-height: 1;
-  color: var(--warning);
+  right: 2px;
+  top: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--warning);
+  color: var(--accent-on);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .backup-badge.bb-sync .bb-icon {

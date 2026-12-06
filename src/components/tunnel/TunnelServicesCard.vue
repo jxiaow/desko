@@ -154,13 +154,13 @@ function remove(row: TunnelServiceRow) {
 .services { container-type: inline-size; }
 .services .tn-head { height: auto; min-height: 36px; padding: 8px 14px; gap: 8px; background: var(--head-bg); }
 .tn-head h2 { margin: 0; font-size: 12px; font-weight: 600; }
-.unrouted-count { color: var(--warning); font-size: 11px; }
+.unrouted-count { color: var(--warning); font-size: var(--text-xs); }
 .tunnel-flow { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
 .tunnel-flow + .tunnel-flow, .foot-row, .service-error { border-top: 1px solid var(--border); }
 .svc-identity { display: flex; flex: 0 0 130px; flex-direction: column; align-items: flex-start; min-width: 60px; gap: 3px; }
-.svc-name { max-width: 100%; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.svc-hint, .policy-action { font-size: 11px; line-height: 1.45; color: var(--text-secondary); }
-.service-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--ok); }
+.svc-name { max-width: 100%; font-size: var(--text-sm); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-hint, .policy-action { font-size: var(--text-xs); line-height: 1.45; color: var(--text-secondary); }
+.service-state { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--ok); }
 .state-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
 .attention { color: var(--warning); }
 .policy-action { padding: 0; border: 0; background: none; color: var(--text-brand); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
@@ -170,12 +170,12 @@ function remove(row: TunnelServiceRow) {
   max-width: 100%;
   padding: 5px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
@@ -186,9 +186,9 @@ function remove(row: TunnelServiceRow) {
   position: relative;
   flex: 1;
   min-width: 40px;
-  height: 2px;
+  height: 1.5px;
   border-radius: 99px;
-  background: linear-gradient(90deg, var(--border-hi), var(--wire-color), var(--border-hi));
+  background: linear-gradient(90deg, var(--border-hi), color-mix(in srgb, var(--wire-color) 65%, var(--border-hi)));
 }
 .link-wire.warn { --wire-color: var(--warn); }
 .link-wire::after {
@@ -196,11 +196,11 @@ function remove(row: TunnelServiceRow) {
   position: absolute;
   inset-inline-end: 0;
   top: -3px;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--wire-color);
-  box-shadow: 0 0 8px var(--wire-color);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 .local-node { flex-shrink: 0; }
 .public-node { position: relative; flex-shrink: 1; display: grid; text-align: left; cursor: pointer; }

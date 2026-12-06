@@ -520,7 +520,7 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
 .note-row-title strong { font-weight: 600; }
 .note-row-title svg { flex: none; color: var(--text-3); }
 .note-row-excerpt { margin: 3px 0 0; color: var(--text-2); font-size: 12px; }
-.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font: 10.5px var(--note-mono, var(--font-ui)); color: var(--text-3); }
+.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font: var(--text-xs) var(--font-mono); color: var(--text-3); }
 .note-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list-row.memo.batchable { padding-inline-start: 36px; }
 .note-row-checkbox { position: absolute; left: 14px; top: 13px; margin: 0; accent-color: var(--accent); }
@@ -541,7 +541,7 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
   box-shadow: var(--shadow-card-rest);
   container-type: inline-size;
   container-name: slip;
-  transition: box-shadow 180ms var(--ease-out, ease), border-color 180ms var(--ease-out, ease), transform 180ms var(--ease-out, ease);
+  transition: box-shadow 180ms var(--ease-out, ease), border-color 180ms var(--ease-out, ease), background-color 180ms var(--ease-out, ease);
   cursor: pointer;
 }
 /* 浅色卡片标题用柔和深灰，层次仍由字号与字重承担。 */
@@ -551,7 +551,6 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
 .memo:hover {
   box-shadow: var(--shadow-card-hover);
   border-color: var(--card-line-hover);
-  transform: translateY(-1px);
 }
 /* 置顶卡片：左侧 2.5px 强调色竖线标识 */
 .memo.pinned {

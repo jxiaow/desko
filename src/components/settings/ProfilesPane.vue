@@ -226,8 +226,8 @@ const doSwitch = (p: Profile) => {
 .pinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .pname-line { display: flex; align-items: center; gap: var(--space-2); }
 .pname {
-  font-size: var(--text-base);
-  font-weight: 500;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -272,7 +272,13 @@ const doSwitch = (p: Profile) => {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 12px 20px;
+  border: 1px solid var(--border-hi);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-dialog);
   font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--text);
 }
 </style>

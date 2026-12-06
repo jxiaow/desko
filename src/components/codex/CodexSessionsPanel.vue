@@ -555,11 +555,11 @@ function onListKeydown(e: KeyboardEvent) {
             @location="openVia(codexApi.openSessionLocation, selected.sessionId, '打开位置失败')"
             @file="webRuntime ? readSessionFile(selected) : openVia(codexApi.openSessionRollout, selected.sessionId, '打开会话文件失败')"
             @trash="askTrash(selected)" @close="closeDetail()" />
-          <div v-else class="sess-detail-placeholder">
-            <div class="sess-placeholder-icon"><AppIcon name="navCodex" :size="20" /></div>
-            <p class="sess-placeholder-title">选择左侧会话查看详情</p>
-            <p v-if="sumReady" class="sess-placeholder-sub">{{ sumCompositionText }}</p>
-            <p v-else-if="!tokensBusy" class="sess-placeholder-sub">部分用量未读取</p>
+          <div v-else class="detail-empty-state sess-detail-placeholder">
+            <div class="detail-empty-icon"><AppIcon name="navCodex" :size="20" /></div>
+            <p class="detail-empty-title">选择左侧会话查看详情</p>
+            <p v-if="sumReady" class="detail-empty-desc sess-placeholder-sub">{{ sumCompositionText }}</p>
+            <p v-else-if="!tokensBusy" class="detail-empty-desc sess-placeholder-sub">部分用量未读取</p>
           </div>
         </aside>
       </div>
@@ -579,7 +579,7 @@ function onListKeydown(e: KeyboardEvent) {
 .sess-view { display: flex; flex: 1; min-height: 0; flex-direction: column; container: codex-sessions / inline-size; }
 .sess-view { font-family: var(--font-ui); letter-spacing: normal; }
 .sess-view .empty-title { margin: 0; }
-.session-file-dialog { width: 800px; max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
+.session-file-dialog { width: min(800px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
 .session-file-dialog .dialog-body { overflow: auto; }
 .session-file-dialog pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); }
 .page-note { font-size: var(--text-xs); }
@@ -665,7 +665,7 @@ function onListKeydown(e: KeyboardEvent) {
 @media (min-width: 761px) {
   @container codex-sessions (min-width: 500px) {
     .sess-browser {
-      grid-template-columns: 310px minmax(0, 1fr);
+      grid-template-columns: 280px minmax(0, 1fr);
       align-items: stretch;
       flex: 1;
       min-height: 0;
@@ -715,39 +715,8 @@ function onListKeydown(e: KeyboardEvent) {
     border: 0;
   }
 }
-.sess-detail-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex: 1;
-  min-height: 240px;
-  padding: 28px 20px;
-  text-align: center;
-}
-.sess-placeholder-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--bg-sunken, var(--fill));
-  color: var(--text-faint);
-}
-.sess-placeholder-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-.sess-placeholder-sub {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.5;
-}
+.sess-detail-placeholder { flex: 1; }
+.sess-placeholder-sub { font-variant-numeric: tabular-nums; }
 
 .sess-list {
   min-width: 0;

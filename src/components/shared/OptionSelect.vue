@@ -54,7 +54,7 @@ const pick = (v: string | number) => {
     @click="toggle"
   >
     <span class="opt-value">{{ currentLabel() }}</span>
-      <AppIcon class="opt-chev" :class="{ up: open }" name="chevDown" :size="11" />
+      <AppIcon class="opt-chev" :class="{ up: open }" name="chevDown" :size="12" />
   </button>
   <PopoverMenu v-if="open && anchor" :anchor="anchor" :width="menuWidth" :match-width="matchWidth" modal align="start" @close="open = false">
     <button
@@ -69,6 +69,7 @@ const pick = (v: string | number) => {
       @click="pick(o.value)"
     >
       <span>{{ o.label }}</span>
+      <AppIcon v-if="o.value === modelValue" class="opt-check" name="check" :size="12" />
     </button>
   </PopoverMenu>
 </template>
@@ -95,6 +96,6 @@ const pick = (v: string | number) => {
 
 .opt-item { justify-content: space-between; }
 .opt-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.opt-item.on { color: var(--accent); background: var(--accent-soft); font-weight: 500; }
-.opt-item.on::after { content: '✓'; margin-left: var(--space-3); }
+.opt-item.on { color: var(--text-brand); background: var(--accent-soft); font-weight: 500; }
+.opt-check { flex-shrink: 0; margin-left: var(--space-3); }
 </style>

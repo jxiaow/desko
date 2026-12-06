@@ -84,13 +84,13 @@ onBeforeUnmount(() => {
 .web-drawer-nav { display:flex; flex-direction:column; gap:22px; }
 .web-drawer-group h3 { margin:0 0 9px; padding-left:3px; color:var(--text-muted); font-size:var(--text-sm); font-weight:400; }
 .web-drawer-list { display:flex; flex-direction:column; gap:2px; padding:6px; border-radius:12px; background:var(--bg-surface); }
-.web-drawer-item { display:flex; flex-shrink:0; align-items:center; gap:12px; min-height:64px; padding:9px 12px; border-radius:var(--radius-ib); color:var(--text); font-size:var(--text-base); font-weight:400; text-decoration:none; transition:background-color var(--transition), color var(--transition); }
+.web-drawer-item { display:flex; flex-shrink:0; align-items:center; gap:12px; min-height:64px; padding:9px 12px; border-radius:var(--radius-ib); color:var(--text); font-size:var(--text-base); font-weight:var(--weight-medium); text-decoration:none; transition:background-color var(--transition), color var(--transition); }
 .web-drawer-item > svg { flex-shrink:0; color:var(--text-muted); }
 .web-drawer-item:hover { background:var(--hover); }
 .web-drawer-item.active { background:var(--hover-chrome); font-weight:500; }
 .web-drawer-item.active > svg { color:var(--accent); }
 .web-drawer-copy { display:flex; flex:1; min-width:0; flex-direction:column; gap:3px; }
-.web-drawer-description { color:var(--text-muted); font-size:var(--text-sm); font-weight:400; }
+.web-drawer-description { color:var(--text-muted); font-size:var(--text-xs); font-weight:400; }
 .web-drawer-current { margin-left:auto; }
 .web-drawer-settings { width:100%; min-height:60px; margin-top:22px; border:0; border-radius:12px; background:var(--bg-surface); text-align:left; cursor:pointer; padding-inline:18px; }
 .web-drawer-device { margin-left:auto; color:var(--text-muted); font-size:var(--text-xs); }
@@ -99,7 +99,7 @@ onBeforeUnmount(() => {
 .web-drawer-logout { display: none; }
 @media (max-width: 760px) {
   .web-module-drawer { right: auto; width: min(250px, calc(100vw - 40px)); }
-  .web-module-drawer::backdrop { background: rgb(0 0 0 / 50%); }
+  .web-module-drawer::backdrop { background: var(--overlay); }
   .web-drawer-panel { background: var(--shell-bg); border-right: 1px solid var(--border); }
   .web-drawer-header { padding-right: 12px; }
   .web-drawer-body { padding-right: 12px; }

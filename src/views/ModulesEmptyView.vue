@@ -42,7 +42,7 @@ const enterWorkspace = () => {
 
 <template>
   <div v-if="webRuntime" class="content-inner">
-    <div class="empty-state">
+    <div class="empty-state module-empty-state">
       <div class="empty-icon">
         <AppIcon name="gear" :size="24" />
       </div>
@@ -105,8 +105,8 @@ const enterWorkspace = () => {
 .onb-head { text-align: center; }
 
 .onb-title {
-  font-size: 19px;
-  font-weight: 600;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
   letter-spacing: -0.02em;
   line-height: 1.35;
   color: var(--text);
@@ -134,22 +134,21 @@ const enterWorkspace = () => {
   justify-content: space-between;
   gap: 8px;
   border: 1px solid var(--border-card);
-  border-radius: 10px;
-  background: transparent;
-  opacity: .62;
-  color: var(--text);
+  border-radius: var(--radius-lg);
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--transition), background-color var(--transition);
+  transition: border-color var(--transition), background-color var(--transition), color var(--transition);
 }
 
-.module-tile:hover { border-color: var(--border-card-hover); }
+.module-tile:hover { border-color: var(--border-card-hover); background: var(--hover-bg); }
 
 .module-tile.is-on {
   border-color: var(--accent-border);
   box-shadow: var(--rim);
-  opacity: 1;
+  color: var(--text);
   background: var(--surface);
 }
 
@@ -186,7 +185,7 @@ const enterWorkspace = () => {
   justify-content: center;
   border: 1.5px solid var(--border-hi);
   border-radius: 50%;
-  color: var(--btn-primary-text);
+  color: var(--accent-on);
   transition: border-color var(--transition), background-color var(--transition);
 }
 
@@ -230,7 +229,7 @@ const enterWorkspace = () => {
   color: var(--text-muted);
 }
 
-.onb-cta { flex-shrink: 0; height: 34px; padding-inline: 20px; font-size: 13px; }
+.onb-cta { flex-shrink: 0; height: 36px; padding-inline: 20px; border-radius: var(--radius-md); font-size: var(--text-sm); }
 .onb-count strong { color: var(--text); }
 
 @media (max-height: 640px) {

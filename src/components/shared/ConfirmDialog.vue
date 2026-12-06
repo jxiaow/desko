@@ -26,7 +26,7 @@ const { trapFocus } = useDialogFocus(panel, { when: () => props.dialog.show, ini
     <div ref="panel" class="dialog confirm-dialog" role="dialog" aria-modal="true" :aria-label="dialog.title" tabindex="-1" @keydown.tab="trapFocus">
       <div class="dialog-header">
         <h3>{{ dialog.title }}</h3>
-        <button  class="dialog-close" @click="emit('cancel')" title="关闭">
+        <button class="dialog-close" type="button" @click="emit('cancel')" title="关闭" aria-label="关闭">
           <AppIcon name="x" :size="16" />
         </button>
       </div>
@@ -34,8 +34,8 @@ const { trapFocus } = useDialogFocus(panel, { when: () => props.dialog.show, ini
         <p>{{ dialog.message }}</p>
       </div>
       <div class="dialog-footer">
-        <button class="btn-secondary" @click="emit('cancel')">取消</button>
-        <button class="btn-danger" @click="emit('confirm')">{{ dialog.actionLabel || '确定' }}</button>
+        <button class="btn-secondary" type="button" @click="emit('cancel')">取消</button>
+        <button class="btn-danger" type="button" @click="emit('confirm')">{{ dialog.actionLabel || '确定' }}</button>
       </div>
     </div>
     </div>

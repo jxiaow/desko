@@ -6,15 +6,72 @@
 @media (max-width: 760px) {
   .app-root.web-runtime {
     --page-gutter: 16px;
-    --dock-clearance: calc(96px + env(safe-area-inset-bottom));
+    --dock-clearance: calc(76px + env(safe-area-inset-bottom));
+  }
+  .app-root.web-runtime.codex-layout {
+    --sidebar-rail-w: 0px;
+    --workspace-toolbar-height: 40px;
+    --workspace-button-height: 40px;
+    --workspace-directory-offset: 0px;
+    --workspace-window-space: 0px;
+    --workspace-content-padding: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
   }
   .app-root.web-runtime .app-layout { flex-direction: column; }
   .app-root.web-runtime .main-area { height: auto; min-height: 0; }
   .app-root.web-runtime .app-layout > .sidebar { display: none; }
   .app-root.web-runtime .web-modules-toggle { display: flex; flex-shrink: 0; }
-  .app-root.web-runtime .titlebar { height: 52px; padding-top: env(safe-area-inset-top); box-sizing: content-box; }
+  .app-root.web-runtime.codex-layout .titlebar { display: none; }
+  .app-root.web-runtime:not(.codex-layout) .titlebar { height: 52px; padding-top: env(safe-area-inset-top); box-sizing: content-box; }
   .app-root.web-runtime .titlebar-btn { min-width: 44px; min-height: 44px; }
   .app-root.web-runtime .titlebar-crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* 顶栏与工具栏：保持 >= 40px 触控高度与 16px 输入字号防 iOS 自动缩放 */
+  .app-root.web-runtime .workspace-main > .workspace-head:has(.workspace-page-identity) {
+    display: flex;
+    padding-block: max(12px, env(safe-area-inset-top)) 10px;
+  }
+  .app-root.web-runtime .workspace-page-identity {
+    display: flex;
+    flex: 0 0 100%;
+    align-items: center;
+    margin: 0;
+    min-height: 28px;
+  }
+  .app-root.web-runtime .workspace-page-title { font-size: var(--text-xl); font-weight: 700; }
+  .app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs) > .workspace-page-identity {
+    flex: 0 0 auto;
+  }
+  .app-root.web-runtime #workspace-page-toolbar > .cx-header-tabs {
+    flex: 0 0 auto;
+    align-self: center;
+    margin: 0 0 0 auto;
+  }
+  .app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs) > .cx-band-controls:has(.page-actions) {
+    flex: 1 1 100%;
+    margin: 0;
+    min-width: 0;
+    min-height: 40px;
+    height: auto;
+  }
+  .app-root.web-runtime #workspace-page-toolbar :is(.page-bar, .cx-band-controls) {
+    height: auto;
+    min-height: 40px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .app-root.web-runtime #workspace-page-toolbar .search-box {
+    flex: 1 1 150px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: 40px;
+    border-radius: var(--radius-md);
+  }
+  .app-root.web-runtime #workspace-page-toolbar :is(.bar-btn, .btn-primary, .btn-secondary) {
+    height: 40px;
+    min-height: 40px;
+    border-radius: var(--radius-md);
+  }
   .app-root.web-runtime .page-bar { gap: 6px; min-height: 64px; padding-block: 12px; }
   .app-root.web-runtime .page-bar .bar-btn { min-width: 40px; height: 40px; }
   .app-root.web-runtime .page-bar .btn-primary { min-height: 40px; }
@@ -30,6 +87,29 @@
   .app-root.web-runtime .composer .act { min-height: 44px; }
   .app-root.web-runtime .dialog-approval .action-btn { min-height: 44px; }
   .app-root.web-runtime .grid-card { min-width: 0; }
+
+  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls > .acc-search-box { min-width: 0; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls:has(.acc-search-box) > .page-actions { display: contents; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action { width: auto; padding-inline: 11px; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action .cx-action-label { display: inline; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action > svg { display: none; }
+  .app-root.web-runtime #workspace-mobile-tools { margin-inline-start: auto; pointer-events: auto; }
+  .app-root.web-runtime #workspace-mobile-tools:empty { display: none; }
+
+  .app-root.web-runtime .workspace-directory {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(304px, calc(100% - 36px));
+    z-index: 60;
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-pop);
+  }
+  .app-root.web-runtime .workspace-directory-actions .ib,
+  .app-root.web-runtime #workspace-directory .directory-link { min-height: 44px; }
+  .app-root.web-runtime .workspace-directory-actions .ib { width: 44px; }
+  .app-root.web-runtime #workspace-directory-content { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .app-root.web-runtime .workspace-main .content-inner { padding-block: 12px 24px; }
+  .app-root.web-runtime .workspace-surface { border-radius: 0; border: 0; }
 
   /* 卡片操作独占一行，避免依赖 hover 或盖住标题与正文。 */
   .app-root.web-runtime .memo:not(.editing) { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 14px 16px 6px; }
@@ -71,6 +151,9 @@
     opacity: 1;
     pointer-events: auto;
     background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 0;
     box-shadow: none;
     padding: 0;
   }
@@ -86,110 +169,22 @@
     padding: 8px;
     flex-wrap: wrap;
     justify-content: center;
-    border-radius: 14px;
+    border-radius: var(--radius-xl);
   }
   .app-root.web-runtime .batch-dock .dock-btn { min-height: 40px; }
   .app-root.web-runtime .archive-bar { height: auto; flex-wrap: wrap; padding-block: 10px; }
   .app-root.web-runtime .archive-bar .ab-sub { display: none; }
   .app-root.web-runtime .fs-head,
   .app-root.web-runtime .fs-scroll { padding-inline: 14px; }
-  /* 网页版纸面自带 16px 内衬，书写列补同一档，两态行长才一致 */
   .app-root.web-runtime .fs-doc { padding: 16px; }
   .app-root.web-runtime .fs-col { padding-inline: 16px; }
-  /* 首栏右侧的阅读态动作与退出钮一起抬到触摸档 */
   .app-root.web-runtime .fs-head .fs-exit,
   .app-root.web-runtime .fs-head .bar-btn { min-height: 40px; }
   .app-root.web-runtime .fs-foot { padding: 8px 12px; height: auto; min-height: 54px; flex-wrap: wrap; }
   .app-root.web-runtime .fs-foot .eb { min-height: 40px; }
   .app-root.web-runtime .lock-stack { max-width: calc(100vw - 40px); }
   .app-root.web-runtime .unlock-error { white-space: normal; text-align: center; }
-}
 
-@media (max-width: 760px) {
-  .app-root.web-runtime.codex-layout {
-    --sidebar-rail-w: 0px;
-    --workspace-toolbar-height: 32px;
-    --workspace-button-height: 32px;
-    --workspace-directory-offset: 0px;
-    --workspace-window-space: 0px;
-    --workspace-content-padding: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
-  }
-  .app-root.web-runtime #workspace-page-toolbar :is(.page-bar, .cx-band-controls) {
-    height: auto;
-    min-height: 32px;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .app-root.web-runtime #workspace-page-toolbar .search-box {
-    flex: 1 1 150px;
-    width: auto;
-    min-width: 0;
-    max-width: none;
-    height: 32px;
-    border-radius: 8px;
-  }
-  .app-root.web-runtime #workspace-page-toolbar .search-box input { font-size: 13px; }
-  .app-root.web-runtime #workspace-page-toolbar :is(.bar-btn, .btn-primary, .btn-secondary) {
-    height: 32px;
-    min-height: 32px;
-    border-radius: 8px;
-  }
-  .app-root.web-runtime .workspace-directory {
-    position: absolute;
-    inset: var(--workspace-toolbar-height) 0 0 auto;
-    width: min(304px, calc(100% - 36px));
-    z-index: 60;
-    border-left: 1px solid var(--border);
-    box-shadow: var(--shadow-pop);
-  }
-  .app-root.web-runtime .workspace-directory-actions .ib,
-  .app-root.web-runtime #workspace-directory .directory-link { min-height: 44px; }
-  .app-root.web-runtime .workspace-directory-actions .ib { width: 44px; }
-  .app-root.web-runtime #workspace-directory-content { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-  .app-root.web-runtime .workspace-main .content-inner { padding-block: 12px 24px; }
-}
-
-@media (max-width: 760px) {
-  .app-root.web-runtime.codex-layout {
-    --dock-clearance: calc(76px + env(safe-area-inset-bottom));
-  }
-  .app-root.web-runtime.codex-layout .titlebar { display: none; }
-  .app-root.web-runtime .workspace-main > .workspace-head:has(.workspace-page-identity) {
-    display: flex;
-    padding-block: max(12px, env(safe-area-inset-top)) 10px;
-  }
-  .app-root.web-runtime .workspace-page-identity {
-    display: flex;
-    flex: 0 0 100%;
-    align-items: center;
-    margin: 0;
-    min-height: 28px;
-  }
-  .app-root.web-runtime .workspace-page-title { font-size: 17px; font-weight: 700; }
-  .app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs) > .workspace-page-identity {
-    flex: 0 0 auto;
-  }
-  .app-root.web-runtime #workspace-page-toolbar > .cx-header-tabs {
-    flex: 0 0 auto;
-    align-self: center;
-    margin: 0 0 0 auto;
-  }
-  .app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs) > .cx-band-controls:has(.page-actions) {
-    flex: 1 1 100%;
-    margin: 0;
-    min-width: 0;
-    min-height: 32px;
-    height: auto;
-  }
-  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls > .acc-search-box { min-width: 0; }
-  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls:has(.acc-search-box) > .page-actions { display: contents; }
-  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action { width: auto; padding-inline: 11px; }
-  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action .cx-action-label { display: inline; }
-  .app-root.web-runtime #workspace-page-toolbar .cx-compact-action > svg { display: none; }
-  .app-root.web-runtime #workspace-mobile-tools { margin-inline-start: auto; pointer-events: auto; }
-  .app-root.web-runtime #workspace-mobile-tools:empty { display: none; }
-  .app-root.web-runtime .workspace-directory { inset-block-start: 0; }
-  .app-root.web-runtime .workspace-surface { border-radius: 0; border: 0; }
   .app-root.web-runtime:has(.notes-has-detail, .entries-has-detail, .sess-browser.has-detail, .usg-model-detail, .workspace-surface > .fs, .web-settings) .web-tabbar,
   .app-root.web-runtime:has(.notes-has-detail, .entries-has-detail, .sess-browser.has-detail, .usg-model-detail, .workspace-surface > .fs) .titlebar-outer,
   .app-root.web-runtime .workspace-main:has(.notes-has-detail, .entries-has-detail, .sess-browser.has-detail, .usg-model-detail) > .workspace-head,
@@ -248,7 +243,7 @@
   .app-root.web-runtime .usg-drill-nav > button { justify-self: start; padding-inline: 0; }
   .app-root.web-runtime .usg-drill-back-mobile { display: inline; }
   .app-root.web-runtime .usg-drill-back-desktop { display: none; }
-  .app-root.web-runtime .fs-inline .fs-foot { min-height: 36px; height: 36px; padding-block: 0; }
+  .app-root.web-runtime .fs-inline .fs-foot { min-height: 40px; height: auto; padding-block: 4px; }
   body:has(.app-root.web-runtime) .dialog-overlay > :is(.dialog, .settings-dialog, .modal:not(.popover)) {
     width: 100%;
     height: 100%;
@@ -261,9 +256,14 @@
   body:has(.app-root.web-runtime) :is(.dialog, .modal:not(.popover)) :is(.form-row, .manual-fields, .target-fields, .policy-fields, .form-identity) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .app-root.web-runtime button { white-space: nowrap; flex-shrink: 0; }
   .app-root.web-runtime .cx-band-controls .session-search-group { flex: 1; min-width: 0; }
-  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls .session-search-box { flex: 1; min-width: 0; width: auto; }
+  .app-root.web-runtime #workspace-page-toolbar .cx-band-controls .session-search-box {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    height: 40px;
+  }
   .app-root.web-runtime .workspace-main :is(.stream, .content-inner:not(.entries-split), .fs-scroll) { scrollbar-width: auto; scrollbar-gutter: stable; }
   .app-root.web-runtime .workspace-main :is(.stream, .content-inner, .fs-scroll)::-webkit-scrollbar { display: initial; }
 }

@@ -637,7 +637,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 :global(.workspace-main:has(.lan-stage-actions) .workspace-head) { padding-inline: 18px; }
 .lan-stage-actions, .stage-actions-right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .lan-stage-actions { flex: 1 1 auto; justify-content: space-between; pointer-events: auto; }
-.lan-stage-actions .stage-title { margin: 0; font: 600 13.5px var(--font-ui); }
+.lan-stage-actions .stage-title { margin: 0; font: 600 var(--text-base) var(--font-ui); }
 .stage-actions-right { margin-inline-start: auto; }
 .lan-stage-actions button, .lan-page :is(button, .mget, .chip) { white-space: nowrap; }
 .lan-page :is(h2, p) { margin: 0; }
@@ -666,7 +666,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .connection-address .status-dot { color: var(--ok); }
 .head-actions { flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
 .status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.chat-head .bar-btn, .qr-close { height: 22px; min-height: 22px; padding-inline: 7px; font-size: 12px; }
+.chat-head .bar-btn, .qr-close { height: 24px; min-height: 24px; padding-inline: 8px; font-size: var(--text-xs); }
 .service-toggle.ghost-danger:enabled { color: var(--danger); }
 .qr-btn[aria-expanded="true"] { color: var(--accent); }
 .banner-url, .qr-content .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -707,18 +707,18 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .qr-close { align-self: start; }
 .connection-panel .copy-confirmed, .lan-page .copy-confirmed { color: var(--ok); }
 
-.seg { display: inline-flex; flex: none; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--seg-bg); }
+.seg { display: inline-flex; flex: none; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--seg-bg); }
 .seg button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 22px;
-  padding: 0 9px;
+  min-height: 24px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font: 500 11.5px var(--font-ui);
+  font: 500 var(--text-xs) var(--font-ui);
   cursor: pointer;
 }
 .seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); box-shadow: var(--rim); }
@@ -727,18 +727,19 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 176px;
+  width: 184px;
   min-width: 0;
-  height: 26px;
+  height: var(--workspace-button-height, 28px);
   padding-inline: 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--input-bg);
   color: var(--text-secondary);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.history-search:focus-within { border-color: var(--accent); }
+.history-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .history-search button { display: grid; place-items: center; flex: none; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
-.history-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: 11.5px var(--font-ui); }
+.history-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: var(--text-xs) var(--font-ui); }
 .activity-panel { grid-row: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-top: 10px; }
 .stream { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; overscroll-behavior: contain; padding: 4px 18px 14px; scrollbar-gutter: stable; }
 .stream-empty, .lan-load-error {
@@ -763,22 +764,22 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 }
 .msg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .payload { min-width: 0; }
-.mic { padding: 0 7px; border-radius: 6px; background: var(--chip-bg); color: var(--text-secondary); font: 500 11px/20px var(--font-ui); }
-.msg[data-dir="peer"] .mic { background: var(--accent-soft); color: var(--accent); }
-.mmeta { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 2px; color: var(--text-muted); font-size: 11px; }
+.mic { padding: 0 7px; border-radius: var(--radius-xs); background: var(--chip-bg); color: var(--text-secondary); font: 500 var(--text-xs)/20px var(--font-ui); }
+.msg[data-dir="peer"] .mic { background: var(--accent-soft); color: var(--text-brand); }
+.mmeta { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 2px; color: var(--text-muted); font-size: var(--text-xs); }
 .mmeta > :is(.record-detail, time)::before { content: "·"; margin-inline-end: 6px; }
 .record-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-actions { display: flex; align-items: center; gap: 4px; }
 .mact, .mget, .mopen {
   display: inline-flex;
   align-items: center;
-  min-height: 22px;
-  padding: 0 7px;
+  min-height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font: 11.5px var(--font-ui);
+  font: var(--text-xs) var(--font-ui);
   text-decoration: none;
   cursor: pointer;
 }
@@ -789,7 +790,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .mtext.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .mmore { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .mname { display: block; color: var(--text); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msize { font-size: 11px; white-space: nowrap; }
+.msize { font-size: var(--text-xs); white-space: nowrap; }
 .transfer-progress { position: sticky; z-index: 1; top: 4px; display: grid; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
 .transfer-progress .bar { appearance: none; width: 100%; height: 3px; border: 0; border-radius: 3px; overflow: hidden; background: var(--track-bg); color: var(--accent); }
 .transfer-progress .bar::-webkit-progress-bar { background: var(--track-bg); }
@@ -806,8 +807,8 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .start-guide { grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); background: var(--head-bg); color: var(--text-secondary); font-size: 12px; }
 .start-guide .status-dot { color: var(--text-muted); }
 .start-guide p { flex: 1 1 200px; }
-.lan-page .transfer-composer { display: grid; min-width: 0; padding: 10px 12px; gap: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-.transfer-composer:focus-within { border-color: var(--accent); }
+.lan-page .transfer-composer { display: grid; min-width: 0; padding: 10px 12px; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
+.transfer-composer:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .lan-page .transfer-text-input {
   width: 100%;
   min-height: 68px;
@@ -833,27 +834,27 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 26px;
+  min-height: var(--workspace-button-height, 28px);
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-secondary);
-  font: 500 11.5px var(--font-ui);
+  font: 500 var(--text-xs) var(--font-ui);
   cursor: pointer;
 }
 .lan-page .transfer-button:hover:enabled { border-color: var(--border-hi); color: var(--text); }
 .lan-page .transfer-button:disabled { opacity: .65; }
 .lan-page .transfer-primary { padding-inline: 14px; border-color: transparent; background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600; }
-.lan-page .transfer-primary:hover:enabled { color: var(--btn-primary-text); filter: brightness(1.08); }
-.text-hint { margin-inline-start: auto; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
+.lan-page .transfer-primary:hover:enabled { color: var(--btn-primary-text); background: var(--bg-workspace-primary-hover); }
+.text-hint { margin-inline-start: auto; color: var(--text-secondary); font-size: var(--text-xs); white-space: nowrap; }
 .text-hint.err { color: var(--danger); }
 
 .lan-load-error { display: grid; justify-items: center; gap: 8px; }
 .lan-loading-state, .loading-chat { flex: 1 1 auto; min-height: 0; display: flex; }
 .loading-chat { flex-direction: column; padding-inline: 18px; }
 .loading-head { flex: none; display: flex; align-items: center; gap: 10px; height: 45px; border-bottom: 1px solid var(--border); }
-.loading-head span, .loading-stream span { display: block; height: 12px; border-radius: 6px; background: var(--fill); }
+.loading-head span, .loading-stream span { display: block; height: 12px; border-radius: 6px; background: var(--fill); animation: skeleton-pulse 1.5s ease-in-out infinite; }
 .loading-head span:nth-child(1) { width: 44px; }
 .loading-head span:nth-child(2) { width: 62px; }
 .loading-head span:nth-child(3) { width: 132px; }
@@ -861,7 +862,8 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .loading-stream span:nth-child(1) { width: 62%; }
 .loading-stream span:nth-child(2) { width: 48%; }
 .loading-stream span:nth-child(3) { width: 70%; }
-.loading-composer { flex: none; height: 118px; margin-block: 14px; border-radius: 10px; background: var(--fill); }
+.loading-composer { flex: none; height: 118px; margin-block: 14px; border-radius: var(--radius-lg); background: var(--fill); animation: skeleton-pulse 1.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .loading-head span, .loading-stream span, .loading-composer { animation: none; } }
 .drop-zone { position: fixed; z-index: 800; inset: 8px; display: grid; place-items: center; border: 1.5px dashed var(--accent); border-radius: 12px; background: linear-gradient(180deg, var(--accent-soft), transparent); pointer-events: none; }
 .drop-zone b { padding: 16px 24px; border-radius: 10px; background: var(--surface); color: var(--text); font-size: var(--text-lg); font-weight: 500; overflow-wrap: anywhere; }
 

@@ -146,16 +146,16 @@ useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 <style scoped>
 .entry-detail { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .entry-detail:focus { outline: none; }
-.detail-body { display: flex; flex-direction: column; gap: 14px; padding: 20px 26px; flex: 1; min-height: 0; overflow-y: auto; }
-.detail-body > * { flex-shrink: 0; }
+.detail-body { display: flex; flex-direction: column; gap: 16px; padding: 22px 28px; flex: 1; min-height: 0; overflow-y: auto; }
+.detail-body > * { flex-shrink: 0; width: 100%; max-width: 780px; }
 .entry-detail-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
-.entry-detail-head .brand-tile { width: 42px; height: 42px; font-size: 15px; }
+.entry-detail-head .brand-tile { width: 42px; height: 42px; font-size: var(--text-lg); }
 .entry-detail-head-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .entry-detail-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.5; }
 .detail-meta { margin-top: 2px; font-size: 12px; color: var(--text-3); }
 .detail-actions { display: flex; flex: none; gap: 4px; align-items: center; white-space: nowrap; }
 .entry-detail-head .detail-actions { gap: 6px; }
-.entry-detail-head .btn-secondary { background: var(--surface); border: 1px solid var(--border); font-size: 12px; height: 26px; min-height: 26px; padding-inline: 10px; }
+.entry-detail-head .btn-secondary { background: var(--surface); border: 1px solid var(--border); font-size: var(--text-xs); height: var(--workspace-button-height, 28px); min-height: var(--workspace-button-height, 28px); padding-inline: 10px; border-radius: var(--radius-sm); }
 .entry-detail-head .entry-more { padding-inline: 8px; }
 .entry-more-mobile { display: none; }
 .detail-fields { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--rim); }
@@ -174,8 +174,8 @@ useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 .detail-fields .detail-link { white-space: normal; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .detail-link:hover { text-decoration: underline; }
 .detail-fields .mini {
-  min-height: 22px; height: 22px; padding-inline: 10px; border-radius: 6px; white-space: nowrap;
-  background: var(--surface); border: 1px solid var(--border); font-size: 12px;
+  min-height: 24px; height: 24px; padding-inline: 10px; border-radius: var(--radius-sm); white-space: nowrap;
+  background: var(--surface); border: 1px solid var(--border); font-size: var(--text-xs);
 }
 .detail-fields .mini:hover { border-color: var(--border-hi); }
 .detail-fields .eye-button { padding-inline: 6px; }
@@ -187,7 +187,7 @@ useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 .detail-path-row, .detail-path-empty { border-top: 1px solid var(--border); }
 .detail-path-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; overflow-wrap: anywhere; }
 .detail-path-label { font-size: 13px; font-weight: 500; }
-.detail-path-value { font: 11px var(--font-mono); color: var(--text-3); }
+.detail-path-value { font: var(--text-xs) var(--font-mono); color: var(--text-3); }
 .detail-path-empty { margin: 0; padding: 12px 14px; font-size: 12px; color: var(--text-muted); }
 .detail-notes { padding: 2px 4px; color: var(--text-secondary); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail-notes span { color: var(--text-3); margin-inline-end: 6px; }

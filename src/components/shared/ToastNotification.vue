@@ -10,7 +10,7 @@ defineProps<{
 
 <template>
   <Transition name="toast">
-    <div v-if="toast.show" class="toast" :class="toast.type">
+    <div v-if="toast.show" class="toast" :class="toast.type" role="status" aria-live="polite">
       <div class="toast-badge">
         <AppIcon class="toast-icon" :name="ICONS[toast.type]" :size="12" />
       </div>
@@ -25,16 +25,30 @@ defineProps<{
   right: 16px;
   bottom: 16px;
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   max-width: min(400px, calc(100vw - 32px));
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: var(--text-1);
-  color: var(--stage-bg);
-  font-size: 12px;
-  font-weight: 500;
+  padding: 9px 14px 9px 10px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hi);
+  background: var(--toast-bg);
+  color: var(--toast-fg);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   z-index: 2000;
+}
+.toast.success .toast-badge {
+  color: var(--toast-ok);
+  background: color-mix(in srgb, var(--toast-ok) 14%, transparent);
+}
+.toast.error .toast-badge {
+  color: var(--toast-err);
+  background: color-mix(in srgb, var(--toast-err) 14%, transparent);
+}
+.toast.info .toast-badge {
+  color: var(--toast-info);
+  background: color-mix(in srgb, var(--toast-info) 14%, transparent);
 }
 @media (max-width: 760px) {
   .web-runtime:has(.web-tabbar) .toast {
@@ -44,8 +58,9 @@ defineProps<{
 .toast-badge {
   display: grid;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
   place-items: center;
 }
 

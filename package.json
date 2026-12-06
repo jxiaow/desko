@@ -1,6 +1,6 @@
 {
   "name": "desko",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
@@ -16,6 +16,8 @@
     "test": "vitest",
     "test:run": "vitest run",
     "check:codex-protocol": "node scripts/codex-protocol-check.mjs",
+    "check:themes": "node scripts/check-theme-coverage.mjs",
+    "check:zindex": "node scripts/check-zindex-stack.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui"
   },

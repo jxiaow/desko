@@ -173,7 +173,8 @@ onUnmounted(() => {
       </button>
       <button
         v-if="!isLocked && webRuntime"
-        class="titlebar-btn tb-util web-modules-toggle"
+        class="titlebar-btn web-modules-toggle"
+        type="button"
         title="打开模块导航"
         aria-label="打开模块导航"
         aria-haspopup="dialog"
@@ -187,7 +188,7 @@ onUnmounted(() => {
 
     <div ref="windowControls" class="titlebar-buttons">
       <div id="workspace-fixed-tools" class="titlebar-fixed-tools"></div>
-      <button v-if="!isLocked && !webRuntime && webStatus?.running" class="web-running" :title="webStatusTitle" :aria-label="webStatusTitle" @click="openWebSettings">
+      <button v-if="!isLocked && !webRuntime && webStatus?.running" class="web-running" type="button" :title="webStatusTitle" :aria-label="webStatusTitle" @click="openWebSettings">
         <span class="web-running-dot" aria-hidden="true"></span>Web :{{ webStatus.port }}
       </button>
       <BackupBadge v-if="!isLocked && !webRuntime" v-show="!sidebarHidden" />
@@ -195,12 +196,12 @@ onUnmounted(() => {
       <button v-if="!isLocked && (webRuntime || sidebarHidden)" class="titlebar-btn titlebar-lock" type="button" @click="emit('lock')" :title="webRuntime ? '退出浏览器访问' : '锁定'" :aria-label="webRuntime ? '退出浏览器访问' : '锁定'">
         <AppIcon name="lock" :size="14" />
       </button>
-      <button v-if="!webRuntime" class="titlebar-btn window-control" @click="minimize" title="最小化">
+      <button v-if="!webRuntime" class="titlebar-btn window-control" type="button" @click="minimize" title="最小化" aria-label="最小化">
         <svg width="14" height="14" viewBox="0 0 12 12">
           <rect x="2" y="5.5" width="8" height="1" fill="currentColor"/>
         </svg>
       </button>
-      <button v-if="!webRuntime" class="titlebar-btn window-control" @click="toggleMaximize" :title="isMaximized ? '还原' : '最大化'">
+      <button v-if="!webRuntime" class="titlebar-btn window-control" type="button" @click="toggleMaximize" :title="isMaximized ? '还原' : '最大化'" :aria-label="isMaximized ? '还原' : '最大化'">
         <svg v-if="!isMaximized" width="14" height="14" viewBox="0 0 12 12">
           <rect x="2" y="2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1"/>
         </svg>
@@ -209,7 +210,7 @@ onUnmounted(() => {
           <rect x="2" y="4.2" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1"/>
         </svg>
       </button>
-      <button v-if="!webRuntime" class="titlebar-btn window-control titlebar-btn-close" :class="{ 'titlebar-btn-close-rounded': !isMaximized }" @click="close" title="关闭">
+      <button v-if="!webRuntime" class="titlebar-btn window-control titlebar-btn-close" :class="{ 'titlebar-btn-close-rounded': !isMaximized }" type="button" @click="close" title="关闭" aria-label="关闭">
         <!-- 窗口图标共用 14px 画布与同一档笔画。 -->
         <svg width="14" height="14" viewBox="0 0 12 12">
           <path d="M2 2 10 10M10 2 2 10" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
@@ -220,8 +221,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.web-mobile-header { display: none; }
-.titlebar-wordmark { display: none; }
 .titlebar.titlebar-outer {
   height: 38px;
   flex: 0 0 38px;
@@ -229,19 +228,29 @@ onUnmounted(() => {
   border-bottom: none;
   background: transparent;
 }
-.titlebar-brandcell { width: var(--sidebar-rail-w, 56px); flex: 0 0 var(--sidebar-rail-w, 56px); align-self: stretch; display: flex; align-items: center; justify-content: center; z-index: 2; }
-.titlebar-page { display: contents; }
+.titlebar-brandcell {
+  width: auto;
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 0 0 10px;
+  z-index: 2;
+  pointer-events: none;
+}
+.titlebar-brandcell.locked-brand { padding-left: 18px; }
 .titlebar-outer .sidebar-toggle {
   position: relative;
   z-index: 2;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -273,11 +282,36 @@ onUnmounted(() => {
 .app-root.web-runtime .titlebar-outer .titlebar-lock::after {
   display: none;
 }
-.titlebar-outer .titlebar-page { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding-left: 0; z-index: 1; pointer-events: none; }
-.titlebar-app { width: 30px; height: 30px; padding: 5px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.titlebar-outer .titlebar-page { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding-left: 4px; z-index: 1; pointer-events: none; }
+.titlebar-app,
+.app-root:not(.web-runtime) .locked-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.titlebar-app {
+  width: auto;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 140ms var(--ease-out, ease);
+}
 .titlebar-app:hover, .titlebar-app[aria-expanded="true"] { background: var(--hover-bg); }
+.titlebar-wordmark {
+  display: block;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 20px;
+}
+.locked-brand .titlebar-wordmark { letter-spacing: -0.01em; }
 .app-menu-title { padding: 8px 12px 6px; color: var(--text-muted); font-size: var(--text-xs); font-weight: 600; }
-.web-running { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; margin-right: 4px; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text-secondary); background: var(--chip-bg); font: inherit; font-size: 11px; cursor: pointer; }
+.web-running { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; margin-right: 4px; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text-secondary); background: var(--chip-bg); font: inherit; font-size: var(--text-xs); cursor: pointer; transition: border-color 140ms var(--ease-out, ease), color 140ms var(--ease-out, ease); }
+.web-running:hover { border-color: var(--border-hi); color: var(--text); }
 .web-running-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .titlebar {
   background: transparent;
@@ -370,34 +404,5 @@ onUnmounted(() => {
   .titlebar-outer .sidebar-toggle { display: none; }
 }
 
-.app-root .titlebar-brandcell {
-  width: auto;
-  flex: 0 0 auto;
-  justify-content: flex-start;
-  padding: 0 0 0 10px;
-  pointer-events: none;
-}
-.app-root .titlebar-app,
-.app-root:not(.web-runtime) .locked-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.app-root .titlebar-app {
-  width: auto;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  pointer-events: auto;
-}
-.app-root .titlebar-brandcell.locked-brand { padding-left: 18px; }
-.app-root .titlebar-wordmark {
-  display: block;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 20px;
-}
-.locked-brand .titlebar-wordmark { letter-spacing: -0.01em; }
-.app-root.sidebar-hidden.web-runtime .titlebar-brandcell { width: auto; flex: 0 0 auto; padding: 0 12px; }
+.app-root.sidebar-hidden.web-runtime .titlebar-brandcell { padding: 0 12px; }
 </style>

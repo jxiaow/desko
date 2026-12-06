@@ -123,7 +123,7 @@ useEscapeClose(close)
 </template>
 
 <style scoped>
-.note-lock-dialog { width: min(380px, calc(100vw - 32px)); background: var(--stage-bg); border-color: var(--border-hi); border-radius: 12px; }
+.note-lock-dialog { width: min(380px, calc(100vw - 32px)); background: var(--stage-bg); border-color: var(--border-hi); border-radius: var(--radius-xl); }
 .note-lock-dialog.note-domain-unlock { width: min(440px, calc(100vw - 32px)); }
 .note-lock-dialog.note-domain-unlock input { height: 30px; min-height: 30px; font-size: 13px; }
 .note-lock-dialog .dialog-header {
@@ -133,6 +133,6 @@ useEscapeClose(close)
 .note-lock-dialog .dialog-body { padding: 18px 20px; }
 .lead { margin: 0 0 14px; font-size: 13px; color: var(--text-2); }
 .note-lock-dialog .dialog-footer { gap: 8px; padding: 12px 20px 16px; border: 0; background: transparent; }
-.note-lock-dialog .dialog-footer button { height: 30px; padding-inline: 14px; font-size: 12px; border-radius: 7px; }
+.note-lock-dialog .dialog-footer button { height: 30px; padding-inline: 14px; font-size: var(--text-xs); border-radius: var(--radius-sm); }
 .recovery-button { margin-inline-end: auto; }
 </style>

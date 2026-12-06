@@ -71,6 +71,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   flex-shrink: 0;
   position: relative;
   border-right: none;
+  transition: width 180ms var(--ease-out, ease), padding 180ms var(--ease-out, ease);
 }
 /* 桌面端侧栏：羽量级通透背景 */
 .app-root:not(.web-runtime) .sidebar {
@@ -94,10 +95,10 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   display: block;
   padding: 10px 8px 4px;
   color: var(--text-3);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   line-height: 16px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   text-transform: none;
   white-space: nowrap;
 }
@@ -108,13 +109,13 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   justify-content: flex-start;
   gap: 9px;
   width: 100%;
-  height: 30px;
-  flex: 0 0 30px;
+  height: 32px;
+  flex: 0 0 32px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color 140ms var(--ease-out, ease), color 140ms var(--ease-out, ease), box-shadow 140ms var(--ease-out, ease);
+  transition: background-color 140ms var(--ease-out, ease), color 140ms var(--ease-out, ease), box-shadow 140ms var(--ease-out, ease), transform 120ms var(--ease-out, ease);
 }
 .nav-item, .foot-item { position: relative; }
 .nav-item { text-decoration: none; font: inherit; }
@@ -132,7 +133,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
 .nav-count {
   flex: 0 0 auto;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 20px;
@@ -140,10 +141,10 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
 .nav-item:hover:not(.active), .foot-item:hover:not(.active) { background: var(--bg-hover, var(--hover-chrome)); color: var(--text); }
 /* 激活项：沉稳实体微岛，图标承接强调色 */
 :is(.nav-item, .foot-item).active {
-  background: var(--sidebar-active, #ffffff);
+  background: var(--sidebar-active);
   color: var(--text);
-  box-shadow: var(--sidebar-active-shadow, 0 1px 3px rgba(15, 23, 42, 0.065), 0 0 0 1px rgba(15, 23, 42, 0.04));
-  border-radius: 7px;
+  box-shadow: var(--sidebar-active-shadow);
+  border-radius: var(--radius-md);
 }
 :is(.nav-item, .foot-item).active :is(.nav-text, .foot-text) { font-weight: 500; color: var(--text); }
 :is(.nav-item, .foot-item).active::before {
@@ -163,7 +164,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   padding: 0;
 }
 :is(.nav-item, .foot-item).active :is(.nav-icon, .foot-icon) { color: var(--accent); }
-:is(.nav-item, .foot-item).active:hover { background: var(--sidebar-active, #ffffff); color: var(--text); }
+:is(.nav-item, .foot-item).active:hover { background: var(--sidebar-active); color: var(--text); }
 .nav-item:focus-visible, .foot-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: none; }
 .nav-icon, .foot-icon {
   display: flex;
@@ -185,8 +186,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
-
+  background: var(--ok, var(--success));
 }
 .sidebar-foot {
   display: flex;
@@ -198,7 +198,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
-.foot-shortcut { margin-inline-start: auto; color: var(--text-muted); font: inherit; font-size: 11px; }
+.foot-shortcut { margin-inline-start: auto; color: var(--text-3); font-family: var(--font-mono); font-size: var(--text-xs); }
 .foot-item { border: none; background: transparent; font: inherit; }
 .web-sidebar-logout { display: none; }
 

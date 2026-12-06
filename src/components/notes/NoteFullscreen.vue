@@ -31,6 +31,7 @@ const props = withDefaults(defineProps<{
   saveImage?: SaveImage
   inline?: boolean
   redesign?: boolean
+  externalActions?: boolean
   publishing?: boolean
   copied?: boolean
 }>(), {
@@ -212,7 +213,7 @@ function trapFocus(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section ref="surfaceRef" class="fs" :class="{ 'fs-inline': props.inline, 'fs-mobile': compactWeb, 'note-surface': props.redesign, 'note-immersive': props.redesign && !props.inline }" :role="props.inline ? 'region' : 'dialog'" :aria-modal="props.inline ? undefined : 'true'" tabindex="-1" :aria-label="surfaceLabel" @keydown.tab="trapFocus">
+  <section ref="surfaceRef" class="fs" :class="{ 'fs-inline': props.inline, 'fs-mobile': compactWeb, 'note-surface': props.redesign, 'note-immersive': props.redesign && !props.inline, 'note-external-actions': props.redesign && props.inline && props.externalActions, 'note-preview-inline': props.redesign && props.inline && viewMode }" :role="props.inline ? 'region' : 'dialog'" :aria-modal="props.inline ? undefined : 'true'" tabindex="-1" :aria-label="surfaceLabel" @keydown.tab="trapFocus">
     <header v-if="props.redesign" class="fs-head note-surface-head">
       <button class="fs-exit note-mobile-back" type="button" @click="emit('back')">‹ 返回</button>
       <strong class="note-mobile-title">{{ props.note ? viewMode ? '笔记详情' : '编辑笔记' : '新建笔记' }}</strong>
@@ -425,7 +426,7 @@ function trapFocus(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.fs.fs-inline { position: static; z-index: auto; flex: 1; min-width: 0; min-height: 0; }
+.fs.fs-inline { position: static; flex: 1; min-width: 0; min-height: 0; }
 .fs-inline:not(.note-surface) .fs-head { min-height: 44px; padding: 14px 28px 0; gap: 5px; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-exit { order: 6; margin: 0; min-width: 25px; justify-content: center; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-head :is(.bar-btn, .fs-exit) { height: 24px; min-height: 24px; }
@@ -488,7 +489,7 @@ function trapFocus(event: KeyboardEvent) {
   /* 阅读与书写共用一条列宽：窗口只改左右留白，不改行长 */
   --note-measure: 680px;
   /* 阅读与书写都落在纯净稿纸上 */
-  background: var(--stage-bg, var(--panel-bg));
+  background: var(--stage-bg, var(--bg-surface));
 }
 .fs-col {
   width: 100%;
@@ -596,7 +597,7 @@ function trapFocus(event: KeyboardEvent) {
   scrollbar-gutter: stable both-edges;
   padding: 10px var(--workspace-gutter, var(--space-5)) 16px;
   border-top: 1px solid var(--border);
-  background: var(--stage-bg, var(--panel-bg));
+  background: var(--stage-bg, var(--bg-surface));
 }
 /* 工具列与正文同宽同中线：按钮左缘就是正文左缘 */
 .fs-foot-inner {
@@ -699,7 +700,7 @@ function trapFocus(event: KeyboardEvent) {
   padding: 0 var(--space-1);
 }
 
-.note-surface { --notes-gutter: 28px; --note-measure: none; --note-mono: Consolas, 'JetBrains Mono', var(--font-ui); }
+.note-surface { --notes-gutter: 28px; --note-measure: 780px; --note-mono: var(--font-mono); }
 .note-surface.note-immersive { --notes-gutter: 56px; }
 .note-surface .note-surface-head {
   min-height: 42px;
@@ -714,14 +715,45 @@ function trapFocus(event: KeyboardEvent) {
 .note-surface .note-mobile-back, .note-surface .note-mobile-title { display: none; }
 .note-desktop-actions { display: flex; align-items: center; gap: 5px; }
 .note-surface .note-surface-head:has(.is-draft) > .primary { order: 1; }
-.note-surface .note-surface-head :is(.bar-btn, .note-make-full) { order: 0; height: 24px; min-height: 24px; margin: 0; white-space: nowrap; }
+.note-surface .note-surface-head :is(.bar-btn, .note-make-full) { order: 0; height: 26px; min-height: 26px; margin: 0; white-space: nowrap; border-radius: var(--radius-sm); }
 .note-surface .fs-save-status { font-family: var(--note-mono); }
 .note-surface .note-desktop-actions .bar-btn {
   padding: 0 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
 }
+@media (min-width: 761px) {
+  .note-surface.note-external-actions .note-surface-head {
+    min-height: 30px;
+    padding-top: 14px;
+  }
+  .note-surface.note-external-actions .note-surface-head > .bar-btn.primary,
+  .note-surface.note-external-actions .note-surface-head .note-desktop-actions {
+    display: none;
+  }
+  .note-surface.note-preview-inline .note-surface-head > .bar-btn.primary {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-1);
+    font-weight: 500;
+  }
+  .note-surface.note-preview-inline .note-surface-head > .bar-btn.primary:hover:not(:disabled) {
+    background: var(--hover-bg);
+    border-color: var(--border-strong, var(--border));
+    color: var(--text-1);
+  }
+  .note-surface.note-preview-inline .note-desktop-actions .bar-btn {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-2);
+  }
+  .note-surface.note-preview-inline .note-desktop-actions .bar-btn:hover:not(:disabled) {
+    background: var(--hover-bg);
+    border-color: var(--border);
+    color: var(--text-1);
+  }
+}
 .note-surface .note-desktop-actions .note-copy.copy-confirmed { color: var(--ok); background: var(--accent-soft); }
 .note-surface .fs-scroll { padding-inline: var(--notes-gutter); scrollbar-gutter: auto; }
-.note-surface .fs-inner { max-width: none; padding-block: 6px 14px; }
+.note-surface .fs-inner { max-width: var(--note-measure); padding-block: 8px 18px; }
 .note-surface .fs-doc { min-height: 100%; display: flex; flex-direction: column; }
 .note-surface .fs-doc .fs-view { flex: 1; font-size: 14px; line-height: 1.85; }
 .note-surface .fs-doc :is(.fs-title, .inline-doc-title), .note-title-input {
@@ -748,8 +780,8 @@ function trapFocus(event: KeyboardEvent) {
 }
 .note-surface .note-editor-bar :deep(.note-toolbar) { gap: 2px; }
 .note-surface .note-editor-bar :deep(.eb) {
-  height: 22px; min-height: 22px; padding: 0 7px; border: 0; border-radius: 5px;
-  background: transparent; box-shadow: none; font-size: 12px; white-space: nowrap;
+  height: 24px; min-height: 24px; padding: 0 7px; border: 0; border-radius: var(--radius-xs);
+  background: transparent; box-shadow: none; font-size: var(--text-xs); white-space: nowrap;
 }
 .note-surface .note-editor-bar :deep(.eb:hover:not(:disabled)) { background: var(--hover-bg); color: var(--text-1); }
 .note-surface .fs-scroll-actions { bottom: 42px; }

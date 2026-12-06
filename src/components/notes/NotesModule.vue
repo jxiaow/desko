@@ -14,6 +14,7 @@ import NoteFullscreen from './NoteFullscreen.vue'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import NoteLockDialog from './NoteLockDialog.vue'
 import NoteExportController from './NoteExportController.vue'
+import NoteMoreMenu from './NoteMoreMenu.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import { formatAbsTime, htmlToLinkText, htmlToText } from '../../utils/format'
@@ -63,6 +64,7 @@ const streamEl = ref<HTMLElement | null>(null)
 const railEl = ref<HTMLElement | null>(null)
 const railToggleEl = ref<HTMLButtonElement | null>(null)
 const searchEl = ref<HTMLInputElement | null>(null)
+const stageFullEl = ref<HTMLButtonElement | null>(null)
 const moreTagsOpen = ref(false)
 const tagTrigger = ref<HTMLButtonElement | null>(null)
 const moreTagsAnchor = ref<HTMLElement | null>(null)
@@ -259,6 +261,9 @@ const tagLabel = computed(() => {
 })
 watch(moreTagsOpen, open => { if (open) tagSearch.value?.focus() }, { flush: 'post' })
 const canvasLocked = computed(() => !!canvasNote.value?.encrypted && notePlains.value[canvasNote.value.id] == null)
+const canvasEditing = computed(() =>
+  workspaceLayout && !!shownCanvasTarget.value && canvasMode.value === 'edit' && !canvasLocked.value
+)
 
 watch([canvasTarget, canvasLocked], ([, locked]) => {
   notePassphrase.value = ''
@@ -411,7 +416,13 @@ const closeFullscreen = async () => {
   else if (wasNew && !workspaceLayout) composerRef.value?.focus()
   else {
     fullscreenReturnFocus?.focus({ preventScroll: true })
-    if (!fullscreenReturnFocus || document.activeElement !== fullscreenReturnFocus) canvasRef.value?.focusFullscreen()
+    if (!fullscreenReturnFocus || document.activeElement !== fullscreenReturnFocus) {
+      if (canvasEditing.value && stageFullEl.value?.getClientRects().length) {
+        stageFullEl.value.focus({ preventScroll: true })
+      } else {
+        canvasRef.value?.focusFullscreen()
+      }
+    }
   }
   fullscreenReturnFocus = null
 }
@@ -650,22 +661,42 @@ watchEffect(() => {
                 {{ view.label }} <span>{{ viewCounts[view.key] }}</span>
               </button>
             </nav>
-            <div class="notes-stage-actions">
-              <label class="search-box notes-search">
-                <AppIcon name="search" :size="13" />
-                <input ref="searchEl" v-model="noteSearchKeyword" type="text" aria-label="搜索笔记"
-                  :placeholder="`搜索笔记 (${kbdHint})`" />
-                <button v-if="noteSearchKeyword" class="search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="noteSearchKeyword = ''">
-                  <AppIcon name="x" :size="12" />
+            <div class="notes-stage-actions" :class="{ 'is-editing': canvasEditing }">
+              <template v-if="canvasEditing">
+                <template v-if="canvasTarget === 'new'">
+                  <button class="bar-btn" type="button" @click="draftHtml = ''; closeCanvas()">取消</button>
+                  <button ref="stageFullEl" class="bar-btn note-make-full" type="button" title="全屏" @click="openFullscreen('new', 'edit', true)">全屏</button>
+                  <button class="btn-primary note-stage-primary" type="button" :disabled="draftEmpty || draftPublishing" @click="publishDraft">保存笔记</button>
+                </template>
+                <template v-else-if="canvasNote">
+                  <button v-if="canvasNote.encrypted" class="bar-btn note-stage-icon" type="button" title="重新锁定笔记" aria-label="重新锁定笔记" @click="relockNote(canvasNote.id)">
+                    <AppIcon name="lock" :size="13" />
+                  </button>
+                  <button ref="stageFullEl" class="bar-btn note-make-full" type="button" title="全屏" @click="openFullscreen(canvasNote.id, 'edit', true)">全屏</button>
+                  <NoteMoreMenu variant="bar" :note="canvasNote" list-row
+                    @toggle-pin="togglePin(canvasNote)" @toggle-star="toggleStar(canvasNote)" @toggle-archive="setArchived(canvasNote, !canvasNote.archived)"
+                    @export="exportNote(canvasNote, $event)" @encrypt="requestEncrypt(canvasNote.id)" @relock="relockNote(canvasNote.id)"
+                    @remove-lock="requestRemoveLock(canvasNote.id)" @delete="doDeleteNote(canvasNote)" />
+                  <button class="btn-primary note-stage-primary" type="button" @click="closeCanvas()">完成</button>
+                </template>
+              </template>
+              <template v-else>
+                <label class="search-box notes-search">
+                  <AppIcon name="search" :size="13" />
+                  <input ref="searchEl" v-model="noteSearchKeyword" type="text" aria-label="搜索笔记"
+                    :placeholder="`搜索笔记 (${kbdHint})`" />
+                  <button v-if="noteSearchKeyword" class="search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="noteSearchKeyword = ''">
+                    <AppIcon name="x" :size="12" />
+                  </button>
+                </label>
+                <button class="bar-btn" type="button" :aria-pressed="isBatchMode" @click="toggleBatchMode">{{ isBatchMode ? '完成' : '选择' }}</button>
+                <button class="bar-btn note-domain" type="button" :aria-label="!noteKey.is_set ? '设置笔记口令' : noteKey.is_open ? '锁定全部加密笔记' : '解锁全部加密笔记'" @click="toggleNoteDomain">
+                  <AppIcon :name="noteKey.is_open ? 'unlock' : 'lock'" :size="13" />
                 </button>
-              </label>
-              <button class="bar-btn" type="button" :aria-pressed="isBatchMode" @click="toggleBatchMode">{{ isBatchMode ? '完成' : '选择' }}</button>
-              <button class="bar-btn note-domain" type="button" :aria-label="!noteKey.is_set ? '设置笔记口令' : noteKey.is_open ? '锁定全部加密笔记' : '解锁全部加密笔记'" @click="toggleNoteDomain">
-                <AppIcon :name="noteKey.is_open ? 'unlock' : 'lock'" :size="13" />
-              </button>
-              <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
-                <AppIcon name="plus" :size="13" />新建笔记
-              </button>
+                <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
+                  <AppIcon name="plus" :size="13" />新建笔记
+                </button>
+              </template>
             </div>
           </div>
           <div v-else-if="showFilters || (noteKey.is_set && !isArchivedView)" class="page-bar">
@@ -912,12 +943,12 @@ watchEffect(() => {
     </div>
 
     <section v-if="workspaceLayout" class="notes-canvas split-r" aria-label="笔记工作区">
-      <div v-if="!shownCanvasTarget" class="notes-canvas-empty">
-        <span class="note-empty-icon"><AppIcon name="navNotes" :size="19" /></span>
-        <h2>未选择笔记</h2>
-        <span>点击左侧列表查看内容，或直接写一条新笔记。</span>
+      <div v-if="!shownCanvasTarget" class="detail-empty-state notes-canvas-empty">
+        <div class="detail-empty-icon"><AppIcon name="navNotes" :size="20" /></div>
+        <h2 class="detail-empty-title">未选择笔记</h2>
+        <p class="detail-empty-desc">点击左侧列表查看内容，或直接写一条新笔记。</p>
         <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
-          <AppIcon name="plus" :size="13" />新建笔记
+          <AppIcon name="plus" :size="14" />新建笔记
         </button>
       </div>
 
@@ -946,7 +977,7 @@ watchEffect(() => {
         </form>
       </div>
 
-      <NoteFullscreen v-else-if="!fsTarget" :key="`${shownCanvasTarget}:${canvasMode}`" ref="canvasRef" inline redesign :publishing="draftPublishing"
+      <NoteFullscreen v-else-if="!fsTarget" :key="`${shownCanvasTarget}:${canvasMode}`" ref="canvasRef" inline redesign :external-actions="canvasEditing" :publishing="draftPublishing"
         :note="canvasNote" :mode="canvasMode" :initial-html="canvasTarget === 'new' ? draftHtml : canvasNote?.content_html ?? ''"
         :save-image="saveImage" :attachments="canvasNote ? noteAttachments[canvasNote.id] ?? [] : []"
         :save-state="canvasNote ? noteSaveState : ''"
@@ -1453,7 +1484,7 @@ watchEffect(() => {
 
 /* ---------- 批量底栏的骨架在 global.css，条目页共用同一套 ---------- */
 .notes-page.notes-split {
-  --note-mono: Consolas, 'JetBrains Mono', var(--font-ui);
+  --note-mono: var(--font-mono);
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: var(--split-list-width, 280px) minmax(0, 1fr);
 }
@@ -1463,48 +1494,63 @@ watchEffect(() => {
 .notes-split .slip-stream { padding-bottom: 0; }
 .notes-split .slip-stream :deep(.memo.note-list-row) { padding: 11px 14px; }
 .notes-split .slip-stream :deep(.memo.note-list-row.batchable) { padding-inline-start: 36px; }
-.notes-split .slip-stream :deep(.memo.note-list-row.is-sel) { background: var(--selected-bg); }
+.notes-split .slip-stream :deep(.memo.note-list-row.is-sel) { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
 .notes-split .slip-stream :deep(.memo.note-list-row:hover:not(.note-current):not(.is-sel)) { background: var(--hover-bg); }
 .note-list-filters .btn-secondary {
-  display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px;
-  background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--text-2);
+  display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-2);
 }
-.note-list-filters .btn-secondary:has(.on) { border-color: var(--accent-border); color: var(--accent); }
+.note-list-filters .btn-secondary:has(.on) { border-color: var(--accent-border); color: var(--text-brand); }
 .note-list-filters .btn-secondary span { overflow: hidden; text-overflow: ellipsis; }
 .note-list-filters .btn-secondary svg, .note-filter-tail { flex: none; }
-.note-filter-tail { font: 11px var(--note-mono); white-space: nowrap; }
+.note-filter-tail { font: var(--text-xs) var(--note-mono); white-space: nowrap; }
 .tag-pop-list { max-height: 190px; display: flex; flex-direction: column; gap: 2px; }
 .tag-pop-list .pop-item { flex: none; }
 
 :global(.codex-layout .workspace-main:has(.notes-split) #workspace-page-toolbar) { padding: 6px 18px; }
 :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-identity) { margin-inline-end: 10px; }
 :global(#workspace-page-toolbar > .page-bar.notes-stage-tools) {
-  height: auto; min-height: 26px; justify-content: space-between; gap: 8px;
+  height: auto; min-height: var(--workspace-button-height, 28px); justify-content: space-between; gap: 8px;
 }
 :global(#workspace-page-toolbar .page-bar.notes-stage-tools > .notes-segments:first-child) { margin-left: 0; }
 .notes-segments, .notes-stage-actions { display: flex; min-width: 0; align-items: center; }
-.notes-segments { flex: none; gap: 2px; padding: 3px; border-radius: 7px; background: var(--seg-bg); }
+.notes-segments { flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--seg-bg); }
 .notes-segments button {
-  display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px;
-  border: 0; border-radius: 5px; background: transparent; color: var(--text-2); font-size: 12px; white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font-size: var(--text-xs); white-space: nowrap; cursor: pointer;
 }
-.notes-segments button.active { color: var(--text-1); background: var(--surface-2); font-weight: 600; box-shadow: var(--rim); }
+.notes-segments button.active { color: var(--text-1); background: var(--surface-2); font-weight: var(--weight-semibold); box-shadow: var(--rim); }
 .notes-segments button span { font-variant-numeric: tabular-nums; }
 .notes-stage-actions { gap: 8px; margin-inline-start: auto; }
 :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) {
-  flex: 1 1 175px; width: 175px; min-width: 142px; margin: 0; gap: 5px;
-  padding-inline: 7px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 6px;
+  flex: 1 1 184px; width: 184px; min-width: 142px; height: var(--workspace-button-height, 28px); margin: 0; gap: 5px;
+  padding-inline: 8px; background: var(--input-bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+:global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search:focus-within) {
+  border-color: var(--accent); box-shadow: var(--focus-ring);
 }
 .notes-search > svg { flex: none; color: var(--text-3); }
 .notes-search input { min-width: 0; }
-.notes-stage-actions .bar-btn, .notes-split .note-create {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 26px; height: 26px;
-  padding: 0 10px; border-radius: 6px; white-space: nowrap; font-size: 12px; flex: none;
+.notes-stage-actions .bar-btn, .notes-stage-actions .note-stage-primary, .notes-split .note-create {
+  display: inline-flex; align-items: center; gap: 5px; min-height: var(--workspace-button-height, 28px); height: var(--workspace-button-height, 28px);
+  padding: 0 10px; border-radius: var(--radius-sm); white-space: nowrap; font-size: var(--text-xs); flex: none;
 }
-.notes-stage-actions .bar-btn { width: auto; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); }
-.notes-stage-actions .bar-btn.note-domain { width: 28px; justify-content: center; padding: 0; }
-.notes-split .note-create { color: var(--btn-primary-text); background: var(--btn-primary-bg); }
-.notes-split .note-create:hover { filter: brightness(1.08); }
+.notes-stage-actions .bar-btn,
+.notes-stage-actions :deep(.bar-btn.more) {
+  width: auto; background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
+}
+.notes-stage-actions .bar-btn.note-domain,
+.notes-stage-actions .bar-btn.note-stage-icon,
+.notes-stage-actions :deep(.bar-btn.more) {
+  width: var(--workspace-button-height, 28px); min-width: var(--workspace-button-height, 28px);
+  height: var(--workspace-button-height, 28px); min-height: var(--workspace-button-height, 28px);
+  justify-content: center; padding: 0; border-radius: var(--radius-sm);
+}
+.notes-stage-actions .note-stage-primary,
+.notes-split .note-create { padding: 0 12px; color: var(--btn-primary-text); background: var(--btn-primary-bg); }
+.notes-stage-actions .note-stage-primary:hover:not(:disabled),
+.notes-split .note-create:hover { background: var(--bg-workspace-primary-hover); }
+.notes-stage-actions .note-stage-primary:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .notes-split .note-archive-banner {
   grid-column: 1 / -1; justify-content: space-between; margin: 0; padding: 8px 16px;
@@ -1518,23 +1564,17 @@ watchEffect(() => {
 .note-draft-row div { display: flex; align-items: center; gap: 6px; }
 .note-draft-row strong { min-width: 0; font-weight: 600; }
 .note-draft-row :is(strong, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-draft-row div span { flex: none; padding: 1px 6px; background: var(--accent-soft); border-radius: 8px; font-size: 10px; }
-.note-draft-row p { margin: 3px 0 0; font-size: 12px; color: var(--text-3); }
-.note-draft-row small { display: block; margin-top: 6px; font: 10.5px var(--note-mono); color: var(--text-3); }
-.notes-canvas-empty { gap: 10px; font-size: 12px; }
-.notes-canvas-empty h2 { font-size: 14px; font-weight: 600; }
-.note-empty-icon {
-  display: grid; place-items: center; width: 40px; height: 40px;
-  background: var(--chip-bg); border-radius: 10px; color: var(--text-3);
-}
-.notes-canvas-empty .note-create { margin-top: 4px; }
+.note-draft-row div span { flex: none; padding: 1px 6px; background: var(--accent-soft); border-radius: var(--radius-xs); font-size: var(--text-xs); }
+.note-draft-row p { margin: 3px 0 0; font-size: var(--text-xs); color: var(--text-3); }
+.note-draft-row small { display: block; margin-top: 6px; font: var(--text-xs) var(--note-mono); color: var(--text-3); }
+.notes-canvas-empty .note-create { margin-top: 6px; }
 .notes-locked-view { min-height: 0; overflow-y: auto; }
 .notes-locked-view .notes-lock-head {
   min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
   padding: 18px 28px 0; border: 0;
 }
-.notes-lock-head strong { grid-row: 2; grid-column: 1 / -1; padding-block: 2px 4px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
-.lock-desktop-meta { display: flex; align-items: center; gap: 8px; font: 11.5px var(--note-mono); color: var(--text-3); }
+.notes-lock-head strong { grid-row: 2; grid-column: 1 / -1; padding-block: 2px 4px; font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: -.02em; }
+.lock-desktop-meta { display: flex; align-items: center; gap: 8px; font: var(--text-xs) var(--note-mono); color: var(--text-3); }
 .lock-desktop-meta span {
   display: inline-flex; align-items: center; height: 20px; padding-inline: 7px; border-radius: 5px;
   background: var(--accent-soft); color: var(--accent);
@@ -1552,7 +1592,7 @@ watchEffect(() => {
   flex: 1; width: 0; padding: 0 9px; border-radius: 6px;
   background: var(--input-bg); border: 1px solid var(--border); font-size: 12px; box-shadow: none;
 }
-.note-unlock-actions input:focus { border-color: var(--accent); }
+.note-unlock-actions input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .note-unlock-actions.note-passphrase-setup { flex-direction: column; }
 .note-passphrase-setup input { flex: none; width: 100%; }
 .note-unlock-actions .note-unlock-submit {
@@ -1574,20 +1614,20 @@ watchEffect(() => {
 .note-batch-dock .dock-btn:not(:disabled) { cursor: pointer; }
 .note-batch-dock .dock-btn.danger { background: var(--danger-bg); }
 .note-batch-dock .dock-btn.dock-done { background: var(--btn-primary-bg); color: var(--btn-primary-text); }
-.notes-page.notes-split:has(.batch-dock) .stream-inner { padding-bottom: 104px; }
+.notes-page.notes-split:has(.batch-dock) .stream-inner { padding-bottom: var(--dock-clearance, 96px); }
 
 @media (max-width: 760px) {
   :global(.codex-layout .workspace-main:has(.notes-split) #workspace-page-toolbar) {
     display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; padding: 0 14px;
   }
   :global(.codex-layout .workspace-main:has(.notes-split) .workspace-head) { padding-block: 12px 10px; }
-  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-identity) { margin: 0; min-height: 26px; flex-basis: 100%; }
-  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-title) { font-size: 17px; font-weight: 700; }
+  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-identity) { margin: 0; min-height: 28px; flex-basis: 100%; }
+  :global(.codex-layout .workspace-main:has(.notes-split) .workspace-page-title) { font-size: var(--text-xl); font-weight: 700; }
   :global(#workspace-page-toolbar > .page-bar.notes-stage-tools) { display: contents; }
   .notes-segments { justify-self: end; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .notes-stage-actions { grid-column: 1 / -1; width: 100%; gap: 6px; flex-wrap: wrap; }
-  :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) { flex: 1 1 140px; min-width: 0; }
-  .notes-stage-actions .bar-btn, .notes-split .note-create { height: 32px; min-height: 32px; border-radius: 8px; }
+  :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) { flex: 1 1 140px; min-width: 0; height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
+  .notes-stage-actions .bar-btn, .notes-split .note-create { height: var(--workspace-button-height, 40px); min-height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
   .notes-page.notes-split { flex-direction: column; }
   .notes-split.notes-has-detail .note-archive-banner { display: none; }
   .notes-split .slip-stream :deep(.memo.note-list-row) { padding-block: 14px; }

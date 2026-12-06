@@ -61,7 +61,7 @@ function onDirectoryClick(event: MouseEvent) {
   /* 窗口标题栏承载品牌、侧栏开关和窗口操作。 */
   --window-bar-height: 38px;
   /* 页头里那一行控件的高度（搜索框/动作钮） */
-  --workspace-toolbar-height: 26px;
+  --workspace-toolbar-height: 28px;
   --workspace-gutter: 18px;
   --workspace-content-max: 100vw;
   --workspace-main-width: calc(100vw - var(--sidebar-rail-w) - var(--workspace-directory-offset) - var(--sheet-gutter));
@@ -77,7 +77,7 @@ function onDirectoryClick(event: MouseEvent) {
   --sheet-inset-right: 0px;
   --sheet-gutter: 0px;
 }
-.app-root.codex-layout { --sidebar-rail-w: 204px; }
+.app-root.codex-layout { --sidebar-rail-w: 208px; }
 .app-root.codex-layout.sidebar-collapsed { --sidebar-rail-w: 56px; }
 @media (min-width: 1360px) {
   .app-root.codex-layout:not(.web-runtime):has(.notes-page) { --workspace-content-max: 1120px; }
@@ -136,19 +136,18 @@ function onDirectoryClick(event: MouseEvent) {
 }
 .workspace-page-count {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .workspace-page-title {
   margin: 0;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
-.workspace-page-toolbar { padding-block: 6px; }
 .app-root:not(.web-runtime) #workspace-page-toolbar .search-box {
   width: var(--workspace-search-width);
   margin-right: 0;
@@ -159,20 +158,21 @@ function onDirectoryClick(event: MouseEvent) {
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--seg-bg);
 }
 .app-root:not(.web-runtime) #workspace-page-toolbar .notes-workbar .wb-tab {
-  height: 22px;
-  min-height: 22px;
-  font-size: 12px;
-  border-radius: 5px;
+  height: 24px;
+  min-height: 24px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
 }
 .app-root:not(.web-runtime) #workspace-page-toolbar .notes-workbar .wb-tab.active { background: var(--surface-2); }
 .workspace-page-toolbar {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
+  padding-block: 6px;
   /* 窄窗（手机 Web 390）一条装不下页签＋动作带：允许换行，让动作带自己落到第二排。
      单排页面永远只有一行，这条不影响其它模块。
      别删这一条：动作带（.cx-band-controls）内联轴是容器查询、内在宽度被算成 0，
@@ -183,19 +183,6 @@ function onDirectoryClick(event: MouseEvent) {
   container: workspace-toolbar / inline-size;
   pointer-events: none;
 }
-/* 顶沿护边：滚动内容在标题栏下沿淡出，而不是被切成一条硬边。
-   片内是同一个实色，直接用片色做遮罩即可（不再需要 fixed 附着层对齐视口光）。 */
-.workspace-main::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 25;
-  height: 12px;
-  pointer-events: none;
-  background: transparent;
-  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
-  mask-image: linear-gradient(to bottom, #000 70%, transparent);
-}
 /* 辅助目录同一片内，用留白和浅色选中块建立层次，不再自带画布底色。 */
 .workspace-directory { display: flex; flex-direction: column; flex: 0 0 var(--workspace-directory-width); min-width: 0; overflow: hidden; background: var(--surface-2); border-left: 1px solid var(--border); }
 .workspace-dir-enter-active, .workspace-dir-leave-active { transition: opacity 150ms ease, transform 150ms ease; }
@@ -204,7 +191,7 @@ function onDirectoryClick(event: MouseEvent) {
   .workspace-dir-enter-active, .workspace-dir-leave-active { transition: none; }
   .workspace-dir-enter-from, .workspace-dir-leave-to { transform: none; }
 }
-.workspace-directory-heading { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 48px; padding: 0 16px 0 22px; }
+.workspace-directory-heading { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 44px; padding: 0 14px 0 20px; border-bottom: 1px solid var(--border); }
 .workspace-directory-title { font-size: var(--text-sm); font-weight: 600; color: var(--text); }
 .workspace-directory-actions { display: flex; gap: 2px; color: var(--text-muted); }
 .workspace-directory-actions .ib { width: 28px; height: 28px; border-radius: 8px; }

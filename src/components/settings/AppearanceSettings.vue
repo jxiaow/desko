@@ -4,8 +4,10 @@ import {
   type ThemeId, type AccentId,
 } from '../../services/theme'
 import { useToastStore } from '../../stores/toast'
+import { isWebRuntime } from '../../services/runtime'
 import WindowMaterialOptions from './WindowMaterialOptions.vue'
 
+const webRuntime = isWebRuntime()
 const toast = useToastStore()
 const themes = [...WORKSPACE_THEMES].reverse()
 const accents = [
@@ -35,7 +37,7 @@ async function pickAccent(id: AccentId) {
       <span class="theme-chip-description">{{ theme.id === 'ink' ? '深邃低刺激 · 默认' : '通透干净 · 曜石黑主钮' }}</span>
     </button>
   </div>
-  <WindowMaterialOptions />
+  <WindowMaterialOptions v-if="!webRuntime" />
   <div class="panel accent-group">
     <h4>强调色</h4>
     <div class="accent-row" role="radiogroup" aria-label="强调色">
@@ -60,23 +62,28 @@ async function pickAccent(id: AccentId) {
   cursor: pointer;
 }
 .theme-chip:hover { border-color: var(--border-hi); }
-.theme-chip.on { border-color: var(--accent-border); }
-.theme-chip-name { font-size: 13px; font-weight: 600; }
-.theme-chip-description { color: var(--text-3); font-size: 12px; }
-.accent-group { padding: 13px 14px; }
-.accent-group h4 { margin: 0 0 10px; font-size: 12px; font-weight: 500; }
-.accent-group .accent-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.theme-chip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--rim); }
+.theme-chip-name { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.theme-chip-description { color: var(--text-2); font-size: var(--text-xs); }
+.accent-group { padding: 14px; }
+.accent-group h4 { margin: 0 0 10px; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--text-2); }
+.accent-group .accent-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
 .settings-accent {
   position: relative;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 2px solid var(--stage-bg);
   border-radius: 50%;
   box-shadow: 0 0 0 1px var(--border-hi);
+  transition: transform 140ms var(--ease-out, ease), box-shadow 140ms var(--ease-out, ease);
 }
+.settings-accent:hover { transform: scale(1.08); }
 .settings-accent:has(input:checked) { box-shadow: 0 0 0 2px var(--accent); }
+@media (max-width: 760px) {
+  .settings-accent { width: 30px; height: 30px; }
+}
 .settings-accent:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .settings-accent input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .accent-row .settings-accent .accent-dot { box-shadow: none; width: 100%; height: 100%; border-radius: inherit; background: var(--workspace-accent-swatch, var(--accent)); }

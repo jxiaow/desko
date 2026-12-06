@@ -61,7 +61,29 @@ html[data-window-material="solid"] .app-root.codex-layout:not(.auth-shell) {
   background: #ebebea;
 }
 html[data-theme="dark"][data-window-material="solid"] .app-root.codex-layout:not(.auth-shell) {
-  background: #141515;
+  background: #141417;
+}
+
+/* 暗色 Mica / 壁纸材质：工作区画布与目录栏轻度透底，卡片改用微透亮面自然承接底层色温；
+   弹窗、浮层、锁屏与全屏阅读维持实底，避免串底影响可读性。 */
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface {
+  background: rgba(24, 24, 27, 0.78);
+}
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-directory {
+  background: rgba(32, 32, 36, 0.72);
+}
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface :is(.notes-split .split-l, .sess-browser, .send-panel, .entry-editor-foot) {
+  background: transparent;
+}
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface .entry-list-filter {
+  background: rgba(24, 24, 27, 0.88);
+}
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface :is(.panel, .detail-fields, .entry-paths-editor, .cx-account-list, .usg-kpi, .mfa-token, .memo:not(.editing), .rcard, .tn-card, .msg, .transfer-composer) {
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: var(--rim);
+}
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface .cx-account-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, transparent) 0%, rgba(255, 255, 255, 0.045) 48%, rgba(255, 255, 255, 0.045) 100%);
 }
 @media (forced-colors: active) {
   html[data-window-material] .app-root.codex-layout.app-win,

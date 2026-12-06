@@ -452,32 +452,33 @@ watchEffect(() => {
 .mfa-stage-actions { flex: 1; justify-content: space-between; pointer-events: auto; }
 .mfa-controls { margin-inline-start: auto; }
 .mfa-stage-actions.stage-bar { flex: none; min-height: 44px; padding: 6px 18px; border-bottom: 1px solid var(--border); }
-.mfa-stage-identity { color: var(--text-3); font-size: 11px; white-space: nowrap; }
-.mfa-stage-identity .stage-title { margin: 0; color: var(--text-1); font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.mfa-stage-identity { color: var(--text-3); font-size: var(--text-xs); white-space: nowrap; }
+.mfa-stage-identity .stage-title { margin: 0; color: var(--text-1); font-size: var(--text-base); font-weight: var(--weight-semibold); letter-spacing: -.01em; }
 
 .search-wrap {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 26px;
+  height: var(--workspace-button-height, 28px);
   padding: 0 8px;
   background: var(--input-bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--text-3);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.search-wrap:focus-within { border-color: var(--accent); }
+.search-wrap:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .search-wrap > svg { flex-shrink: 0; }
 .search-wrap input {
-  width: 138px;
+  width: 148px;
   min-width: 0;
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text-1);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .mfa-module .btn, .mfa-stage-actions .btn {
@@ -485,15 +486,15 @@ watchEffect(() => {
   align-items: center;
   flex-shrink: 0;
   gap: 5px;
-  height: 26px;
+  height: var(--workspace-button-height, 28px);
   min-height: 0;
   padding: 0 10px;
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
-.btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: 600; }
-.btn-primary:hover:not(:disabled) { background: var(--btn-primary-bg); filter: brightness(1.08); }
+.btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-text); font-weight: var(--weight-semibold); }
+.btn-primary:hover:not(:disabled) { background: var(--bg-workspace-primary-hover); }
 .btn-ghost { background: var(--surface); border: 1px solid var(--border); color: var(--text-2); }
 .btn-ghost:hover:not(:disabled) { border-color: var(--border-hi); color: var(--text-1); }
 .btn:disabled { opacity: .45; }
@@ -507,11 +508,11 @@ watchEffect(() => {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--rim);
   padding: 16px 18px 18px;
-  transition: transform .14s, border-color .14s;
+  transition: border-color var(--transition), background-color var(--transition);
 }
 .mfa-grid .mfa-token:hover { border-color: var(--border-hi); }
 :global(:root[data-layout="workspace"][data-base="dark"] .mfa-grid .mfa-token:hover) { background-color: var(--surface); }
@@ -522,20 +523,20 @@ watchEffect(() => {
 .card-issuer, .card-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-issuer { color: var(--text-1); font-weight: 600; line-height: 20px; }
 .card-label { grid-column: 2; color: var(--text-2); font-size: 12px; }
-.timer-text { align-self: flex-start; flex: none; font: 11px/20px var(--font-mono); color: var(--text-3); }
-.card-del { display: grid; place-items: center; position: relative; z-index: 2; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; }
+.timer-text { align-self: flex-start; flex: none; font: var(--text-xs)/20px var(--font-mono); color: var(--text-3); }
+.card-del { display: grid; place-items: center; position: relative; z-index: 2; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); cursor: pointer; }
 .card-del:hover { background: var(--hover-bg); color: var(--danger); }
 .card-code {
   width: fit-content;
   margin: 12px 0 6px;
-  font: 700 26px/1.25 var(--font-mono);
+  font: 700 var(--text-2xl)/1.25 var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: .1em;
   white-space: nowrap;
   color: var(--text-1);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
-.card-copy { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 16px; white-space: nowrap; color: var(--text-brand); font-size: 11px; font-weight: 500; }
+.card-copy { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 16px; white-space: nowrap; color: var(--text-brand); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .card-copy.copied { color: var(--ok); }
 .mfa-progress { position: absolute; inset: auto 0 0; height: 3px; background: var(--track-bg); }
 .mfa-progress-fill { height: 100%; background: var(--accent); }
@@ -545,13 +546,11 @@ watchEffect(() => {
 
 .state-box { flex: 1; display: grid; place-items: center; padding: 32px; text-align: center; }
 .state-inner { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 340px; }
-.state-inner h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.state-inner h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); }
 .state-inner p { margin: 0; color: var(--text-2); }
 .state-error { color: var(--danger); }
-.mfa-loading { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--rim); }
-.skel { height: 38px; border-radius: 5px; background: var(--chip-bg); }
-.skel:first-child { width: 32%; height: 14px; }
-.skel:last-child { width: 70%; }
+.mfa-loading { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+.skel { height: 118px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--rim); }
 
 .mfa-add-dialog { background: var(--stage-bg); border-color: var(--border-hi); }
 .modal-head { justify-content: space-between; }
@@ -561,19 +560,18 @@ watchEffect(() => {
 .modal-tab:hover { color: var(--text-1); }
 .modal-tab.active { color: var(--text-brand); border-bottom-color: var(--accent); font-weight: 600; }
 .field-lbl { display: block; margin-bottom: 5px; color: var(--text-2); font-size: 12px; font-weight: 500; }
-.input { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--input-bg); color: var(--text-1); font-size: 13px; }
-.input:focus { border-color: var(--accent); outline: none; }
+.input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text-1); font-size: var(--text-sm); transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
+.input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); outline: none; }
 .uri-box, .secret-input { font-family: var(--font-mono); }
 .uri-box { display: block; height: 76px; padding: 8px 10px; resize: none; }
 .manual-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.mfa-add-dialog .modal-foot .btn { height: 30px; padding: 0 14px; border-radius: 7px; font-size: 12px; }
+.mfa-add-dialog .modal-foot .btn { height: 30px; padding: 0 14px; border-radius: var(--radius-sm); font-size: var(--text-xs); }
 
 @keyframes code-flash {
   from { background: var(--accent-light); }
   to { background: transparent; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mfa-token:hover { transform: translateY(-2px); }
   .mfa-token.flash .card-code { animation: code-flash .6s ease-out; }
   .mfa-progress-fill { transition: width 300ms linear; }
   .mfa-loading { animation: skeleton-pulse 1.1s ease-in-out infinite; }
@@ -583,11 +581,11 @@ watchEffect(() => {
   :global(#workspace-page-toolbar:has(> .mfa-stage-actions) > .workspace-page-identity) { flex-basis: 100%; }
   .mfa-stage-actions { flex-basis: 100%; }
   .mfa-stage-actions.stage-bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px 10px; }
-  .mfa-stage-identity .stage-title { font-size: 17px; font-weight: 700; }
+  .mfa-stage-identity .stage-title { font-size: var(--text-xl); font-weight: 700; }
   .mfa-controls { flex: 1; gap: 6px; margin: 0; }
   .search-wrap { flex: 1; }
-  .search-wrap input { width: 100%; font-size: 13px; }
-  .mfa-module .btn, .mfa-stage-actions .btn, .search-wrap { height: 32px; border-radius: 8px; }
+  .search-wrap input { width: 100%; font-size: 16px; }
+  .mfa-module .btn, .mfa-stage-actions .btn, .search-wrap { height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
   .mfa-stage-actions .btn { padding-inline: 11px; font-size: 12px; }
   .mfa-scroll { padding-inline: 14px; }
   .mfa-grid { grid-template-columns: minmax(0, 1fr); }

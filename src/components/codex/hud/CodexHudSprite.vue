@@ -307,13 +307,20 @@ const costValue = computed(() =>
 
 <style scoped>
 .sprite {
+  --hud-bg: var(--stage-bg, var(--bg-surface));
+  --hud-ring-core: var(--stage-bg, var(--bg-surface));
   position: relative;
   width: 132px;
   height: 58px;
   color: var(--text);
-  background: var(--stage-bg, var(--panel-bg));
+  background: var(--hud-bg);
   border: 1px solid var(--border-hi, var(--border));
   border-radius: 999px;
+}
+:global(:root[data-base="dark"]) .sprite {
+  --hud-bg: rgba(36, 36, 42, 0.92);
+  --hud-ring-core: #24242a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 .sprite.expanded { width: 264px; height: 140px; border-radius: 16px; }
 @container (min-width: 200px) {
@@ -350,11 +357,11 @@ const costValue = computed(() =>
   background: conic-gradient(var(--ring-color) var(--quota-angle), var(--border) 0);
 }
 .sprite.low .hud-quota-ring { --ring-color: var(--danger); }
-.hud-quota-ring::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: var(--stage-bg, var(--panel-bg)); }
+.hud-quota-ring::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: var(--hud-ring-core); }
 .pin-mark, .status-mark {
   position: absolute; top: 4px; right: 2px; z-index: 4;
   display: grid; place-items: center; width: 18px; height: 18px;
-  border-radius: 50%; background: var(--panel-bg); color: var(--text-brand);
+  border-radius: 50%; background: var(--bg-surface); color: var(--text-brand);
   border: 1px solid var(--border);
 }
 .status-mark { left: 2px; right: auto; font-size: 12px; font-weight: 700; }
@@ -527,8 +534,9 @@ const costValue = computed(() =>
     inset: -1px;
     z-index: -1;
     pointer-events: none;
-    background: var(--stage-bg, var(--panel-bg));
+    background: var(--hud-bg);
     border: 1px solid var(--border-hi, var(--border));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
     animation: hud-panel-open var(--hud-open-timing) both;
   }
   .sprite.react.expanded .hud-previous-reading {

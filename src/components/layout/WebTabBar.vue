@@ -39,7 +39,7 @@ const moreSelected = computed(() => !visible.value.some(item => modulePath(item.
     align-items: stretch;
     height: calc(54px + env(safe-area-inset-bottom));
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: transparent;
+    background: var(--stage-bg);
     border-top: 1px solid var(--border);
   }
   .web-tabbar-item {
@@ -54,7 +54,7 @@ const moreSelected = computed(() => !visible.value.some(item => modulePath(item.
     border: 0;
     background: transparent;
     color: var(--text-3);
-    font: 500 10.5px var(--font-ui);
+    font: 500 var(--text-xs) var(--font-ui);
     line-height: 16px;
     white-space: nowrap;
     text-decoration: none;

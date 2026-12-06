@@ -40,7 +40,7 @@ useEscapeClose(close)
 </template>
 
 <style scoped>
-.tunnel-overlay { background: rgb(0 0 0 / 56%); }
+.tunnel-overlay { background: var(--overlay); }
 .modal { background: var(--stage-bg); border-color: var(--border-hi); }
 .modal-head { height: 48px; }
 .modal-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

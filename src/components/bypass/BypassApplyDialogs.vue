@@ -245,7 +245,7 @@ function routeDestination(row: PlannedRow) {
 .plan-list li.blocked .plan-action {
   color: var(--warning);
 }
-.dialog-overlay { background: rgba(0, 0, 0, .56); }
+.dialog-overlay { background: var(--overlay); }
 .modal { background: var(--stage-bg); }
 .modal-body p.lead { margin: 0; font-size: 12px; color: var(--text-2); }
 .plan-preview { margin: 0; gap: 0; }
@@ -253,7 +253,7 @@ function routeDestination(row: PlannedRow) {
 .plan-preview li + li { border-top: 1px solid var(--border); }
 .action-entry { overflow-wrap: anywhere; }
 .plan-preview .plan-host { flex-basis: 32%; }
-.plan-host small { display: block; color: var(--text-2); font-size: 11px; }
+.plan-host small { display: block; color: var(--text-2); font-size: var(--text-xs); }
 .plan-content { flex: 1; min-width: 0; }
 .plan-content > .plan-action { display: block; }
 .plan-route { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; color: var(--text-muted); }

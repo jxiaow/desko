@@ -65,22 +65,23 @@ const probeLabel = (kind: ProbeJob['kind']) => ({ probe: '正在探测', row: '�
 .probe-box { flex: 1; min-width: 0; }
 .probe-box input {
   width: 100%;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--input-bg);
   color: var(--text-1);
-  font: 400 13px/1.5 var(--font-ui);
+  font: 400 var(--text-sm)/1.5 var(--font-ui);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .probe-box input::placeholder { color: var(--text-muted); opacity: 1; }
-.probe-box input:focus { border-color: var(--accent); }
+.probe-box input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .bp-probe .btn-primary {
-  height: 34px;
+  height: 32px;
   flex-shrink: 0;
   white-space: nowrap;
-  font-size: 13px;
-  border-radius: 7px;
+  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
   padding: 0 16px;
 }
 .probe-help { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

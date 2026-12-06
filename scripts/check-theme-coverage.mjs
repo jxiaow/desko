@@ -76,7 +76,7 @@ function collectBlocks(css) {
       blocks.push({ kind: 'base', theme: base[1] ?? 'root', selector, decls: parseDecls(m[2]) })
     } else if (accent) {
       blocks.push({ kind: 'accent', polarity: accent[1], accent: accent[2], selector, decls: parseDecls(m[2]) })
-    } else if (/^\[data-theme="[\w-]+"\]$/.test(selector)) {
+    } else if (/^\[data-theme="[\w-]+"\]/.test(selector)) {
       const t = /\[data-theme="([\w-]+)"\]/.exec(selector)[1]
       blocks.push({ kind: 'base', theme: t, selector, decls: parseDecls(m[2]) })
     } else {
@@ -222,7 +222,12 @@ const defined = new Set(css.match(/--[\w-]+(?=\s*:)/g) || [])
 /* 组件局部变量：在 .vue / 页面作用域里自定自用，不归全局主题管
    --h / --ftc 由组件内联给；--toast-side / --toast-right 由 App.vue 按内容区域边距喂；--gc-hue 由收藏页按分类哈希给；
    --usage-* 由 CodexUsagePanel 按极性提供给图表子组件；--range-index 由用量窗口切换自己内联给。 */
-const LOCAL_SLOTS = new Set(['--h', '--ftc', '--toast-side', '--toast-right', '--gc-hue', '--usage-fresh', '--usage-cached', '--usage-output', '--range-index'])
+const LOCAL_SLOTS = new Set([
+  '--h', '--ftc', '--toast-side', '--toast-right', '--gc-hue',
+  '--usage-fresh', '--usage-cached', '--usage-output', '--range-index',
+  '--hud-open-x', '--hud-open-y', '--quota-angle', '--mv-dur', '--hud-heading-delay',
+  '--entry-brand', '--shell-wallpaper',
+])
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -265,6 +270,31 @@ for (const [slot, where] of usedSlots) {
   if (!defined.has(slot) && !LOCAL_SLOTS.has(slot)) {
     problems.push(`未定义的槽位 ${slot}\n        ${[...where].slice(0, 6).join('\n        ')}`)
   }
+}
+
+/* ---- 7. workspace-themes.css 亮/暗主块槽位对齐检查 ---- */
+const WORKSPACE_CSS_PATH = join(ROOT, 'src', 'styles', 'workspace-themes.css')
+const wsCss = stripComments(readFileSync(WORKSPACE_CSS_PATH, 'utf8'))
+const wsLightSlots = new Set()
+const wsDarkSlots = new Set()
+const wsBlockRe = /([^{}]+)\{([^{}]*)\}/g
+let wm
+while ((wm = wsBlockRe.exec(wsCss))) {
+  const sel = wm[1].trim().replace(/\s+/g, ' ')
+  if (sel.startsWith(':root[data-layout="workspace"]:is([data-theme="light"]')) {
+    for (const d of parseDecls(wm[2])) wsLightSlots.add(d.name)
+  } else if (sel.startsWith(':root[data-layout="workspace"]:is([data-theme="dark"]')) {
+    for (const d of parseDecls(wm[2])) wsDarkSlots.add(d.name)
+  }
+}
+const wsDarkExtraAllowed = new Set(['--code-fg'])
+const wsMissingInDark = [...wsLightSlots].filter((s) => !wsDarkSlots.has(s))
+const wsMissingInLight = [...wsDarkSlots].filter((s) => !wsLightSlots.has(s) && !wsDarkExtraAllowed.has(s))
+if (wsMissingInDark.length) {
+  problems.push(`workspace-themes.css 暗色块少了 ${wsMissingInDark.length} 个亮色槽位\n        ${wsMissingInDark.join('\n        ')}`)
+}
+if (wsMissingInLight.length) {
+  problems.push(`workspace-themes.css 亮色块少了 ${wsMissingInLight.length} 个暗色槽位\n        ${wsMissingInLight.join('\n        ')}`)
 }
 
 /* ---- 报告 ---- */

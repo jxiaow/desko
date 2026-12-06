@@ -1282,7 +1282,7 @@ defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, undo
   padding: 5px;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  background: color-mix(in srgb, var(--panel-bg) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid var(--border);
@@ -1351,7 +1351,7 @@ defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, undo
   width: max-content;
   min-height: 36px;
   padding: 4px;
-  background: color-mix(in srgb, var(--panel-bg) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid var(--border);
@@ -1426,7 +1426,7 @@ defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, undo
   gap: 6px;
   max-width: min(360px, calc(100vw - 24px));
   padding: 5px 8px;
-  background: color-mix(in srgb, var(--panel-bg) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid var(--border);

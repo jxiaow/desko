@@ -248,16 +248,14 @@ const duplicateEntry = async (entry: Entry) => {
     @toggle-password="togglePassword"
     @open-url="openUrl"
   />
-  <div v-else class="entries-empty-detail">
-    <AppIcon name="navEntries" :size="22" />
-    <h2>未选择条目</h2>
-    <p>选择左侧的收藏查看详情。</p>
+  <div v-else class="detail-empty-state entries-empty-detail">
+    <div class="detail-empty-icon"><AppIcon name="navEntries" :size="20" /></div>
+    <h2 class="detail-empty-title">未选择条目</h2>
+    <p class="detail-empty-desc">选择左侧的收藏查看详情。</p>
   </div>
   </EntriesModule>
 </template>
 
 <style scoped>
-.entries-empty-detail { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-muted); }
-.entries-empty-detail h2, .entries-empty-detail p { margin: 0; font-size: var(--text-base); }
-.entries-empty-detail h2 { color: var(--text); }
+.entries-empty-detail { flex: 1; }
 </style>

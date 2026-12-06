@@ -377,24 +377,25 @@ function pct(part: number, whole: number): number {
   min-height: 76px;
   padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--rim);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
-.usg-kpi strong { font-family: var(--font-mono); font-size: 20px; line-height: 1.1; color: var(--text); }
+.usg-kpi strong { font-family: var(--font-mono); font-size: var(--text-2xl); line-height: 1.1; color: var(--text); }
 .usg-kpi .usg-rate { color: var(--text-brand); }
 .usage-trend { padding: 14px 18px 0; }
 .usage-trend-head { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .usage-trend-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
 .usg-metrics { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; }
 .usg-metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-.usg-metric dt { font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-.metric-share { margin-left: 0; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usg-metric dt { font-size: var(--text-xs); color: var(--text-muted); display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.metric-share { margin-left: 0; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usg-metric dt::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; background: var(--usage-fresh); }
 .usg-metric[data-metric='cached'] dt::before { background: var(--usage-cached); }
 .usg-metric[data-metric='output'] dt::before { background: var(--usage-output); }
-.usg-metric dd { margin: 0; font-size: 11px; font-weight: 600; font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--text); }
+.usg-metric dd { margin: 0; font-size: var(--text-xs); font-weight: 600; font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--text); }
 .composition-track { display: flex; height: 7px; overflow: hidden; border-radius: 999px; background: var(--track-bg); margin: 0 0 8px; }
 .composition-track > span { height: 100%; border-radius: 2px; transition: width 260ms var(--ease-out, ease); }
 .composition-track > span:first-child { border-radius: 999px 2px 2px 999px; }
@@ -412,11 +413,11 @@ function pct(part: number, whole: number): number {
 }
 .usg-breakdown { padding: 14px 20px; }
 .usg-breakdown-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.usg-tabs { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: var(--bg-sunken, var(--fill)); border: 1px solid var(--border-subtle); }
-.usg-tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.usg-tabs { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--seg-bg); border: 1px solid var(--border); }
+.usg-tab { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--text-xs); font-weight: 500; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .usg-tab:hover { color: var(--text); }
-.usg-tab.active { background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-card); }
-.usg-tab-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-faint); }
+.usg-tab.active { background: var(--surface-2); color: var(--text); box-shadow: var(--rim); }
+.usg-tab-count { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--text-faint); }
 .usg-tab.active .usg-tab-count { color: var(--text-muted); }
 .usg-table-scroll { overflow-x: auto; margin-top: 2px; }
 .usg-table-scroll table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); white-space: nowrap; }
@@ -446,7 +447,7 @@ function pct(part: number, whole: number): number {
   padding-inline: 16px;
 }
 .usg-breakdown-grid > :not(:first-child), .usg-model-row > :not(:first-child) { text-align: right; }
-.usg-column-head { min-height: 32px; background: var(--head-bg); color: var(--text-3); font-size: 11px; }
+.usg-column-head { min-height: 34px; background: var(--head-bg); color: var(--text-3); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .usg-daily-body .usg-table-scroll { margin: 0; }
 .usg-daily-table tr { border-top: 1px solid var(--border-subtle); }
 .usg-daily-table :is(th, td) { border: 0; padding: 0; }
@@ -476,7 +477,7 @@ function pct(part: number, whole: number): number {
 .usg-drill-search { margin-inline-start: auto; min-width: min(175px, 100%); }
 .usg-ms-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; min-width: 0; }
 .usg-session-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usg-ms-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; font-size: 11px; color: var(--text-muted); }
+.usg-ms-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; font-size: var(--text-xs); color: var(--text-muted); }
 .usg-ms-meta > span { overflow: hidden; text-overflow: ellipsis; }
 .usg-ms-copy { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; }
 .usg-ms-copy:hover { color: var(--text); background: var(--hover); }
@@ -489,7 +490,7 @@ function pct(part: number, whole: number): number {
 }
 .usg-model-label { min-width: 0; }
 .usg-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--text); }
-.usg-model-pct { margin-inline-start: 5px; color: var(--text-muted); font-size: 10px; }
+.usg-model-pct { margin-inline-start: 5px; color: var(--text-muted); font-size: var(--text-xs); }
 .usg-track { display: block; max-width: 96px; height: 3px; margin-top: 3px; border-radius: 999px; background: var(--bg-sunken, var(--fill)); overflow: hidden; }
 .usg-fill { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 260ms var(--ease-out, ease); }
 .usg-model:nth-of-type(2) .usg-fill { opacity: 0.62; }

@@ -325,7 +325,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.auth-dialog { width: min(440px, calc(100vw - 32px)); height: min(360px, calc(100dvh - 40px)); }
+.auth-dialog { width: min(440px, calc(100vw - 32px)); min-height: 280px; max-height: calc(100dvh - 40px); }
 .auth-content { min-height: 0; overflow-y: auto; scrollbar-gutter: auto; padding: 8px 20px 14px 20px; }
 .auth-content .form-group { margin-bottom: 10px; }
 .auth-content .form-group label { margin-bottom: 4px; }

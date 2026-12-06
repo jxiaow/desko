@@ -53,14 +53,15 @@ if (!props.loading && !activePaths.value.length) void addPath(false)
 .paths-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
 .path-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 8px; align-items: center; }
 .path-row input {
-  width: 100%; min-width: 0; height: 26px; padding: 0 10px; font-size: 12px;
+  width: 100%; min-width: 0; height: 30px; padding: 0 10px; font-size: var(--text-xs);
   color: var(--text); background: var(--input-bg);
-  border: 1px solid var(--border); border-radius: 7px; outline: none;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.path-row input:focus { border-color: var(--accent); }
+.path-row input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .url-mono { font-family: var(--font-mono); }
-.path-button { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-height: 26px; padding-inline: 8px; border-radius: 6px; white-space: nowrap; font-size: 12px; }
-.paths-header .path-button { min-height: 22px; height: 22px; }
+.path-button { display: inline-flex; align-items: center; justify-content: center; height: 30px; min-height: 30px; padding-inline: 8px; border-radius: var(--radius-sm); white-space: nowrap; font-size: var(--text-xs); }
+.paths-header .path-button { min-height: 24px; height: 24px; }
 .remove-path { border: 1px solid transparent; background: var(--danger-soft); color: var(--danger); cursor: pointer; }
 .remove-path:hover { border-color: var(--danger); }
 @media (max-width: 760px) {

@@ -38,7 +38,7 @@ watch(() => props.busy, busy => { if (busy) panel.value?.focus() }, { flush: 'po
 .codex-account-confirm[aria-busy="true"] .confirm-escape { display: none; }
 .codex-account-confirm .dialog-footer .btn-danger { max-width: calc(100% - 64px); overflow: hidden; text-overflow: ellipsis; }
 .codex-account-confirm .confirm-escape { display: flex; align-items: center; gap: 4px; margin-right: auto; color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
-.codex-account-confirm .confirm-escape kbd { padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-bg); font: var(--text-caption)/1.3 var(--font-ui); }
+.codex-account-confirm .confirm-escape kbd { padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-surface); font: var(--text-caption)/1.3 var(--font-ui); }
 .codex-account-confirm .scope-nowrap { white-space: nowrap; }
 .codex-account-confirm .confirm-copy { font-size: var(--text-content); line-height: var(--leading-copy); color: var(--text-secondary); overflow-wrap: anywhere; }
 .codex-account-confirm .confirm-copy b { color: var(--text); font-weight: 600; }

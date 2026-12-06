@@ -34,11 +34,11 @@ const TOPMOST = '.app-tip'
 const LAYERS = [
   { sel: '.dialog-overlay', z: 1000, group: 'modal', why: '模态遮罩：全站唯一一档，SettingsDialog 的 scoped 同名规则与它同值同义' },
   { sel: '.pane-overlay', z: 1100, group: 'pane', why: '设置面板内的二级遮罩，必须盖住自己身处的弹窗' },
+  { sel: '.password-overlay', z: 1100, group: 'pane', why: '修改主密码弹窗遮罩，与 pane-overlay 同档，压在设置弹窗之上' },
   { sel: '.quit-overlay', z: 1100, group: 'pane', why: '退出确认遮罩，与 pane-overlay 同档：都是压在弹窗上的一层薄遮罩，永不同时出现' },
   { sel: '.switch-guard', z: 1200, group: 'pane-top', why: '档案面板开关的确认罩，要盖住同面板的 pane-overlay' },
   { sel: '.popover.modal', z: 1500, group: 'pop', why: '弹窗内的下拉浮层：高于弹窗与面板浮层，仍低于通知' },
   { sel: '.toast', z: 2000, group: 'notice', why: '全局通知：压在包括弹窗内浮层在内的一切内容之上' },
-  { sel: '.fs-drop-hint', z: 9000, group: 'drag', why: '原生拖入落点纱：拖拽期间弹窗还开着也得看得见，故高于全部常规浮层' },
   { sel: '.category-dropdown-teleported', z: 10000, group: 'teleport', why: 'teleport 到 body 的分类下拉：脱离 .dialog 的层叠上下文，只能靠远超常规档的值压住遮罩' },
   { sel: '.hover-blocker', z: 10000, group: 'teleport', why: '窗口恢复后的首击抑制罩：与分类下拉同值，两者不会同时可见' },
   { sel: '.app-tip', z: 10010, group: 'tip', why: '全局悬停提示：不吃事件，理当永远最顶' },

@@ -23,6 +23,6 @@ onBeforeUnmount(() => mobileQuery?.removeEventListener('change', updateMobile))
 </template>
 
 <style scoped>
-.workspace-directory-toggle { flex-shrink: 0; height: 30px; }
+.workspace-directory-toggle { flex-shrink: 0; width: 28px; height: 28px; padding: 0; border-radius: var(--radius-sm); }
 .workspace-directory-toggle[aria-expanded="true"] { background: var(--sidebar-active); color: var(--text-brand); }
 </style>

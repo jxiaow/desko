@@ -120,15 +120,15 @@ const formatNumber = (value: number) => value.toLocaleString('zh-CN', { maximumF
 .quota-compact .q.weekly-column { grid-column: 2; }
 .quota-compact .q { gap: 1px; }
 .quota-compact .q-top { gap: 4px; }
-.quota-compact .q-tag, .quota-compact .q-meta { font-size: 11px; line-height: 1.2; }
-.quota-compact .q-num { font-family: var(--font-mono); font-size: 12px; }
+.quota-compact .q-tag, .quota-compact .q-meta { font-size: var(--text-xs); line-height: 1.25; }
+.quota-compact .q-num { font-family: var(--font-mono); font-size: var(--text-xs); }
 .quota-compact .q-bar { height: 2px; }
 .quota-hero { container: codex-hero-quota / inline-size; }
 .quota-hero .weekly-window .q-bar i { background: var(--accent); opacity: .55; }
-.quota-hero .q-top .q-when { min-width: 0; margin-inline-end: auto; font: 10.5px "Cascadia Code", "JetBrains Mono", Consolas, var(--font-ui); }
+.quota-hero .q-top .q-when { min-width: 0; margin-inline-end: auto; font: var(--text-xs) var(--font-mono); }
 .quota-hero .q-top { gap: 3px 5px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
 .quota-hero .q-num { grid-column: 3; grid-row: 1; justify-self: end; }
-.quota-hero .reset-credits { grid-column: 2; font-size: 11px; }
+.quota-hero .reset-credits { grid-column: 2; font-size: var(--text-xs); }
 .quota-hero .hourly-window:not(.low, .mid) .q-bar i { background: var(--ok); }
 .quota-hero .q-top :deep(.q-when) { white-space: normal; overflow-wrap: normal; }
 @container codex-hero-quota (min-width: 285px) {
@@ -138,7 +138,7 @@ const formatNumber = (value: number) => value.toLocaleString('zh-CN', { maximumF
 }
 .quota-hero .q:is(.hourly-window, .weekly-window) .q-tag { flex-shrink: 0; }
 .quota-compact .q-meta { display: block; }
-.quota-compact .q-meta :deep(.q-when) { font: 10.5px/1.3 "Cascadia Code", "JetBrains Mono", Consolas, var(--font-ui); }
+.quota-compact .q-meta :deep(.q-when) { font: var(--text-xs)/1.3 var(--font-mono); }
 .quota-compact .hourly-window .q-num { color: var(--ok); }
 .q-num small { color: inherit; }
 .quota-compact .hourly-window:is(.mid, .low) .q-num { color: var(--warn); }
@@ -159,7 +159,7 @@ const formatNumber = (value: number) => value.toLocaleString('zh-CN', { maximumF
   :global(.app-root.web-runtime .quota-compact .hourly-window .q-num) {
     position: absolute;
     inset: 12px 14px auto auto;
-    font-size: 15px;
+    font-size: var(--text-lg);
     font-weight: 700;
   }
   :global(.app-root.web-runtime .quota-compact .q:is(.hourly-window, .weekly-window)) {

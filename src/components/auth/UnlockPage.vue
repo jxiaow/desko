@@ -208,9 +208,9 @@ onUnmounted(() => {
 .auth-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .lock-form { width: min(300px, 100%); display: grid; gap: 10px; }
 .lock-quote + .lock-form { margin-top: 6px; }
-.unlock-btn { height: 34px; font-size: 13px; }
+.unlock-btn { height: 36px; font-size: var(--text-sm); }
 .lock-title + .lock-form .auth-error-slot { position: static; min-height: 18px; margin-top: 0; }
-.lock-brand { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 11px; }
+.lock-brand { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
 .lock-brand .brand-mark { width: 16px; height: 16px; font-size: 10px; }
 .quote-ch {
   display: inline-block;
