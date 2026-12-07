@@ -437,7 +437,7 @@ watchEffect(() => {
   font-size: var(--text-sm);
   color: var(--text);
 }
-.tab-pop-list { max-height: 192px; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; }
+.tab-pop-list { max-height: 192px; overflow-y: auto; scrollbar-gutter: stable; }
 .tab-pop-list .tag-opt { height: 28px; padding-inline: 9px; border-radius: 6px; font-size: 12px; justify-content: space-between; }
 .tab-pop-list .tag-opt + .tag-opt { margin-top: 6px; }
 .tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
