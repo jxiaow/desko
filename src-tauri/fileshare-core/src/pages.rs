@@ -118,7 +118,7 @@ pub fn render_rows(rows: &[RowData], search: &str) -> String {
     rows.iter()
         .map(|r| {
             format!(
-                r#"<div class="t-row frow"><span class="fmain">{avatar}<span class="fname" title="{name}">{name}</span></span><span class="fdir mono" title="{full}">{tail}</span><span class="fsize mono">{size}</span><a class="btn btn-primary row-action" href="{href}" download aria-label="下载 {name}">下载</a></div>"#,
+                r#"<div class="t-row frow"><span class="fmain">{avatar}<span class="fname" title="{name}">{name}</span></span><span class="fdir mono" title="{full}">{tail}</span><span class="fsize mono">{size}</span><a class="btn btn-primary row-action" href="{href}" download="{name}" aria-label="下载 {name}">下载</a></div>"#,
                 avatar = file_avatar(&r.name),
                 name = html_escape(&r.name),
                 full = html_escape(&r.share_dir),
@@ -211,8 +211,9 @@ fn render_message(entry: &crate::messages::Message, share_dirs: &[std::path::Pat
         let index = entry.share_index(share_dirs);
         let download = match index.filter(|&i| share_dirs[i].join(&entry.name).is_file()) {
             Some(i) => format!(
-                r#"<a class="btn btn-primary row-action" href="{}" download>下载</a>"#,
-                html_escape(&download_href(i, &entry.name))
+                r#"<a class="btn btn-primary row-action" href="{}" download="{}">下载</a>"#,
+                html_escape(&download_href(i, &entry.name)),
+                html_escape(&entry.name),
             ),
             None => r#"<span class="mgone">已不在共享目录</span>"#.to_string(),
         };
@@ -562,6 +563,7 @@ mod tests {
         // 文件类型和大小与文件名同排，下载指向共享目录里的文件。
         assert!(html.contains(">PDF</span>") && html.contains("2.4 MB ·"), "{html}");
         assert!(html.contains("/download?share=0&amp;name="), "{html}");
+        assert!(html.contains(r#"download="报告.pdf""#), "{html}");
         assert!(html.contains(r#"data-kind="file""#), "{html}");
         // 文件消息没有"复制"（复制的是一串名字，没意义）
         assert!(!html.contains(r#"data-copy="1""#), "{html}");

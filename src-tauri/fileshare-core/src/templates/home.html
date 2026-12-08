@@ -1268,13 +1268,20 @@ body { min-height: 100dvh; height: auto; }
       filesBtn.setAttribute('aria-pressed', String(open));
       if (!open) refreshStream();
     }
+    var tabStorageKey = 'desko.fileshare.activeTab';
+    function selectTab(open) {
+      showFiles(open);
+      try { window.localStorage.setItem(tabStorageKey, open ? 'files' : 'history'); } catch (_) {}
+    }
     document.getElementById('up-files').addEventListener('click', function () {
-      closeUp(); showFiles(true); filesBtn.focus(); refreshList();
+      closeUp(); selectTab(true); filesBtn.focus(); refreshList();
     });
-    filesBtn.addEventListener('click', function () { showFiles(true); refreshList(); });
-    historyBtn.addEventListener('click', function () { showFiles(false); });
+    filesBtn.addEventListener('click', function () { selectTab(true); refreshList(); });
+    historyBtn.addEventListener('click', function () { selectTab(false); });
 
-    if (searchInput.value || selectedDirectory) showFiles(true);
+    var savedTab;
+    try { savedTab = window.localStorage.getItem(tabStorageKey); } catch (_) {}
+    if (searchInput.value || selectedDirectory || savedTab === 'files') showFiles(true);
     updateChrome();
   })();
   </script>

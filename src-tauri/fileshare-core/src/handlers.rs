@@ -226,7 +226,7 @@ fn dispatch(
             .unwrap_or(false);
         if !authed {
             let next = original_target(method, path, query);
-            return if method == "GET" {
+            return if matches!(method, "GET" | "HEAD") {
                 ok_respond(request, redirect_resp(&format!("/login?next={}", url_encode(&next)), None))
             } else {
                 ok_respond(request, html_resp(StatusCode(401), &pages::login_page(Some("口令不正确"), &next, &login), None))
@@ -247,7 +247,7 @@ fn dispatch(
             ).with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
             ok_respond(request, response)
         }
-        ("GET", "/download") => handle_download(request, state, cfg, query),
+        ("GET" | "HEAD", "/download") => handle_download(request, state, cfg, query),
         ("POST", "/settings") => handle_settings_post(request, state),
         ("POST", "/upload") => handle_upload(request, state, cfg, query, content_type),
         ("POST", "/text") => handle_text_post(request, state, query),
@@ -426,20 +426,22 @@ fn handle_download(
     let Ok(file) = std::fs::File::open(&target) else {
         return fail(request, text_resp(StatusCode(404), "File not found"));
     };
+    let Ok(meta) = file.metadata() else {
+        return fail(request, text_resp(StatusCode(404), "File not found"));
+    };
 
-    // data_length=None → tiny_http 走 chunked，大文件不进内存
+    // 提供文件长度给下载客户端，同时流式读取文件。
     let response = Response::new(
         StatusCode(200),
         download_headers(&target),
-        BufReader::new(file),
+        std::io::Read::take(BufReader::new(file), meta.len()),
+        usize::try_from(meta.len()).ok(),
         None,
-        None,
-    );
+    ).with_chunked_threshold(usize::MAX);
     ok_respond(request, response)
 }
 
 /// 文件名纯 ASCII 可打印就直接放，否则 RFC 5987 filename*=UTF-8''（同 ftp 版策略）。
-/// 不带 Content-Length——长度交给 chunked。
 pub fn download_headers(path: &std::path::Path) -> Vec<Header> {
     let name = path
         .file_name()
@@ -959,6 +961,7 @@ mod tests {
         let body = resp.into_string().unwrap();
         assert!(body.contains("小文件.txt") || body.contains("&#23567;"));
         assert!(body.contains("1 个文件"));
+        assert!(body.contains(r#"download="小文件.txt""#));
 
         // partial
         let resp = ureq::get(&format!("{}/?partial=1", base)).call().unwrap();
@@ -976,9 +979,16 @@ mod tests {
         assert!(body.contains("0 个文件"));
 
         // 下载：中文名走 RFC5987
-        let resp = ureq::get(&format!("{}/download?share=0&name={}", base, url_encode("小文件.txt")))
-            .call()
-            .unwrap();
+        let download_url = format!("{}/download?share=0&name={}", base, url_encode("小文件.txt"));
+        let head = ureq::head(&download_url).call().unwrap();
+        assert_eq!(head.status(), 200);
+        assert_eq!(head.header("Content-Length"), Some("12"));
+        let head_disposition = head.header("Content-Disposition").unwrap().to_owned();
+        assert!(head.into_string().unwrap().is_empty());
+
+        let resp = ureq::get(&download_url).call().unwrap();
+        assert_eq!(resp.header("Content-Length"), Some("12"));
+        assert_eq!(resp.header("Content-Disposition"), Some(head_disposition.as_str()));
         assert_eq!(resp.status(), 200);
         let disp = resp.header("Content-Disposition").unwrap_or("");
         assert!(disp.contains("filename*=UTF-8''"), "disp={}", disp);
