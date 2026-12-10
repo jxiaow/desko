@@ -26,6 +26,7 @@ defineOptions({ name: 'antigravity' })
 type Filter = 'all' | 'attention' | 'low'
 type Action = 'export' | 'recycle' | 'delete'
 type Method = 'google' | 'local' | 'json'
+type QuotaRefreshSource = 'all' | 'selected' | 'account'
 
 const accounts = ref<AgyAccount[]>([])
 const distros = ref<string[]>([])
@@ -51,6 +52,8 @@ const targetError = ref('')
 const discoveryError = ref('')
 const rowErrors = ref<Record<string, string>>({})
 const refreshing = ref('')
+const quotaRefresh = ref<{ source: QuotaRefreshSource; accountId?: string }>()
+const backgroundRefreshing = computed(() => quotaRefresh.value ? '' : refreshing.value)
 const loaded = ref(false)
 const searching = ref('')
 const filter = ref<Filter>('all')
@@ -406,12 +409,18 @@ async function applyConfirmation() {
 }
 
 const alerted = new Set<string>()
-async function refresh(ids: string[], automatic = false) {
+async function refresh(source: QuotaRefreshSource | 'automatic', ids: string[]) {
   const rows = saved.value.filter(row => ids.includes(row.id))
   if (!rows.length) return
-  menu.value = undefined
   await run('正在刷新额度…', async () => {
+    menu.value = undefined
     const nextTarget = agyTarget(quotaTarget.value)
+    const automatic = source === 'automatic'
+    let feedback: Promise<void> | undefined
+    if (source !== 'automatic') {
+      quotaRefresh.value = { source, accountId: source === 'account' ? rows[0].id : undefined }
+      feedback = new Promise(resolve => setTimeout(resolve, 360))
+    }
     let failed = 0
     let low = 0
     try {
@@ -434,6 +443,8 @@ async function refresh(ids: string[], automatic = false) {
       }
     } finally {
       refreshing.value = ''
+      if (feedback) await feedback
+      quotaRefresh.value = undefined
     }
     if (failed) error.value = rows.length === 1 ? rowErrors.value[rows[0].id] : `${failed} 个账号刷新失败，原有额度已保留。`
     if (low) toast.showToast(`${low} 个账号的额度已达到低额阈值`, 'info')
@@ -443,7 +454,7 @@ async function refresh(ids: string[], automatic = false) {
 
 function refreshTimer() {
   if (!(pageActive.value && view.value === 'accounts' && !checking.value && !modal.value && document.visibilityState === 'visible')) return
-  void refresh(saved.value.map(row => row.id), true)
+  void refresh('automatic', saved.value.map(row => row.id))
 }
 let clock: ReturnType<typeof setInterval> | undefined
 let auto: ReturnType<typeof setInterval> | undefined
@@ -491,8 +502,9 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
               <span class="cx-action-label">{{ multi ? '完成' : '选择' }}</span>
             </button>
             <button class="btn-secondary bar-btn cx-compact-action" :disabled="!saved.length || !!checking" type="button"
-              title="刷新配额" aria-label="刷新配额" @click="refresh(saved.map(row => row.id))">
-              <span class="cx-action-label">刷新配额</span>
+              :aria-busy="quotaRefresh?.source === 'all'" @click="refresh('all', saved.map(row => row.id))">
+              <span class="quota-refresh-icon"><AppIcon name="refresh" :size="13" /></span>
+              <span class="cx-action-label">{{ quotaRefresh?.source === 'all' ? '正在刷新' : '刷新配额' }}</span>
             </button>
             <CreateAction class="add-btn" label="添加账号" :disabled="!loaded || !!checking" @click="openAdd()" />
           </template>
@@ -515,7 +527,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
       </div>
     </div>
     <template v-else>
-      <p v-if="checking && !modal" class="switch-line" role="status"><AppIcon name="refresh" :size="12" />{{ checking }}</p>
+      <p v-if="checking && !modal && !quotaRefresh" class="switch-line" role="status"><AppIcon name="refresh" :size="12" />{{ checking }}</p>
       <p v-if="error && !modal && (saved.length || trash)" class="agy-error" role="alert">{{ error }}</p>
 
       <div v-if="trash" class="thr-view">
@@ -648,8 +660,8 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
                   </span>
                 </div>
                 <p v-if="row.note || row.name" class="acc-email" :title="row.note || row.name">{{ row.note || row.name }}</p>
-                <p v-if="refreshing === row.id || row.quota?.source === 'google'" class="acc-email" :title="row.quota?.cliWarning">
-                  {{ refreshing === row.id ? '正在刷新…' : 'Google 备用配额' }}
+                <p v-if="backgroundRefreshing === row.id || row.quota?.source === 'google'" class="acc-email" :title="row.quota?.cliWarning">
+                  {{ backgroundRefreshing === row.id ? '正在刷新…' : 'Google 备用配额' }}
                 </p>
               </div>
             </div>
@@ -658,14 +670,19 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
             <span class="acc-acts">
               <button v-if="!multi" class="action-btn" :class="{ primary: row.id !== current?.id }" type="button" :disabled="!!checking"
                 :aria-label="row.id === current?.id ? '重新应用' : '切换账号'" @click.stop="openSwitch(row)">{{ row.id === current?.id ? '重用' : '切换' }}</button>
-              <button class="ib acc-more" type="button" :aria-label="`${row.email}的更多操作`" title="更多操作" :aria-expanded="menu?.row.id === row.id"
-                :disabled="!!checking" @click.stop="menu = menu?.row.id === row.id ? undefined : { row, anchor: $event.currentTarget as HTMLElement }"><AppIcon name="dots" :size="15" /></button>
+              <button class="ib acc-more" type="button" :disabled="!!checking" :aria-busy="quotaRefresh?.accountId === row.id"
+                :aria-label="quotaRefresh?.accountId === row.id ? `${row.email}正在刷新配额` : `${row.email}的更多操作`"
+                :title="quotaRefresh?.accountId === row.id ? '正在刷新' : '更多操作'" :aria-expanded="menu?.row.id === row.id"
+                @click.stop="menu = menu?.row.id === row.id ? undefined : { row, anchor: $event.currentTarget as HTMLElement }">
+                <AppIcon v-if="quotaRefresh?.accountId === row.id" class="quota-refresh-icon" name="refresh" :size="15" />
+                <AppIcon v-else name="dots" :size="15" />
+              </button>
             </span>
           </article>
         </div>
 
         <PopoverMenu v-if="menu && pageActive" :anchor="menu.anchor" :width="184" panel-class="codex-account-menu" aria-label="账号操作" @close="menu = undefined">
-          <button class="pop-item" type="button" role="menuitem" @click="refresh([menu.row.id])"><AppIcon name="refresh" :size="14" />刷新配额</button>
+          <button class="pop-item" type="button" role="menuitem" @click="refresh('account', [menu.row.id])"><AppIcon name="refresh" :size="14" />刷新配额</button>
           <button v-if="distros.length" class="pop-item" type="button" role="menuitem" @click="openSwitch(menu.row, true)">
             <AppIcon name="terminal" :size="14" />在 WSL 中使用
           </button>
@@ -682,7 +699,10 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
       <div v-if="multi" class="batch-dock" aria-label="批量操作">
         <span class="dock-count">已选 {{ picked.length }} 条</span>
         <button class="dock-btn" type="button" :disabled="!visible.length || !!checking" @click="selectAll"><AppIcon name="checkall" :size="12" />{{ allPicked ? '取消全选' : filtersActive ? '全选筛选结果' : '全选' }}</button>
-        <button v-if="!trash" class="dock-btn" type="button" :disabled="!picked.length || !!checking" @click="refresh(picked)"><AppIcon name="refresh" :size="12" />刷新配额</button>
+        <button v-if="!trash" class="dock-btn" type="button" :disabled="!picked.length || !!checking" :aria-busy="quotaRefresh?.source === 'selected'"
+          @click="refresh('selected', picked)">
+          <AppIcon class="quota-refresh-icon" name="refresh" :size="12" />{{ quotaRefresh?.source === 'selected' ? '正在刷新' : '刷新配额' }}
+        </button>
         <button class="dock-btn" type="button" :disabled="!picked.length || !!checking" @click="ask('export', picked)"><AppIcon name="download" :size="12" />导出所选 JSON</button>
         <span class="dock-sep"></span>
         <button v-if="trash" class="dock-btn" type="button" :disabled="!picked.length || !!checking" @click="mutate('restore', picked)"><AppIcon name="undo" :size="12" />恢复选中</button>

@@ -1057,12 +1057,6 @@ watchEffect(() => {
 
 <style scoped>
 .badge.wsl { display: inline-flex; align-items: center; gap: 4px; line-height: 1; color: var(--text-secondary); border: 0; background: var(--fill); }
-.quota-refresh-icon { display: inline-flex; flex: 0 0 auto; }
-[aria-busy="true"] > .quota-refresh-icon { animation: quota-refresh-turn 650ms linear infinite; }
-@keyframes quota-refresh-turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  [aria-busy="true"] > .quota-refresh-icon { animation: none; }
-}
 .switch-row-status { color: var(--text-muted); font-size: var(--text-xs); }
 .pop-note { padding: 8px; margin: 4px 0 0; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
 .pop-item:disabled { opacity: 1; color: var(--text-muted); cursor: default; }

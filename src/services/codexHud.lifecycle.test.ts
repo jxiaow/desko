@@ -151,6 +151,46 @@ it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', as
   expect(invoke).not.toHaveBeenCalledWith('antigravity_action', expect.anything())
 })
 
+it.each([
+  { label: '未保存间隔时默认每 10 分钟刷额度', setting: '', refreshesQuota: true },
+  { label: '明确关闭时只读本地用量', setting: '{"interval":0}', refreshesQuota: false },
+])('AGY 锁屏挂件 $label', async ({ setting, refreshesQuota }) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  moduleFlags.codex = false
+  moduleFlags.antigravity = true
+  let finishSettings!: (value: string) => void
+  const pendingSettings = new Promise<string>(resolve => { finishSettings = resolve })
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key =>
+    key === 'antigravity_quota_settings' ? pendingSettings : '')
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === 'desko_hud_show') return true
+    if (cmd !== 'desko_hud_refresh_locked') return
+    return args?.refreshQuota
+      ? { agyQuota: { hourly: .53, weekly: .76, model: null } }
+      : { today: { tokens: 1234, costUsd: null } }
+  })
+
+  await activateCodexHudBridge(false)
+  await ready()
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(lockedRefreshes()).toBe(0)
+  finishSettings(setting)
+  await flushPromises()
+
+  expect(invoke).toHaveBeenCalledWith('desko_hud_refresh_locked', { source: 'antigravity', refreshQuota: false })
+  expect(lockedRefreshes(true)).toBe(refreshesQuota ? 1 : 0)
+  expect(payload().state).toMatchObject({
+    source: 'antigravity', locked: true, today: { tokens: 1234 },
+    primary: refreshesQuota ? { percentage: 53 } : null,
+    placeholder: refreshesQuota ? null : '额度自动刷新已关闭',
+  })
+  await vi.advanceTimersByTimeAsync(570_000)
+  expect(lockedRefreshes(true)).toBe(refreshesQuota ? 1 : 0)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(lockedRefreshes(true)).toBe(refreshesQuota ? 2 : 0)
+})
+
 it('AGY 备用模型额度可显示，轮询读取失败后保留缓存和失败状态', async () => {
   vi.useFakeTimers()
   moduleFlags.antigravity = true

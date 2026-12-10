@@ -49,6 +49,13 @@
 .cx-band-controls :is(.bar-btn, .create-action) { height: var(--workspace-button-height, 28px); min-height: var(--workspace-button-height, 28px); padding-inline: 10px; font-size: var(--text-xs); }
 .cx-band-controls .bar-btn > svg { display: none; }
 
+.quota-refresh-icon { display: inline-flex; flex: 0 0 auto; }
+[aria-busy="true"] > .quota-refresh-icon { animation: quota-refresh-turn 650ms linear infinite; }
+@keyframes quota-refresh-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  [aria-busy="true"] > .quota-refresh-icon { animation: none; }
+}
+
 .cx-tabs, .cx-tab, .cx-band-controls :is(.bar-btn, .create-action, .chip), .cx-pill, .acc-badges > span, .acc-acts > button {
   white-space: nowrap;
   flex-shrink: 0;

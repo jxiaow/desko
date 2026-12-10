@@ -60,15 +60,16 @@ export function agyQuotaWindows(row?: AgyAccount) {
 }
 
 const QUOTA_SETTINGS = 'antigravity_quota_settings'
+const DEFAULT_QUOTA_INTERVAL = 10
 export const agyQuotaIntervals = [0, 5, 10, 15, 30, 60]
 export const agyQuotaThresholds = [5, 10, 15, 20, 30, 50]
-export const agyQuotaSettings = reactive({ interval: 0, threshold: 20 })
+export const agyQuotaSettings = reactive({ interval: DEFAULT_QUOTA_INTERVAL, threshold: 20 })
 
 export async function loadAgyQuotaSettings() {
   const text = await settingsApi.getSetting(QUOTA_SETTINGS)
   let value: { interval?: number; threshold?: number } = {}
   try { value = JSON.parse(text || '{}') ?? {} } catch { /* use defaults for older or malformed settings */ }
-  agyQuotaSettings.interval = agyQuotaIntervals.find(interval => interval === value.interval) ?? 0
+  agyQuotaSettings.interval = agyQuotaIntervals.find(interval => interval === value.interval) ?? DEFAULT_QUOTA_INTERVAL
   agyQuotaSettings.threshold = agyQuotaThresholds.find(threshold => threshold === value.threshold) ?? 20
 }
 

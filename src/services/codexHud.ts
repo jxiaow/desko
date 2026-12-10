@@ -448,6 +448,7 @@ async function startLockedRefresh(): Promise<void> {
   await starting.catch(() => {})
   if (lockedStarting === starting) lockedStarting = null
   if (epoch !== lockedEpoch || !active || !hudWanted || !hudReady || dataActive) return
+  void pushState()
   refreshLockedData()
   lockedTimer = setInterval(refreshLockedData, USAGE_REFRESH_MS)
 }
@@ -474,7 +475,7 @@ function stopUsageRefresh(): void {
 function refreshOnResume(): void {
   if (!active || !hudWanted || document.visibilityState === 'hidden') return
   if (!dataActive) {
-    refreshLockedData()
+    if (lockedTimer) refreshLockedData()
     return
   }
   if (showsAgy()) void refreshAgyHud()

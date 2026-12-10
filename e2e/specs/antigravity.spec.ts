@@ -4,7 +4,10 @@ import { bootUnlocked, e2e } from '../helpers'
 test('Antigravity matches the Codex account layout and switches only the selected environment', async ({ page }) => {
   await page.setViewportSize({ width: 1040, height: 670 })
   await bootUnlocked(page, {
-    settings: { antigravity_enabled: 'true', codex_enabled: 'true', codex_quota_auto_refresh_minutes: '0' },
+    settings: {
+      antigravity_enabled: 'true', antigravity_quota_settings: '{"interval":0}',
+      codex_enabled: 'true', codex_quota_auto_refresh_minutes: '0',
+    },
     codex: { accounts: [
       { email: 'casey@example.com', plan_type: 'plus', hourly: 68, weekly: 60, current: true },
       { email: 'sam@example.com', plan_type: 'plus', hourly: 68, weekly: 76 },
@@ -96,12 +99,13 @@ test('Antigravity matches the Codex account layout and switches only the selecte
         return accounts.map(account => ({ ...account }))
       }
       if (request.action === 'quota') {
+        await (window as any).__agyQuotaGate
         const account = accounts.find(account => account.id === request.id)!
         if (request.background) {
           account.quota.groups[0].buckets[0].remaining = 0.19
           return structuredClone(accounts)
         }
-        if (++quotaAttempts > 1) throw new Error('AGY 与 Google 的连接中断')
+        if (++quotaAttempts === 2) throw new Error('AGY 与 Google 的连接中断')
         Object.assign(account.quota, { source: 'google' })
         return structuredClone(accounts)
       }
@@ -122,6 +126,13 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   const casey = page.locator('article', { hasText: 'casey@example.com' })
   const sam = page.locator('article', { hasText: 'sam@example.com' })
   const more = casey.getByRole('button', { name: 'casey@example.com的更多操作' })
+  const rowAction = casey.locator('.acc-more')
+  const toolbarRefresh = page.locator('.cx-band-controls .bar-btn[aria-busy]')
+  const holdQuota = () => page.evaluate(() => {
+    const state = window as any
+    state.__agyQuotaGate = new Promise<void>(resolve => { state.__agyReleaseQuota = resolve })
+  })
+  const releaseQuota = () => page.evaluate(() => (window as any).__agyReleaseQuota())
   await expect(sam.getByText('WSL', { exact: true })).toBeVisible()
   await expect(casey.getByText('当前', { exact: true })).toBeVisible()
   await expect(casey.getByText('0%', { exact: true })).toBeVisible()
@@ -129,13 +140,46 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   await expect(heading).toHaveText('sam@example.com')
   await expect(active).toContainText('预览账号')
   await casey.getByRole('button', { name: 'casey@example.com', exact: true }).click()
+  await holdQuota()
   await more.click()
   await page.getByRole('menuitem', { name: '刷新配额' }).click()
-  await expect(active.getByText('Google 备用接口')).toBeVisible()
-  await more.click()
-  await page.getByRole('menuitem', { name: '刷新配额' }).click()
-  await expect(page.locator('.agy-page > [role="alert"]')).toContainText('AGY 与 Google 的连接中断')
+  await expect(rowAction).toHaveAttribute('aria-busy', 'true')
+  await expect(rowAction.locator('.quota-refresh-icon')).toHaveCSS('animation-duration', '0.65s')
+  await expect(toolbarRefresh).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.agy-page .switch-line')).toHaveCount(0)
   await expect(casey.getByText('0%', { exact: true })).toBeVisible()
+  await releaseQuota()
+  await expect(active.getByText('Google 备用接口')).toBeVisible()
+  await expect(more).toBeEnabled()
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await holdQuota()
+  await more.click()
+  await page.getByRole('menuitem', { name: '刷新配额' }).click()
+  await expect(rowAction).toHaveAttribute('aria-busy', 'true')
+  await expect(rowAction.locator('.quota-refresh-icon')).toHaveCSS('animation-name', 'none')
+  await releaseQuota()
+  await expect(page.locator('.agy-page > [role="alert"]')).toContainText('AGY 与 Google 的连接中断')
+  await expect(more).toBeEnabled()
+  await expect(casey.getByText('0%', { exact: true })).toBeVisible()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+  await toolbarRefresh.click()
+  await expect(toolbarRefresh).toHaveText('正在刷新')
+  await expect(toolbarRefresh.locator('.quota-refresh-icon')).toHaveCSS('animation-duration', '0.65s')
+  await expect(toolbarRefresh).toHaveText('刷新配额')
+
+  await page.getByRole('button', { name: '选择', exact: true }).click()
+  await casey.getByRole('button', { name: '选择 casey@example.com' }).click()
+  const dockRefresh = page.locator('.batch-dock .dock-btn[aria-busy]')
+  await holdQuota()
+  await dockRefresh.click()
+  await expect(dockRefresh).toHaveText('正在刷新')
+  await expect(dockRefresh.locator('.quota-refresh-icon')).toHaveCSS('animation-duration', '0.65s')
+  await expect(rowAction).toHaveAttribute('aria-busy', 'false')
+  await releaseQuota()
+  await expect(dockRefresh).toBeEnabled()
+  await page.locator('.batch-dock').getByRole('button', { name: '完成', exact: true }).click()
 
   await more.click()
   await page.getByRole('menuitem', { name: '在 WSL 中使用' }).click()

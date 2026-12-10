@@ -150,7 +150,7 @@ async function pickHudSkin(skin: CodexHudSkin) {
       <div class="setting-item">
         <div class="setting-info">
           <span class="setting-name">桌面额度挂件</span>
-          <span class="setting-desc">锁定时显示打盹状态，解锁后显示额度与今日用量。</span>
+          <span class="setting-desc">锁定时继续统计今日用量，额度按所选来源的自动刷新设置更新。</span>
         </div>
         <label class="switch">
           <input
