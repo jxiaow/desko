@@ -182,14 +182,14 @@ useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 .detail-fields .btn-primary { border-color: transparent; background: var(--btn-primary-bg); color: var(--btn-primary-text); }
 .detail-fields .mini.copy-confirmed { color: var(--success); background: var(--success-soft); }
 .detail-paths-head, .detail-path-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; padding: 6px 14px; }
-.detail-paths-head { padding-block: 9px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+.detail-paths-head { padding-block: 9px; color: var(--text-secondary); font-size: var(--text-label); font-weight: 500; }
 .detail-path-row { padding-inline: 16px; }
 .detail-path-row, .detail-path-empty { border-top: 1px solid var(--border); }
 .detail-path-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; overflow-wrap: anywhere; }
 .detail-path-label { font-size: 13px; font-weight: 500; }
 .detail-path-value { font: var(--text-xs) var(--font-mono); color: var(--text-3); }
-.detail-path-empty { margin: 0; padding: 12px 14px; font-size: 12px; color: var(--text-muted); }
-.detail-notes { padding: 2px 4px; color: var(--text-secondary); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.detail-path-empty { margin: 0; padding: 12px 14px; font-size: var(--text-description); color: var(--text-muted); }
+.detail-notes { padding: 2px 4px; color: var(--text-secondary); font-size: var(--text-description); white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail-notes span { color: var(--text-3); margin-inline-end: 6px; }
 
 @media (max-width: 760px) {

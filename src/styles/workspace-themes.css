@@ -82,7 +82,7 @@
   --rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
   --text-1: #0f172a;
   --text-2: #334155;
-  --text-3: #94a3b8;
+  --text-3: #596980;
   --accent: var(--workspace-accent-source);
   --accent-soft: rgba(5, 150, 105, 0.10);
   --accent-border: rgba(5, 150, 105, 0.25);
@@ -137,7 +137,7 @@
   --shadow-dock: 0 12px 32px -4px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06), var(--rim);
 
   /* 清透高对比度墨色字阶（杜绝发灰发淡） */
-  --text-muted: #64748b;
+  --text-muted: #53647a;
 
 
   --badge-cat-bg: rgba(15, 23, 42, 0.045);
@@ -221,7 +221,7 @@
   --rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --text-1: #f1f5f9;
   --text-2: #cbd5e1;
-  --text-3: #64748b;
+  --text-3: #99a8bb;
   --accent: var(--workspace-accent-source);
   --accent-soft: rgba(45, 212, 191, 0.14);
   --accent-border: rgba(45, 212, 191, 0.28);
@@ -268,7 +268,7 @@
   --shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
   /* 清晰高对比度柔白字阶 */
-  --text-muted: #94a3b8;
+  --text-muted: #a3b1c3;
   --code-fg: #f4f4f6;
 
 
@@ -868,7 +868,7 @@
   padding-inline: 9px;
   border-radius: 6px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 :root[data-layout="workspace"] .pop-item:hover {
   background: var(--hover-bg);

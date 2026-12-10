@@ -114,7 +114,7 @@ const doSetup = async () => {
 .setup-header h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
 .setup-header p { color: var(--text-secondary); font-size: 13px; }
 .setup-form { display: grid; gap: 16px; }
-.setup-label { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.setup-label { display: block; margin-bottom: 5px; font-size: var(--text-label); font-weight: 500; color: var(--text-secondary); }
 .setup-note {
   padding: 9px 12px;
   background: var(--surface);

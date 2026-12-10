@@ -265,7 +265,7 @@ const composition = computed(() => {
   color: var(--text);
 }
 .sess-kpi-cost { font: 12px var(--font-mono); color: var(--text-brand); }
-.sess-facts-detail { font-size: 11px; color: var(--text-secondary); }
+.sess-facts-detail { font-size: var(--text-description); color: var(--text-secondary); }
 .sess-facts-detail summary { width: fit-content; cursor: pointer; }
 .sess-facts-detail .sess-facts { margin-top: 8px; }
 .sess-kpi-side {

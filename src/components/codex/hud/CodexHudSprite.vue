@@ -1055,13 +1055,13 @@ const costValue = computed(() =>
 
 .tag { position: absolute; inset: 50px 15px 16px; display: flex; flex-direction: column; gap: 9px; min-width: 0; padding-block: 10px; border-top: 1px solid var(--border); white-space: nowrap; }
 .hud-card-heading { position: absolute; inset: 9px 88px auto 62px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
-.hud-card-heading > span { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud-card-heading > span { font-size: var(--text-label); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin-mark { right: 6px; top: 1px; width: 13px; height: 13px; }
 .hud-comparison-compact {
   position: absolute; inset: 8px 14px 8px 61px; display: grid; align-content: center; gap: 4px;
 }
 .hud-source-reading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; line-height: 1.25; }
-.hud-source-reading span { color: var(--text-secondary); font-size: 11px; }
+.hud-source-reading span { color: var(--text-secondary); font-size: var(--text-caption); }
 .hud-source-reading b { font: 600 12px var(--font-mono), var(--font-ui); }
 .hud-source-reading.low b, .hud-source-card.low .hud-source-quota b { color: var(--danger); }
 .hud-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 8px 0; }
@@ -1075,10 +1075,10 @@ button.hud-source-card:hover { border-color: var(--accent-border); background: v
 button.hud-source-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hud-source-card strong { display: flex; align-items: center; gap: 4px; font-weight: 600; }
 .hud-source-arrow { margin-inline-start: auto; color: var(--text-muted); }
-.hud-source-state { color: var(--warning); font-size: 10px; font-weight: 400; }
-.hud-source-quota { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--text-secondary); font-size: 11px; }
+.hud-source-state { color: var(--warning); font-size: var(--text-description); font-weight: 400; }
+.hud-source-quota { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--text-secondary); font-size: var(--text-caption); }
 .hud-source-quota b { color: var(--text); font: 600 13px var(--font-mono), var(--font-ui); }
-.hud-source-today { overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 11px; }
+.hud-source-today { overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: var(--text-caption); }
 .hud-row1 { display: flex; align-items: baseline; gap: 6px; }
 .hud-quota-track { height: 5px; flex-shrink: 0; overflow: hidden; border-radius: 99px; background: var(--track-bg); }
 .hud-quota-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
@@ -1089,7 +1089,7 @@ button.hud-source-card:focus-visible { outline: 2px solid var(--accent); outline
 }
 .prompt.danger { color: var(--danger); }
 .prompt.warn { color: var(--warning); }
-.hud-row1 .k { font-size: 11px; line-height: 1; color: var(--text-secondary); }
+.hud-row1 .k { font-size: var(--text-caption); line-height: 1; color: var(--text-secondary); }
 .hud-row1 .v {
   font-family: var(--font-mono), var(--font-ui); font-size: 16px; font-weight: 600; line-height: 1;
   letter-spacing: -.02em; color: var(--text);
@@ -1125,5 +1125,5 @@ button.hud-source-card:focus-visible { outline: 2px solid var(--accent); outline
   font-family: var(--font-mono), var(--font-ui); font-size: 12px; font-weight: 600;
   color: var(--text);
 }
-.status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-caption); }
 </style>

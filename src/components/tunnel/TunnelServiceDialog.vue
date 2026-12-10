@@ -244,7 +244,7 @@ async function save() {
 
 <style scoped>
 .form-group { min-width: 0; margin: 0; }
-.form-group label { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--text-2); overflow-wrap: anywhere; }
+.form-group label { display: block; margin-bottom: 6px; font-size: var(--text-label); font-weight: 500; color: var(--text-2); overflow-wrap: anywhere; }
 .form-group input {
   width: 100%;
   min-width: 0;
@@ -261,7 +261,7 @@ async function save() {
 .ui-placeholder::placeholder { font-family: var(--font-ui); }
 .form-group .lead { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.5; }
 .seg { display: flex; width: 100%; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--seg-bg); }
-.seg button { flex: 1 0 0; min-width: 0; height: 22px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: var(--text-secondary); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.seg button { flex: 1 0 0; min-width: 0; height: 22px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: var(--text-secondary); font-size: var(--text-label); cursor: pointer; white-space: nowrap; }
 .seg button.on { background: var(--stage-bg); color: var(--text); font-weight: 600; box-shadow: var(--rim); }
 .save-error { white-space: pre-line; overflow-wrap: anywhere; }
 
@@ -270,7 +270,7 @@ async function save() {
 .policy-fields { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 .port-line, .host-line { display: flex; align-items: center; gap: 6px; }
 .port-line input, .host-line input { flex: 1; }
-.port-btn { height: 32px; padding-inline: 6px; font-size: 12px; flex-shrink: 0; }
+.port-btn { height: 32px; padding-inline: 6px; font-size: var(--text-label); flex-shrink: 0; }
 .port-btn-hidden { visibility: hidden; }
 
 .domain-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }

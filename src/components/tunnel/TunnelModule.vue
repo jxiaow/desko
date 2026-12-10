@@ -334,7 +334,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
 .tunnel-heading.stage-bar { min-height: 44px; }
 .tunnel-heading.stage-bar + .tunnel-toolbar { margin-bottom: 12px; }
 .tunnel-toolbar { justify-content: flex-end; flex: 1 1 auto; flex-wrap: wrap; min-width: 0; pointer-events: auto; }
-.tunnel-toolbar button { flex: none; height: 28px; padding-inline: 10px; font-size: 12px; white-space: nowrap; }
+.tunnel-toolbar button { flex: none; height: 28px; padding-inline: 10px; font-size: var(--text-label); white-space: nowrap; }
 .tunnel-toolbar .stop-btn { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .tunnel-toolbar .stop-btn:hover:not(:disabled) { color: var(--danger-hover); }
 .tunnel-status { gap: 5px; }
@@ -386,7 +386,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
 .diag-item + .diag-item { border-top: 1px solid var(--border); }
 .diag-label, .diag-foot-note { color: var(--text-secondary); }
 .diag-hash { font-size: 11px; color: var(--text-secondary); }
-.diag-foot-note { margin: 0; font-size: 12px; line-height: 1.5; }
+.diag-foot-note { margin: 0; font-size: var(--text-description); line-height: 1.5; }
 .tn-note { line-height: 1.5; }
 .tn-note span { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
 

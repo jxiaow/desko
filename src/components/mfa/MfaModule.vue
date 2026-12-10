@@ -522,7 +522,7 @@ watchEffect(() => {
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .card-issuer, .card-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-issuer { color: var(--text-1); font-weight: 600; line-height: 20px; }
-.card-label { grid-column: 2; color: var(--text-2); font-size: 12px; }
+.card-label { grid-column: 2; color: var(--text-2); font-size: var(--text-label); }
 .timer-text { align-self: flex-start; flex: none; font: var(--text-xs)/20px var(--font-mono); color: var(--text-3); }
 .card-del { display: grid; place-items: center; position: relative; z-index: 2; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); cursor: pointer; }
 .card-del:hover { background: var(--hover-bg); color: var(--danger); }
@@ -559,7 +559,7 @@ watchEffect(() => {
 .modal-tab { flex-shrink: 0; height: 36px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); font-size: 13px; white-space: nowrap; cursor: pointer; }
 .modal-tab:hover { color: var(--text-1); }
 .modal-tab.active { color: var(--text-brand); border-bottom-color: var(--accent); font-weight: 600; }
-.field-lbl { display: block; margin-bottom: 5px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.field-lbl { display: block; margin-bottom: 5px; color: var(--text-2); font-size: var(--text-label); font-weight: 500; }
 .input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text-1); font-size: var(--text-sm); transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
 .input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); outline: none; }
 .uri-box, .secret-input { font-family: var(--font-mono); }

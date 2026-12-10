@@ -293,7 +293,7 @@ watchEffect(() => {
 .content-inner.entries-split { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; scrollbar-gutter: auto; min-width: 0; width: 100%; }
 .entries-list-pane { min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--border-subtle); }
 .entry-list-filter { display: flex; align-items: center; gap: 10px; position: sticky; z-index: 2; top: 0; height: 40px; padding: 0 12px; color: var(--text-muted); background: var(--stage-bg); border-bottom: 1px solid var(--border-subtle); }
-.entry-list-filter button { min-height: 24px; height: 24px; padding-inline: 9px; font-size: 12px; border-radius: 6px; min-width: 0; white-space: nowrap; }
+.entry-list-filter button { min-height: 24px; height: 24px; padding-inline: 9px; font-size: var(--text-label); border-radius: 6px; min-width: 0; white-space: nowrap; }
 .entry-list-filter .btn-secondary { background: var(--surface); border: 1px solid var(--border); }
 .entry-list-filter button span { overflow: hidden; text-overflow: ellipsis; }
 .entries-list-pane .entry-card {
@@ -438,7 +438,7 @@ watchEffect(() => {
   color: var(--text);
 }
 .tab-pop-list { max-height: 192px; overflow-y: auto; scrollbar-gutter: stable; }
-.tab-pop-list .tag-opt { height: 28px; padding-inline: 9px; border-radius: 6px; font-size: 12px; justify-content: space-between; }
+.tab-pop-list .tag-opt { height: 28px; padding-inline: 9px; border-radius: 6px; font-size: var(--text-label); justify-content: space-between; }
 .tab-pop-list .tag-opt + .tag-opt { margin-top: 6px; }
 .tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-count-group { flex: none; }

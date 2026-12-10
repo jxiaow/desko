@@ -910,7 +910,7 @@ watchEffect(() => {
 .scroll-body > * { flex-shrink: 0; }
 .loading-panel { display: grid; gap: 8px; padding: 14px 16px; }
 .bypass-empty-desc { max-width: 500px; margin-inline: auto; }
-.page-note { margin: 0; font-size: 12px; line-height: 1.6; align-items: flex-start; }
+.page-note { margin: 0; font-size: var(--text-description); line-height: 1.6; align-items: flex-start; }
 .page-note :deep(svg) { flex-shrink: 0; margin-top: 3px; }
 .network-direct :deep(.mono) {
   font-family: var(--font-mono);
@@ -947,7 +947,7 @@ watchEffect(() => {
 }
 .bp-filter input::placeholder { color: var(--text-muted); opacity: 1; }
 .bp-filter input:focus-visible { outline: none; }
-.bp-nohit { margin: 0; padding: 12px 16px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.bp-nohit { margin: 0; padding: 12px 16px; color: var(--text-2); font-size: var(--text-description); overflow-wrap: anywhere; }
 
 :is(.bp-card, .bp-ok-row) + :is(.bp-card, .bp-ok-row) { border-top: 1px solid var(--border); }
 .tunnel-flow { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 8px 16px; }

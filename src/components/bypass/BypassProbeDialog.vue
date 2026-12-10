@@ -202,7 +202,7 @@ async function copyConclusion() {
   line-height: 1.65;
   color: var(--text-secondary);
 }
-.concl-next { margin: 8px 0; font-size: 12px; }
+.concl-next { margin: 8px 0; font-size: var(--text-description); }
 .concl-next h4 { margin: 0; font-size: var(--text-sm); color: var(--text); }
 .concl-next ol { margin: 3px 0 0; padding-left: 18px; font-size: inherit; line-height: 1.65; color: var(--text-secondary); }
 .concl-next li + li { margin-top: 6px; }

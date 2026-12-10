@@ -1826,7 +1826,7 @@ button, input, select, textarea {
 
 /* 文本字段与下拉选择共用同一套背景、边线和聚焦反馈。 */
 .form-group { margin-bottom: var(--space-3); }
-.form-group label { display: block; font-size: var(--text-xs); line-height: var(--leading-ui); font-weight: var(--weight-medium); color: var(--text-secondary); margin-bottom: 5px; }
+.form-group label { display: block; font-size: var(--text-label); line-height: var(--leading-ui); font-weight: var(--weight-medium); color: var(--text-secondary); margin-bottom: 5px; }
 :where(.form-group, .dialog) :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"], [hidden], .search-box input), select, textarea) {
   width: 100%;
   min-width: 0;
@@ -1938,7 +1938,7 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 /* 状态只有一种说法：既有的 8px 指示灯 + 一行灰字 */
-.setting-status { display: flex; align-items: center; gap: 7px; font-size: var(--text-xs); color: var(--text-secondary); }
+.setting-status { display: flex; align-items: center; gap: 7px; font-size: var(--text-label); color: var(--text-secondary); }
 .setting-status .live-dot { box-shadow: none; animation: none; }
 /* 徽章只有一种说法：20px 灰底小丸，且只待在右轴，不挂到分组标题上 */
 .setting-badge {
@@ -2186,7 +2186,7 @@ button, input, select, textarea {
 .module-empty-state .empty-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 .module-empty-state > .action-btn { margin-top: 24px; }
 .module-empty-state .empty-actions > button { min-height: 36px; padding-inline: 16px; }
-.module-empty-state .empty-note { margin: 14px 0 0; font-size: var(--text-xs); line-height: 1.7; color: var(--text-muted); }
+.module-empty-state .empty-note { margin: 14px 0 0; font-size: var(--text-description); line-height: 1.7; color: var(--text-muted); }
 .module-empty-state.compact-empty-state { min-height: 250px; }
 .codex-content:has(> :is(.sess-view, .thr-view) > .module-empty-state:not(.compact-empty-state)),
 .codex-content:has(> .usg-view > .usg-overview-page > .module-empty-state:not(.compact-empty-state)),
@@ -2448,7 +2448,7 @@ button, input, select, textarea {
   color: var(--text-muted);
 }
 .tn-value { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--text); }
-.tn-state { font-size: var(--text-xs); color: var(--text-secondary) }
+.tn-state { font-size: var(--text-label); color: var(--text-secondary) }
 .tn-note {
   display: flex;
   align-items: center;

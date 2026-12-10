@@ -97,7 +97,7 @@ const discard = () => {
   padding: 10px 16px 12px;
   border-top: 1px solid var(--border-subtle);
 }
-.composer-hint { font-size: 12px; color: var(--text-faint); margin-left: var(--space-1); display: inline-flex; align-items: center; gap: 4px; }
+.composer-hint { font-size: var(--text-description); color: var(--text-faint); margin-left: var(--space-1); display: inline-flex; align-items: center; gap: 4px; }
 .composer-hint .kbd {
   font-family: var(--font-mono);
   font-size: 10px;

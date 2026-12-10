@@ -460,12 +460,12 @@ function pct(part: number, whole: number): number {
 .usg-table-scroll { overflow-x: auto; margin-top: 2px; }
 .usg-table-scroll table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); white-space: nowrap; }
 .usg-table-scroll th, .usg-table-scroll td { padding: 9px 8px; text-align: right; border-top: 1px solid var(--border-subtle); }
-.usg-table-scroll thead th { border-top: 0; font-size: 11px; font-weight: 400; color: var(--text-faint); }
+.usg-table-scroll thead th { border-top: 0; font-size: var(--text-label); font-weight: 500; color: var(--text-secondary); }
 .usg-table-scroll th:first-child { text-align: left; padding-left: 0; }
 .usg-table-scroll tbody th { font-weight: 400; color: var(--text-secondary); }
 .usg-table-scroll td { font-family: var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: normal; color: var(--text-secondary); }
 .usg-daily-body td.usg-day-total { color: var(--text); font-weight: 600; }
-.usg-more-btn { display: block; width: 100%; margin-top: 10px; padding: 7px 12px; border: 1px solid var(--border-subtle); border-radius: 7px; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.usg-more-btn { display: block; width: 100%; margin-top: 10px; padding: 7px 12px; border: 1px solid var(--border-subtle); border-radius: 7px; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-label); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .usg-more-btn:hover { background: var(--bg-hover, var(--hover)); color: var(--text); }
 .usg-today-mark { margin-left: 6px; font-size: var(--text-xs); color: var(--accent); }
 .usg-model-row { width: 100%; background: transparent; color: inherit; text-align: left; border: 0; border-top: 1px solid var(--border-subtle); font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; transition: background-color 140ms ease; }
@@ -555,7 +555,7 @@ function pct(part: number, whole: number): number {
     padding-inline: 0;
   }
   .usg-breakdown-grid > *, .usg-model-row > * { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-  .usg-column-head, .usg-model-requests, .usg-model-cost, .usg-composition { font-size: 11px; }
+  .usg-column-head, .usg-model-requests, .usg-model-cost, .usg-composition { font-size: var(--text-caption); }
 }
 @media (max-width: 600px) {
   .usg-metric dt { font-size: var(--text-xs); }

@@ -515,13 +515,13 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
   padding: 11px 14px;
   cursor: pointer;
 }
-.note-list-row .note-row-title { display: flex; align-items: center; gap: 6px; padding-right: 26px; font-size: 13px; }
+.note-list-row .note-row-title { display: flex; align-items: center; gap: 6px; padding-right: 26px; font-size: var(--text-content); }
 .note-row-title strong, .note-row-excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-row-title strong { font-weight: 500; color: var(--text-1); }
 .note-list-row.note-current .note-row-title strong { font-weight: 600; }
 .note-row-title svg { flex: none; color: var(--text-3); }
-.note-row-excerpt { margin: 3px 0 0; color: var(--text-muted); font-size: 12px; }
-.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font-family: var(--font-ui); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.note-row-excerpt { margin: 3px 0 0; color: var(--text-secondary); font-size: var(--text-description); line-height: 20px; }
+.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font-family: var(--font-ui); font-size: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--text-3); }
 .note-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list-row.memo.batchable { padding-inline-start: 36px; }
 .note-row-checkbox { position: absolute; left: 14px; top: 13px; margin: 0; accent-color: var(--accent); }

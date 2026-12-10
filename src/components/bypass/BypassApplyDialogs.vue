@@ -247,7 +247,7 @@ function routeDestination(row: PlannedRow) {
 }
 .dialog-overlay { background: var(--overlay); }
 .modal { background: var(--stage-bg); }
-.modal-body p.lead { margin: 0; font-size: 12px; color: var(--text-2); }
+.modal-body p.lead { margin: 0; font-size: var(--text-description); color: var(--text-2); }
 .plan-preview { margin: 0; gap: 0; }
 .plan-preview li { min-height: 42px; padding: 8px 12px; align-items: center; }
 .plan-preview li + li { border-top: 1px solid var(--border); }

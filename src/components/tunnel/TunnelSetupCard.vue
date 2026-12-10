@@ -257,7 +257,7 @@ function revokeAuth() {
 <style scoped>
 .setup-guide { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 13px 16px; }
 .setup-guide h2 { margin: 0; font-size: 13px; font-weight: 600; }
-.setup-guide p { margin: 4px 0 0; color: var(--text-secondary); font-size: 12px; }
+.setup-guide p { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--text-description); }
 .setup-guide button { height: 28px; white-space: nowrap; }
 .setup { margin: 0; border-color: var(--border); box-shadow: none; }
 .setup .tn-row {
@@ -279,12 +279,12 @@ function revokeAuth() {
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .step-dot { grid-row: 1 / span 2; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border-hi); border-radius: 50%; font-size: 11px; color: var(--text-secondary); }
 .step-dot.done { color: var(--ok); border-color: var(--accent-border); }
-.lbl { grid-column: 2; font-size: 12px; font-weight: 500; }
+.lbl { grid-column: 2; font-size: var(--text-label); font-weight: 500; }
 .mid { grid-column: 2; min-width: 0; }
-.sub { display: block; font-size: 11px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.sub { display: block; font-size: var(--text-description); line-height: 20px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .done .sub { color: var(--ok); }
 .ready .tunnel-instance { color: var(--text-secondary); }
-.row-btn { grid-row: 1 / span 2; grid-column: 3; height: 24px; padding-inline: 6px; font-size: 12px; white-space: nowrap; }
+.row-btn { grid-row: 1 / span 2; grid-column: 3; height: 24px; padding-inline: 6px; font-size: var(--text-label); white-space: nowrap; }
 .row-btn + .row-btn { grid-column: 4; }
 .bound-badge { grid-column: 3; grid-row: 1 / span 2; }
 .note-text { flex: 1; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -292,6 +292,6 @@ function revokeAuth() {
 .tn-note .row-btn { margin-left: auto; }
 .tn-dim, .tn-count { color: var(--text-secondary); }
 .tn-count { margin-left: 6px; }
-.tn-input { width: 100%; min-width: 0; height: 30px; padding: 0 8px; background: var(--stage-bg); border: 1px solid var(--border-hi); border-radius: 7px; color: var(--text); font-size: 12px; }
+.tn-input { width: 100%; min-width: 0; height: 30px; padding: 0 8px; background: var(--stage-bg); border: 1px solid var(--border-hi); border-radius: 7px; color: var(--text); font-size: var(--text-content); }
 .tn-input:focus { outline: none; border-color: var(--accent); }
 </style>

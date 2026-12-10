@@ -1144,7 +1144,7 @@ watchEffect(() => {
 .notes-split .slip-stream { gap: 0; }
 .notes-split .slip-section { margin-top: 0; gap: 0; }
 .notes-split .slip-section .slip-stream { margin: 0; }
-.notes-split .slip-label { margin: 0; padding: 8px 14px 4px; border-bottom: 1px solid var(--border); background: var(--head-bg); color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.notes-split .slip-label { margin: 0; padding: 8px 14px 4px; border-bottom: 1px solid var(--border); background: var(--head-bg); color: var(--text-3); font-size: var(--text-label); font-weight: 600; letter-spacing: .04em; }
 .notes-split .slip-stream :deep(.memo) { min-height: 46px; padding: 7px 16px; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; box-shadow: none; background: transparent; }
 .notes-split .slip-stream :deep(.memo:hover) { transform: none; }
 .notes-split .slip-stream :deep(.memo.note-current) { background: var(--selected-bg); }

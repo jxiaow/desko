@@ -694,7 +694,7 @@ function onListKeydown(e: KeyboardEvent) {
 }
 .sess-info-btn:hover { background: var(--bg-hover, var(--hover)); color: var(--text); }
 .sess-notes-pop { padding: 4px; }
-.sess-notes-pop :deep(.usage-notes) { padding: 6px 10px; font-size: 12px; }
+.sess-notes-pop :deep(.usage-notes) { padding: 6px 10px; font-size: var(--text-description); }
 
 .sess-browser {
   flex-shrink: 0;

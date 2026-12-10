@@ -153,7 +153,7 @@ function remove(row: TunnelServiceRow) {
 <style scoped>
 .services { container-type: inline-size; }
 .services .tn-head { height: auto; min-height: 36px; padding: 8px 14px; gap: 8px; background: var(--head-bg); }
-.tn-head h2 { margin: 0; font-size: 12px; font-weight: 600; }
+.tn-head h2 { margin: 0; font-size: var(--text-label); font-weight: 600; }
 .unrouted-count { color: var(--warning); font-size: var(--text-xs); }
 .tunnel-flow { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
 .tunnel-flow + .tunnel-flow, .foot-row, .service-error { border-top: 1px solid var(--border); }
@@ -216,10 +216,10 @@ function remove(row: TunnelServiceRow) {
 .action-icon { display: none; }
 .open-arrow { font-size: 15px; line-height: 1; }
 .acts .delete-btn:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
-.row-btn { flex: none; height: 24px; padding: 0 7px; font-size: 12px; white-space: nowrap; }
+.row-btn { flex: none; height: 24px; padding: 0 7px; font-size: var(--text-label); white-space: nowrap; }
 .acts .apply-btn { color: var(--text-brand); }
 .reapply { margin-left: auto; }
-.services-empty, .foot-row, .service-error { margin: 0; padding: 12px 16px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.services-empty, .foot-row, .service-error { margin: 0; padding: 12px 16px; color: var(--text-secondary); font-size: var(--text-description); line-height: 1.5; }
 .service-error { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .service-error > svg { flex: none; margin-top: 2px; color: var(--danger); }
 @container (max-width: 720px) {

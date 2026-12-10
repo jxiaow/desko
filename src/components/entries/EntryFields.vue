@@ -415,7 +415,7 @@ defineExpose({ save, dirty })
   width: 100%; min-width: 0; height: 30px; padding: 0 10px; border-radius: 7px;
   font-size: 13px; color: var(--text); background: var(--input-bg);
 }
-.entry-fields label { display: block; font-size: 12px; line-height: 1.5; color: var(--text-secondary); margin-bottom: 6px; }
+.entry-fields label { display: block; font-size: var(--text-label); line-height: 1.5; color: var(--text-secondary); margin-bottom: 6px; }
 .entry-fields textarea { height: 60px; padding: 8px 10px; resize: none; }
 .url-mono { font-family: var(--font-mono); }
 .url-mono::placeholder { font-family: var(--font-ui); }

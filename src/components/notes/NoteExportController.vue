@@ -147,11 +147,11 @@ onMounted(() => { if (props.format) void exportNotes() })
 }
 .export-format:not(:disabled), .export-submit:not(:disabled) { cursor: pointer; }
 .export-format[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); }
-.export-format-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+.export-format-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--text-label); }
 .export-format-title strong { font-weight: 600; }
 .export-format[aria-pressed="true"] strong { color: var(--accent); }
 .export-format-title > span { font: 10.5px var(--font-mono); color: var(--text-3); }
-.export-format-description, .export-hint { color: var(--text-3); font-size: 11px; }
+.export-format-description, .export-hint { color: var(--text-3); font-size: var(--text-description); }
 .export-format-description { display: block; margin-top: 4px; }
 .export-hint { margin: 0; }
 .note-export-dialog .dialog-footer {

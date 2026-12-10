@@ -365,7 +365,7 @@ function onDirectoryClick(event: MouseEvent) {
 #workspace-page-toolbar .page-lead > .workspace-workbar { flex: 1 1 auto; min-width: 0; height: auto; min-height: 0; margin: 0; overflow: hidden; }
 #workspace-page-toolbar .page-lead .wb-tab { height: 26px; }
 #workspace-page-toolbar .search-box { flex: 0 0 auto; width: var(--workspace-search-width); min-width: 140px; max-width: 240px; margin-right: 6px; height: var(--workspace-toolbar-height); container: workspace-search / inline-size; }
-#workspace-page-toolbar .search-box input { font-size: 12px; }
+#workspace-page-toolbar .search-box input { font-size: var(--text-label); }
 #workspace-page-toolbar :is(.btn-primary, .btn-secondary) { font-size: var(--text-xs); height: var(--workspace-button-height); border-radius: 6px; }
 /* 动作组在页头里不再吃 auto 外边距：搜索框自己撑开，两组之间保持轻柔呼吸 */
 #workspace-page-toolbar .page-actions { margin-left: 0; flex-shrink: 0; gap: 4px; }

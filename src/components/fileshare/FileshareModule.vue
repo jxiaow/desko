@@ -804,7 +804,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 @keyframes transfer-indeterminate { to { background-position: 100% 0; } }
 
 .send-panel { grid-row: 3; min-width: 0; padding: 10px 16px 14px; border-top: 1px solid var(--border); background: var(--stage-bg); }
-.start-guide { grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); background: var(--head-bg); color: var(--text-secondary); font-size: 12px; }
+.start-guide { grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); background: var(--head-bg); color: var(--text-secondary); font-size: var(--text-description); }
 .start-guide .status-dot { color: var(--text-muted); }
 .start-guide p { flex: 1 1 200px; }
 .lan-page .transfer-composer { display: grid; min-width: 0; padding: 10px 12px; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
@@ -825,9 +825,9 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .transfer-text-input::placeholder { color: var(--text-muted); }
 .transfer-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 .file-tools, .chat-dir { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.chat-dir { color: var(--text-secondary); font-size: 12px; }
+.chat-dir { color: var(--text-secondary); font-size: var(--text-label); }
 .chat-dir-label, .send-file { flex: none; }
-.chat-dir :deep(.select) { flex: 1; min-width: 0; max-width: 200px; height: 26px; min-height: 26px; border-color: transparent; background: transparent; font-size: 12px; }
+.chat-dir :deep(.select) { flex: 1; min-width: 0; max-width: 200px; height: 26px; min-height: 26px; border-color: transparent; background: transparent; font-size: var(--text-label); }
 .chat-dir :deep(.select:hover:enabled) { background: var(--hover-bg); }
 .lan-page .transfer-button {
   display: inline-flex;

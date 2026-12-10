@@ -48,8 +48,8 @@ if (!props.loading && !activePaths.value.length) void addPath(false)
 
 <style scoped>
 .entry-paths-editor { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--rim); }
-.paths-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 14px; font-size: 12px; color: var(--text-secondary); }
-.paths-loading { margin: 0; padding: 10px 14px; font-size: 12px; color: var(--text-muted); }
+.paths-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 14px; font-size: var(--text-label); color: var(--text-secondary); }
+.paths-loading { margin: 0; padding: 10px 14px; font-size: var(--text-description); color: var(--text-muted); }
 .paths-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
 .path-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 8px; align-items: center; }
 .path-row input {
