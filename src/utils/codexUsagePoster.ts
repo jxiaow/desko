@@ -46,16 +46,11 @@ export function usagePosterData(
   }
 }
 
-const FONT = '"HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif'
-const MONO = '"Cascadia Code", "JetBrains Mono", Consolas, "HarmonyOS Sans SC", monospace'
+const FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "PingFang SC", sans-serif'
+const MONO = '"Cascadia Code", "JetBrains Mono", "SF Mono", Consolas, "Microsoft YaHei UI", monospace'
 
 /** 预览、复制和保存共享同一份本地 PNG。 */
 export async function renderUsagePoster(data: UsagePosterData, theme: UsagePosterTheme, showCost: boolean, accent?: string): Promise<Blob> {
-  if (document.fonts) {
-    const deadline = new Promise<void>(resolve => setTimeout(resolve, 1200))
-    await Promise.race([document.fonts.load('600 48px "HarmonyOS Sans SC"').catch(() => undefined), deadline])
-  }
-
   const canvas = document.createElement('canvas')
   const { width, height } = USAGE_POSTER_SIZE
   canvas.width = width

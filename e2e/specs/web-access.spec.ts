@@ -70,7 +70,7 @@ test('Web 登录、四个入口、发布小记和独立外观设置', async ({ p
   await app.login()
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   const { origin } = new URL(page.url())
-  expect(fontRequests).toEqual([`${origin}/fonts/harmonyos-sans-sc.woff2`])
+  expect(fontRequests).toContain(`${origin}/fonts/harmonyos-sans-sc-regular.woff2`)
   expect(await page.evaluate(() => document.fonts.check('400 13px "HarmonyOS Sans SC"', '小记'))).toBe(true)
   await expect(page.locator('.sidebar .nav-item')).toHaveCount(4)
   await expect(page.locator('.memo')).toContainText('浏览器中的原有小记')

@@ -437,7 +437,7 @@ function trapFocus(event: KeyboardEvent) {
 .fs-inline:not(.fs-mobile, .note-surface) .fs-head [aria-label="复制正文"] { order: 2; }
 .fs-inline:not(.fs-mobile, .note-surface) .note-make-full { order: 3; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-head :is([aria-label="置顶"], [aria-label="取消置顶"], [aria-label="更多操作"]) { order: 4; }
-.inline-note-meta { display: flex; gap: 7px; align-items: center; font: 11px var(--font-mono); color: var(--text-muted); }
+.inline-note-meta { display: flex; gap: 7px; align-items: center; font-family: var(--font-ui); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-3); }
 .inline-note-tag { padding: 2px 5px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--text-brand); font: inherit; cursor: pointer; white-space: nowrap; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-scroll { padding-inline: 21px; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-inner { padding-block-start: 16px; }
@@ -709,7 +709,7 @@ function trapFocus(event: KeyboardEvent) {
   flex-wrap: wrap;
 }
 .note-immersive .note-surface-head { padding-top: 20px; }
-.note-surface .inline-note-meta { font-family: var(--note-mono); flex: 1 1 120px; overflow: auto; scrollbar-width: none; }
+.note-surface .inline-note-meta { flex: 1 1 120px; overflow: auto; scrollbar-width: none; }
 .note-surface .inline-note-meta > * { flex: none; }
 .note-mode-mark { color: var(--warn); font-family: var(--font-ui, inherit); }
 .note-surface .note-mobile-back, .note-surface .note-mobile-title { display: none; }

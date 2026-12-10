@@ -102,14 +102,43 @@
   --rail-min-room: 900px;
 }
 
-/* 内置中文正文字体：HarmonyOS Sans SC 可变字重子集（GB2312 常用字，来源与许可见
-   public/fonts/NOTICE.md）。拉丁文仍走 Segoe UI，中文不再落微软雅黑。 */
+/* 内置拉丁文字体 Inter（400/500/600 静态子集）与中文字体 HarmonyOS Sans SC（仅承接 CJK 与全角标点）。 */
 @font-face {
-  font-family: 'HarmonyOS Sans SC';
-  src: url('/fonts/harmonyos-sans-sc.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'Inter';
+  src: url('/fonts/inter-400.woff2') format('woff2');
+  font-weight: 400;
   font-style: normal;
   font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-500.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'HarmonyOS Sans SC';
+  src: url('/fonts/harmonyos-sans-sc-regular.woff2') format('woff2');
+  font-weight: 100 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+2E80-2EFF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+}
+@font-face {
+  font-family: 'HarmonyOS Sans SC';
+  src: url('/fonts/harmonyos-sans-sc-medium.woff2') format('woff2');
+  font-weight: 500 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+2E80-2EFF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -269,10 +298,10 @@
   --code-tag: #6a5a99;
   --code-pun: #5e6168;
 
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
   /* Consolas 没有中文字形：不在它后面接 UI 中文族，等宽件里的中文（占位符、子路径、代码注释）
      就会回落到宋体，和同一行的无衬线文字明显两种笔形 */
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- ink：中性炭黑。去除棕黄灰染，以清晰字阶和轻描边区分内容面。 ---------- */
@@ -394,8 +423,8 @@
   --code-tag: #ab8de6;
   --code-pun: #9aa3b0;
 
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- snow：纯白内容面与近白画布，冷灰只用于侧栏、描边和交互状态。 ---------- */
@@ -513,8 +542,8 @@
   --code-tag: #6957a0;
   --code-pun: #5b606a;
 
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- slate：蓝灰板岩。比暖墨更亮，内容面、悬停与描边同步抬升。
@@ -633,8 +662,8 @@
   --code-tag: #ac8fe6;
   --code-pun: #8f96a7;
 
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- 绢：明亮亚麻白，保留轻微暖调，减少米灰覆盖。 ---------- */
@@ -735,8 +764,8 @@
   --code-com: #5f6069;
   --code-tag: #685896;
   --code-pun: #5e6168;
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- 雾：通透冰白，冷调留在画布，正文仍用白色内容面。 ---------- */
@@ -837,8 +866,8 @@
   --code-com: #5d5f68;
   --code-tag: #66549b;
   --code-pun: #5b606a;
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- 夜：柔和夜灰，抬升暗部明度，降低蓝染与文字眩光。 ---------- */
@@ -939,8 +968,8 @@
   --code-com: #abaca5;
   --code-tag: #b89fea;
   --code-pun: #a7acb9;
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ---------- 苔：低彩度灰绿，绿意留在暗部，正文使用柔和灰白。 ---------- */
@@ -1041,8 +1070,8 @@
   --code-com: #9f9b93;
   --code-tag: #ab8de6;
   --code-pun: #949bac;
-  --font-ui: 'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: Consolas, 'JetBrains Mono', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
+  --font-ui: 'Inter', 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 }
 
 /* ═══ accent 覆盖层：挂极性轴 [data-base]，只填 accent 族 17 槽，底色不动。
@@ -1424,6 +1453,8 @@ body {
   background: var(--bg);
   color: var(--text);
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: auto;
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'kern' 1, 'liga' 1;
@@ -2808,7 +2839,7 @@ button.chip.on { background: var(--accent-soft); color: var(--accent) }
 .bar-btn:hover:not(:disabled, .btn-primary, .btn-secondary, .ghost-danger) { background: var(--hover); color: var(--text); }
 .bar-btn:active:not(:disabled, .btn-primary, .btn-secondary) { transform: scale(0.95); }
 .bar-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
-/* 图标+中文文字按钮的视觉基线校准：HarmonyOS Sans SC 中文字形偏上约 1px，轻向下修正文字与 SVG 中轴对齐 */
+/* 图标+文字按钮的视觉居中对齐 */
 :is(.btn-primary, .btn-secondary, .bar-btn, .create-action, .action-btn):has(> svg) {
   display: inline-flex;
   align-items: center;
@@ -2822,7 +2853,6 @@ button.chip.on { background: var(--accent-soft); color: var(--accent) }
 :is(.btn-primary, .btn-secondary, .bar-btn, .create-action, .action-btn):has(> svg) > span {
   display: inline-block;
   line-height: 1;
-  transform: translateY(1px);
 }
 /* 语义分组之间的竖线：一行里塞三组按钮时靠它断句 */
 .bar-div { width: 1px; align-self: stretch; background: var(--border); margin: 0 var(--space-1); flex-shrink: 0; }
@@ -2963,7 +2993,7 @@ ul[data-type='taskList'] li[data-checked='true'] > div {
 .note-doc {
   font-size: 14px;
   line-height: 24px;
-  color: var(--text);
+  color: var(--text-secondary);
   word-break: break-word;
   /* 与 ProseMirror 的断行口径一致：行首空格、连续空格原样保留，缩进阅读时不塌 */
   white-space: break-spaces;
@@ -2985,15 +3015,15 @@ ul[data-type='taskList'] li[data-checked='true'] > div {
 .note-doc * + h1 { margin-top: 32px; }
 .note-doc * + h2 { margin-top: 26px; }
 .note-doc * + h3 { margin-top: 22px; }
-.note-doc h1 { font-size: 22px; font-weight: 600; letter-spacing: normal; line-height: 32px; }
-.note-doc h2 { font-size: 18px; font-weight: 600; letter-spacing: normal; line-height: 28px; }
-.note-doc h3 { font-size: 16px; font-weight: 600; line-height: 26px; }
+.note-doc h1 { font-size: 22px; font-weight: 600; letter-spacing: normal; line-height: 32px; color: var(--text); }
+.note-doc h2 { font-size: 18px; font-weight: 600; letter-spacing: normal; line-height: 28px; color: var(--text); }
+.note-doc h3 { font-size: 16px; font-weight: 600; line-height: 26px; color: var(--text); }
 .note-doc ul, .note-doc ol { padding-left: 24px; }
 .note-doc li { margin: 5px 0; }
 .note-doc li::marker { color: var(--text-faint); }
 .note-doc strong { font-weight: 600; color: var(--text); }
 .note-doc blockquote { border-left: 2px solid var(--accent-light); padding-left: var(--space-4); color: var(--text-secondary); }
-.note-doc code { font-family: var(--font-mono); font-size: 0.875em; background: var(--code-bg); border-radius: 5px; padding: 2px 5px; color: var(--accent-active); }
+.note-doc code { font-family: var(--font-mono); font-size: 0.875em; background: var(--code-bg); border-radius: 5px; padding: 2px 5px; color: var(--text-brand); }
 .note-doc pre { font-family: var(--font-mono); font-size: 14px; line-height: 22px; color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--code-bd); border-radius: var(--radius); padding: 14px 16px; overflow-x: auto; }
 .note-doc pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; }
 .note-doc ul[data-type='taskList'] { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 8px; }

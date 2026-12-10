@@ -21,6 +21,7 @@ mod imp {
 
     const WM_WTSSESSION_CHANGE: u32 = 0x02E1;
     const WTS_SESSION_LOCK: usize = 0x07;
+    const WTS_SESSION_UNLOCK: usize = 0x08;
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -56,9 +57,13 @@ mod imp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if msg == WM_WTSSESSION_CHANGE && wparam.0 == WTS_SESSION_LOCK {
+        if msg == WM_WTSSESSION_CHANGE {
             if let Some(app) = APP.get() {
-                lock_if_enabled(app);
+                if wparam.0 == WTS_SESSION_LOCK {
+                    lock_if_enabled(app);
+                } else if wparam.0 == WTS_SESSION_UNLOCK {
+                    crate::commands::window_material::reapply_on_resume(app);
+                }
             }
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)

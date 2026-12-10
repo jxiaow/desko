@@ -1051,7 +1051,7 @@ test.describe('网络选路改版验收', () => {
         const node = row.locator('.node-pill.mono')
         await expect(node).toContainText('10.20.0.24 · 企业 VPN Ethernet')
         const monoFont = await node.evaluate(el => getComputedStyle(el).fontFamily)
-        expect(monoFont).toMatch(/monospace, "HarmonyOS Sans SC"$/)
+        expect(monoFont).toMatch(/monospace$/)
         await expect(node).toHaveCSS('font-variant-numeric', 'tabular-nums')
         await expect(node).toHaveCSS('white-space', 'nowrap')
         await expect(row.getByRole('button', { name: '重测' })).toBeInViewport()

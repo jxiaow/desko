@@ -517,15 +517,16 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
 }
 .note-list-row .note-row-title { display: flex; align-items: center; gap: 6px; padding-right: 26px; font-size: 13px; }
 .note-row-title strong, .note-row-excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-row-title strong { font-weight: 600; }
+.note-row-title strong { font-weight: 500; color: var(--text-1); }
+.note-list-row.note-current .note-row-title strong { font-weight: 600; }
 .note-row-title svg { flex: none; color: var(--text-3); }
-.note-row-excerpt { margin: 3px 0 0; color: var(--text-2); font-size: 12px; }
-.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font: var(--text-xs) var(--font-mono); color: var(--text-3); }
+.note-row-excerpt { margin: 3px 0 0; color: var(--text-muted); font-size: 12px; }
+.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font-family: var(--font-ui); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-3); }
 .note-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list-row.memo.batchable { padding-inline-start: 36px; }
 .note-row-checkbox { position: absolute; left: 14px; top: 13px; margin: 0; accent-color: var(--accent); }
 .note-list-row.memo .memo-acts {
-  position: absolute; inset: 10px 10px auto auto; display: flex;
+  position: absolute; inset: 9px 10px auto auto; display: flex;
   opacity: 1; visibility: visible; pointer-events: auto; background: transparent;
 }
 
@@ -899,7 +900,7 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
   pointer-events: none;
   transition: opacity 150ms var(--ease-out, ease);
 }
-.memo.locked .memo-acts { top: 20px; }
+.memo.locked:not(.note-list-row) .memo-acts { top: 20px; }
 .memo:hover .memo-acts, .memo:focus-within .memo-acts {
   opacity: 1;
   pointer-events: auto;

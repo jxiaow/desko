@@ -87,8 +87,7 @@ const exec = (action: () => void) => {
     :disabled="props.sealed && !props.listRow && props.exportDisabled"
     @click.stop="props.listRow ? (menuOpen ? menuOpen = false : openMenu($event)) : props.sealed ? (contextPoint = null, toggleExport()) : toggleMain()"
   >
-    <span v-if="props.listRow && props.variant === 'ib'" aria-hidden="true">···</span>
-    <AppIcon v-else :name="props.sealed && !props.listRow ? 'download' : 'dots'" :size="props.variant === 'bar' ? 13 : 14" />
+    <AppIcon :name="props.sealed && !props.listRow ? 'download' : 'dots'" :size="props.variant === 'bar' ? 13 : 14" />
   </button>
 
   <PopoverMenu v-if="exportOpen" :anchor="trigger" :point="contextPoint" :width="184" :panel-class="props.listRow ? 'ctx-menu note-context-menu' : undefined" @close="exportOpen = false">
@@ -200,7 +199,14 @@ const exec = (action: () => void) => {
 .ctx-menu .note-menu-option:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-1); }
 .ctx-menu .note-menu-option.danger, .ctx-menu .note-menu-option.danger:hover { color: var(--danger); }
 .note-menu-separator { flex: 0 0 1px; background: var(--border); margin: 3px 4px; }
-.ib.more.note-row-more { width: auto; height: 20px; min-height: 20px; padding: 0 5px; }
+.ib.more.note-row-more {
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0;
+  border-radius: 6px; color: var(--text-3);
+}
+.ib.more.note-row-more:hover,
+.ib.more.note-row-more[aria-expanded="true"] {
+  background: var(--hover-chrome); color: var(--text-1, var(--text));
+}
 .note-mobile-action { display: none; }
 @media (max-width: 760px), (hover: none) and (max-width: 1024px) {
   .note-mobile-action { display: flex; min-height: 44px; }

@@ -913,7 +913,7 @@ watchEffect(() => {
 .page-note { margin: 0; font-size: 12px; line-height: 1.6; align-items: flex-start; }
 .page-note :deep(svg) { flex-shrink: 0; margin-top: 3px; }
 .network-direct :deep(.mono) {
-  font-family: var(--font-mono), "HarmonyOS Sans SC";
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: normal;
 }

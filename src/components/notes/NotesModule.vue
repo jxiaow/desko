@@ -1154,7 +1154,7 @@ watchEffect(() => {
   padding: 0 12px; background: var(--stage-bg); border-bottom: 1px solid var(--border);
 }
 .note-list-filters button { min-width: 0; margin: 0; min-height: 24px; white-space: nowrap; }
-.note-filter-tail { margin-inline-start: auto; font: var(--text-xs) var(--font-mono); color: var(--text-muted); }
+.note-filter-tail { margin-inline-start: auto; font-family: var(--font-ui); font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--text-3); }
 .notes-canvas { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .notes-canvas-empty, .notes-unlock-form { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; padding: 16px; color: var(--text-muted); text-align: center; }
 .notes-canvas-empty h2 { margin: 0; font-size: var(--text-base); color: var(--text); }
@@ -1503,7 +1503,7 @@ watchEffect(() => {
 .note-list-filters .btn-secondary:has(.on) { border-color: var(--accent-border); color: var(--text-brand); }
 .note-list-filters .btn-secondary span { overflow: hidden; text-overflow: ellipsis; }
 .note-list-filters .btn-secondary svg, .note-filter-tail { flex: none; }
-.note-filter-tail { font: var(--text-xs) var(--note-mono); white-space: nowrap; }
+.note-filter-tail { white-space: nowrap; }
 .tag-pop-list { max-height: 190px; display: flex; flex-direction: column; gap: 2px; }
 .tag-pop-list .pop-item { flex: none; }
 
@@ -1590,8 +1590,9 @@ watchEffect(() => {
 .note-unlock-actions input, .note-unlock-actions button { height: 30px; min-height: 30px; }
 .note-unlock-actions input {
   flex: 1; width: 0; padding: 0 9px; border-radius: 6px;
-  background: var(--input-bg); border: 1px solid var(--border); font-size: 12px; box-shadow: none;
+  background: var(--input-bg); border: 1px solid var(--border); color: var(--text); font-size: 12px; outline: none; box-shadow: none;
 }
+.note-unlock-actions input::placeholder { color: var(--text-muted); }
 .note-unlock-actions input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .note-unlock-actions.note-passphrase-setup { flex-direction: column; }
 .note-passphrase-setup input { flex: none; width: 100%; }
