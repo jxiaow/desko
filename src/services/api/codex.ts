@@ -131,6 +131,7 @@ export interface FileImportResult {
 export interface CodexSessionLocation {
   instanceId: string
   instanceName: string
+  environment?: string
   running: boolean
   wsl?: boolean
 }
@@ -211,6 +212,8 @@ export interface CodexSessionUsageReport {
   fromTimestamp?: number | null
   toTimestamp?: number | null
   scanMillis: number
+  byEnvironment?: Record<string, CodexSessionUsageReport>
+  byDirectory?: Record<string, CodexSessionUsageReport>
   /** 同一次目录扫描、同一截止时间下的其他统计窗口。子报告不再嵌套。 */
   windows?: Partial<Record<'today' | 'week' | 'month' | 'all', CodexSessionUsageReport>>
 }

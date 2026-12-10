@@ -5,7 +5,7 @@ for (const [width, height] of [[800, 600], [1280, 800]]) {
   test(`${width}px 登录与导入共用定高弹窗，切换方式不跳动，提交始终在底栏`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     // 「添加账号」入口只在已有账号或读取失败时才出现，零账号种子点不到这颗钮
-    await bootUnlocked(page, { settings: { codex_enabled: 'true' }, codex: { accounts: [{ email: 'layout@example.com' }] } }, '/codex')
+    await bootUnlocked(page, { settings: { codex_enabled: 'true', theme: width === 800 ? 'ink' : 'paper' }, codex: { accounts: [{ email: 'layout@example.com' }] } }, '/codex')
     const addAccount = page.getByRole('button', { name: '添加账号', exact: true })
     await addAccount.click()
     const auth = page.getByRole('dialog', { name: '添加 Codex 账号', exact: true })
@@ -37,6 +37,16 @@ for (const [width, height] of [[800, 600], [1280, 800]]) {
     expect(button.y).toBeGreaterThanOrEqual(footer.y)
     await page.screenshot({ path: `.tmp/audit-20261020/fixed/import-token-${width}.png`, animations: 'disabled' })
     await dialog.getByRole('tab', { name: '粘贴 JSON', exact: true }).click()
+    const jsonInput = dialog.locator('#cx-paste')
+    const fonts = await jsonInput.evaluate(input => ({
+      placeholder: getComputedStyle(input, '::placeholder').fontFamily,
+      placeholderWeight: getComputedStyle(input, '::placeholder').fontWeight,
+      input: getComputedStyle(input).fontFamily,
+    }))
+    expect(fonts.placeholder).toMatch(/^Inter/)
+    expect(fonts.placeholderWeight).toBe('400')
+    expect(fonts.input).toMatch(/^"Cascadia Code"/)
+    await page.screenshot({ path: test.info().outputPath(`codex-import-json-${width}.png`), animations: 'disabled' })
     await dialog.getByRole('tab', { name: 'Token', exact: true }).click()
     await expect(dialog.getByLabel('Refresh Token（可选）', { exact: true })).toHaveValue('synthetic-refresh')
     await page.keyboard.press('Escape')

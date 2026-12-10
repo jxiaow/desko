@@ -131,3 +131,58 @@ pub fn resolve_codex_pid_from_entries(
 ) -> Option<u32> {
     None
 }
+
+/// Inspect native clients for the OAuth refresh guard. Desko has no managed instance store.
+pub(crate) fn quota_codex_process_entries() -> Result<Vec<(u32, Option<String>)>, String> {
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    if system.processes().is_empty() {
+        return Err("无法读取本机 Codex 进程".into());
+    }
+    #[cfg(windows)]
+    let mut desktop_installations = None;
+    let candidates: Vec<_> = system.processes().iter().filter_map(|(pid, process)| {
+        let name = process.name().to_string_lossy();
+        ["codex", "codex.exe", "chatgpt", "chatgpt.exe"]
+            .iter().any(|client| name.eq_ignore_ascii_case(client)).then_some(*pid)
+    }).collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let current = Pid::from(std::process::id() as usize);
+    let ids: Vec<_> = candidates.iter().copied().chain([current]).collect();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&ids),
+        true,
+        ProcessRefreshKind::nothing()
+            .with_user(UpdateKind::Always)
+            .with_exe(UpdateKind::Always)
+            .with_environ(UpdateKind::Always),
+    );
+    let owner = system.process(current).and_then(|process| process.user_id());
+    let mut entries = Vec::new();
+    for pid in candidates {
+        let Some(process) = system.process(pid) else { continue };
+        if owner.zip(process.user_id()).is_some_and(|(a, b)| a != b) {
+            continue;
+        }
+        #[cfg(windows)]
+        if process.name().eq_ignore_ascii_case("chatgpt.exe") {
+            let exe = process.exe().ok_or("无法核验 ChatGPT/Codex 安装路径")?;
+            let installations = match desktop_installations.as_ref() {
+                Some(installations) => installations,
+                None => desktop_installations.insert(crate::modules::codex_clients::codex_app_locations()?),
+            };
+            if !installations.iter().any(|path| crate::modules::codex_clients::package_contains(exe, path)) {
+                continue;
+            }
+        }
+        let home = process.environ().iter().find_map(|entry| {
+            let value = entry.to_string_lossy();
+            let (key, home) = value.split_once('=')?;
+            (key.eq_ignore_ascii_case("CODEX_HOME") && !home.is_empty()).then(|| home.to_owned())
+        });
+        entries.push((pid.as_u32(), home));
+    }
+    Ok(entries)
+}

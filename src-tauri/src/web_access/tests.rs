@@ -172,7 +172,7 @@ fn hashed_assets_are_cacheable_while_every_data_face_stays_no_store() {
             .to_string()
     };
     assert_eq!(cache("/assets/main-D2SRyQ0m.js"), "public, max-age=31536000, immutable");
-    assert_eq!(cache("/fonts/harmonyos-sans-sc.woff2"), "public, max-age=604800");
+    assert_eq!(cache("/fonts/harmonyos-sans-sc-regular.woff2"), "public, max-age=604800");
     assert_eq!(cache("/notes"), "no-store");
     // 静态档只放编译产物：带数据的一面一颗都不松
     let cookie = login(&url);

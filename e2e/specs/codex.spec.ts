@@ -465,9 +465,23 @@ test.describe('Codex 账号', () => {
     })
     expect(await e2e.count(page, 'refresh_codex_quotas_batch')).toBe(0)
 
-    await page.locator('.cx-band-controls .bar-btn', { hasText: '刷新配额' }).click()
+    const refresh = page.locator('.cx-band-controls .bar-btn[aria-busy]')
+    await refresh.click()
+    await expect(refresh).toHaveText('正在刷新')
+    await expect(refresh).toBeDisabled()
+    await expect(refresh.locator('.quota-refresh-icon')).toHaveCSS('animation-duration', '0.65s')
+    await expect(refresh).toHaveText('刷新配额')
+    await expect(refresh).toBeEnabled()
     await expectToast(page, '配额已刷新')
     expect(await e2e.count(page, 'refresh_codex_quotas_batch')).toBe(1)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await rowMenu(page, 'off@e2e.dev', '刷新配额')
+    const rowAction = accountRow(page, 'off@e2e.dev').locator('.acc-more')
+    await expect(rowAction).toHaveAttribute('aria-busy', 'true')
+    await expect(rowAction.locator('.quota-refresh-icon')).toHaveCSS('animation-name', 'none')
+    await expect(rowAction).toHaveAttribute('aria-busy', 'false')
+    expect(await e2e.count(page, 'refresh_codex_quota')).toBe(1)
   })
 
   test('设置·Codex：自动刷新与预警阈值写进 settings KV', async ({ page }) => {
@@ -555,7 +569,7 @@ const SEED_SESSIONS = {
       { sessionId: 'sess-a1b2c3d4e5', title: '修全屏小记的排版', cwd: 'C:\\ws\\demo-notes', projectName: 'demo-notes', daysAgo: 0, input: 12300, cached: 11000, output: 1400, reasoning: 400, sizeBytes: 1536 },
       { sessionId: 'sess-f6g7h8i9j0', title: '查配额刷新链路', cwd: 'C:\\ws\\demo-notes', projectName: 'demo-notes', daysAgo: 2, input: 800, output: 120 },
       { sessionId: 'sess-k1l2m3n4o5', title: 'desko 侧栏图标盘点', cwd: 'C:\\ws\\demo-icons', daysAgo: 5, input: 45000, cached: 40000, output: 3200, reasoning: 900 },
-      // 没标题的一条 + 子代理：完整 ID 与徽标同时可见。
+      // 没有可显示标题的子代理会话。
       { sessionId: 'sess-p6q7r8s9t0', title: 'sess-p6q7r8s9t0', cwd: 'C:\\ws\\demo-notes', projectName: 'demo-notes', kind: 'subagent', daysAgo: 9, input: 2000, cached: 300, output: 300 },
     ],
   },
@@ -618,8 +632,8 @@ test.describe('Codex 会话档', () => {
     await page.locator('.sess-row[aria-expanded="true"]').click()
     expect(await e2e.count(page, STATS_CMD)).toBe(1)
     const idRow = page.locator('.sess-row[data-sid="sess-p6q7r8s9t0"]')
-    await expect(idRow.locator('.sess-title')).toHaveText('sess-p6q7r8s9t0')
-    await expect(idRow.locator('.badge')).toHaveText('子代理')
+    await expect(idRow.locator('.sess-title')).toHaveText('未命名会话')
+    await expect(idRow.locator('.sess-kind')).toHaveText('子代理')
   })
 
   test('会话和用量的统计说明默认折叠，键盘可查看完整口径', async ({ page }) => {
@@ -652,6 +666,49 @@ test.describe('Codex 会话档', () => {
     await expect(page.locator('.sess-row')).toHaveCount(4)
   })
 
+  test('环境和目录同排，按环境筛选目录和会话，切回页签保留选择', async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 670 })
+    const wsl = { sessionId: 'sess-wsl', title: 'WSL 会话', cwd: '/home/demo/wsl-tools', wsl: true, daysAgo: 0, input: 150, output: 50 }
+    await gotoSessions(page, {
+      ...SEED_SESSIONS,
+      codex: { ...SEED_SESSIONS.codex, sessions: [...SEED_SESSIONS.codex.sessions, wsl] },
+    })
+    const environment = page.getByRole('button', { name: '会话环境', exact: true })
+    const directory = page.getByRole('button', { name: '目录筛选', exact: true })
+    const environmentBox = (await environment.boundingBox())!
+    const directoryBox = (await directory.boundingBox())!
+    expect(directoryBox).toMatchObject({ y: environmentBox.y, width: environmentBox.width })
+    expect(directoryBox.x).toBeGreaterThanOrEqual(environmentBox.x + environmentBox.width)
+    await page.screenshot({ path: test.info().outputPath('codex-session-environment.png'), animations: 'disabled' })
+    await directory.click()
+    await page.getByRole('menuitemradio', { name: /demo-icons/ }).click()
+    await expect(page.locator('.sess-row')).toHaveCount(1)
+
+    await environment.click()
+    await expect(page.getByRole('menuitemradio')).toHaveText(['全部环境', '本机', 'WSL · Ubuntu'])
+    await page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', exact: true }).click()
+    await expect(page.locator('.sess-row')).toHaveCount(1)
+    await expect(page.locator('.sess-row[data-sid="sess-wsl"]')).toBeVisible()
+    await directory.click()
+    await expect(page.getByRole('menuitemradio', { name: /demo-icons|demo-notes/ })).toHaveCount(0)
+    await page.getByRole('menuitemradio', { name: /wsl-tools/ }).click()
+    await expect(page.getByRole('button', { name: '清空此目录' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: '用量', exact: true }).click()
+    await page.locator('.cx-tab', { hasText: '会话' }).click()
+    await expect(environment).toHaveText('WSL · Ubuntu')
+    await expect(directory).toContainText('wsl-tools')
+
+    await page.getByRole('textbox', { name: '搜索会话标题', exact: true }).fill('图标')
+    await expect(page.locator('.sess-row')).toHaveCount(0)
+    await environment.click()
+    await expect(page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', checked: true })).toBeVisible()
+    await page.getByRole('menuitemradio', { name: '本机', exact: true }).click()
+    await expect(page.locator('.sess-row[data-sid="sess-k1l2m3n4o5"]')).toBeVisible()
+    await directory.click()
+    await expect(page.getByRole('menuitemradio', { name: '全部目录', checked: true })).toBeVisible()
+  })
+
   test('切换页签保留目录筛选', async ({ page }) => {
     await gotoSessions(page)
     await page.getByRole('button', { name: '目录筛选', exact: true }).click()
@@ -671,7 +728,7 @@ test.describe('Codex 会话档', () => {
 
     const row = page.locator('.sess-row').first()
     // 行上直接显示用量与时间；展开档再逐位铺开
-    await expect(row.locator('.sess-time')).toBeVisible()
+    await expect(row.locator('.session-list-time')).toBeVisible()
     await expect(row).toHaveAttribute('aria-expanded', 'true')
     await page.getByText('完整用量明细', { exact: true }).click()
     const facts = page.locator('.sess-card .sess-facts')

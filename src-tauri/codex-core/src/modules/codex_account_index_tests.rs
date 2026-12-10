@@ -94,6 +94,57 @@ fn write_local_oauth(account: &CodexAccount) {
 }
 
 #[test]
+fn quota_authority_recovers_from_a_stale_running_profile() {
+    let store = Store::new();
+    let mut account = oauth("refresh@example.invalid", "workspace-a");
+    let stale_home = store.root.join("running-profile");
+    fs::create_dir_all(&stale_home).unwrap();
+    fs::write(stale_home.join("auth.json"), build_auth_file_value(&account).unwrap().to_string()).unwrap();
+
+    mark_account_requires_reauth(&mut account, "refresh_token_expired").unwrap();
+    let mut claims = decode_jwt_payload_value(&account.tokens.access_token).unwrap();
+    claims["exp"] = serde_json::json!(now_timestamp() + 3600);
+    let fresh_access = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
+    let mut auth = build_auth_file_value(&account).unwrap();
+    auth["tokens"]["access_token"] = serde_json::json!(fresh_access);
+    auth["tokens"]["refresh_token"] = serde_json::json!("synthetic-new-refresh");
+    fs::create_dir_all(get_codex_home()).unwrap();
+    fs::write(get_auth_json_path(), auth.to_string()).unwrap();
+
+    let runtime = CodexQuotaRuntimeSnapshot {
+        process_entries: Arc::new(vec![(42, Some(stale_home.to_string_lossy().into_owned()))]),
+        wsl_homes: Arc::new(Vec::new()),
+        running_oauth_account_ids: Ok(Arc::new(HashSet::from([account.id.clone()]))),
+    };
+    assert!(sync_account_from_preferred_authority_sources(&mut account, &runtime).unwrap());
+    assert_eq!(account.tokens.access_token, fresh_access);
+    assert_eq!(account.tokens.refresh_token.as_deref(), Some("synthetic-new-refresh"));
+    assert!(!load_account(&account.id).unwrap().requires_reauth);
+}
+
+#[test]
+fn wsl_runtime_owns_only_the_matching_oauth_account() {
+    let store = Store::new();
+    let account = oauth("wsl@example.invalid", "workspace-a");
+    let other = oauth("wsl@example.invalid", "workspace-b");
+    let wsl_home = store.root.join("wsl-codex-home");
+    fs::create_dir_all(&wsl_home).unwrap();
+    fs::write(wsl_home.join("auth.json"), build_auth_file_value(&account).unwrap().to_string()).unwrap();
+    let wsl = [(wsl_home, Some(account_wsl_identity(&account)))];
+
+    let owners = running_codex_oauth_account_ids_from_entries(&[], &wsl);
+    assert!(owners.contains(&account.id));
+    assert!(!owners.contains(&other.id));
+    let snapshot = CodexQuotaRuntimeSnapshot {
+        process_entries: Arc::new(Vec::new()),
+        wsl_homes: Arc::new(wsl.iter().map(|(path, _)| path.clone()).collect()),
+        running_oauth_account_ids: Ok(Arc::new(owners)),
+    };
+    assert!(ensure_quota_refresh_ownership(&snapshot, &account.id).is_err());
+    assert!(ensure_quota_refresh_ownership(&snapshot, &other.id).is_ok());
+}
+
+#[test]
 fn current_account_recovers_local_login_without_a_previous_switch() {
     let store = Store::new();
     let account = oauth("current@example.invalid", "workspace-a");

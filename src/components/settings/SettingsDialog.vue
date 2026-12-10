@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppearanceSettings from './AppearanceSettings.vue'
+import QuotaHudSettings from './QuotaHudSettings.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import './settings-dialog.css'
 import BrandLogo from '../shared/BrandLogo.vue'
@@ -33,6 +34,7 @@ const FIXED_TAB_LABELS = {
   profiles: '档案管理',
   modules: '功能模块',
   appearance: '外观',
+  hud: '桌面额度挂件',
   backup: '备份与恢复',
   security: '安全与口令',
   about: '关于',
@@ -55,6 +57,8 @@ watch(() => props.initialTab, (value) => {
 // 存 0 表示不开自动锁定，useAutoLock 读到 0 直接跳过这一轮
 const autoLockEnabled = ref(false)
 const autoLockTimeout = ref(5)
+const idleLockPasswordless = ref(false)
+const savingIdleLockPasswordless = ref(false)
 const lockOnClose = ref(false)
 const lockOnSystemLock = ref(false)
 /** 关于页的版本号取自运行时应用版本，取不到就不显示，别再写死一个假版本 */
@@ -94,6 +98,7 @@ const loadSettings = async () => {
       autoLockEnabled.value = true
       autoLockTimeout.value = Math.min(60, minutes)
     }
+    idleLockPasswordless.value = await settingsApi.getSetting('idle_lock_passwordless') === 'true'
     const lockClose = await settingsApi.getSetting('lock_on_close')
     lockOnClose.value = lockClose === 'true'
     const lockSession = await settingsApi.getSetting('lock_on_system_lock')
@@ -112,6 +117,22 @@ const saveAutoLock = async () => {
     toastStore.showToast(value ? '设置已保存' : '已关闭自动锁定')
   } catch (e: any) {
     toastStore.showToast('保存失败: ' + e.message, 'error')
+  }
+}
+
+const saveIdleLockPasswordless = async (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const enabled = input.checked
+  savingIdleLockPasswordless.value = true
+  try {
+    await settingsApi.setSetting('idle_lock_passwordless', String(enabled))
+    idleLockPasswordless.value = enabled
+    toastStore.showToast('设置已保存')
+  } catch (e: any) {
+    input.checked = idleLockPasswordless.value
+    toastStore.showToast('保存失败：' + (e.message ?? e), 'error')
+  } finally {
+    savingIdleLockPasswordless.value = false
   }
 }
 
@@ -179,6 +200,9 @@ onMounted(() => {
               <div class="nav-group-label">通用</div>
               <button class="nav-tab" type="button" :class="{ on: tab === 'appearance' }" :aria-pressed="tab === 'appearance'" @click="tab = 'appearance'">
                 <span>{{ FIXED_TAB_LABELS.appearance }}</span>
+              </button>
+              <button class="nav-tab" type="button" :class="{ on: tab === 'hud' }" :aria-pressed="tab === 'hud'" @click="tab = 'hud'">
+                <span>{{ FIXED_TAB_LABELS.hud }}</span>
               </button>
               <button class="nav-tab" type="button" :class="{ on: tab === 'modules' }" :aria-pressed="tab === 'modules'" @click="tab = 'modules'">
                 <span>{{ FIXED_TAB_LABELS.modules }}</span>
@@ -257,6 +281,7 @@ onMounted(() => {
             <p v-else-if="!moduleFlags[m.id]" class="pane-hint">请先在功能模块页开启{{ m.title }}。</p>
           </section>
 
+          <section v-if="tab === 'hud'" class="modal-body settings-pane"><QuotaHudSettings /></section>
           <section v-show="tab === 'appearance'" class="modal-body settings-pane">
             <AppearanceSettings />
           </section>
@@ -296,6 +321,16 @@ onMounted(() => {
                     <span class="switch-slider"></span>
                   </label>
                 </div>
+              </div>
+              <div class="setting-item">
+                <div class="setting-info">
+                  <span class="setting-name">闲置锁定后免输密码</span>
+                  <span class="setting-desc">锁定后，点击「继续使用」即可返回工作台。</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" role="switch" aria-label="闲置锁定后免输密码" :checked="idleLockPasswordless" :disabled="!autoLockEnabled || savingIdleLockPasswordless" @change="saveIdleLockPasswordless" />
+                  <span class="switch-slider"></span>
+                </label>
               </div>
               <div class="setting-item">
                 <div class="setting-info">

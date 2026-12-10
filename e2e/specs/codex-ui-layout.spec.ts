@@ -11,6 +11,43 @@ const config = {
   ] },
 }
 
+for (const [theme, width] of [['ink', 1040], ['paper', 800]] as const) {
+  test(`${theme} 会话标题、目录、时间和用量在列表中分行对齐`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 670 })
+    await page.clock.setFixedTime(new Date('2026-10-23T10:00:00Z'))
+    const longProject = '很长的示例项目名称，用于检查目录截断时能否正常显示时间和 Token 用量'
+    await bootUnlocked(page, {
+      ...config,
+      settings: { ...config.settings, theme },
+      codex: { sessions: [{ ...config.codex.sessions[0], projectName: longProject }, config.codex.sessions[1]] },
+    }, '/codex')
+    await page.getByRole('button', { name: '会话', exact: true }).click()
+    const row = page.locator(`.sess-row[data-sid="${sessionId}"]`)
+    const title = row.locator('.session-list-title')
+    const project = row.locator('.session-list-project')
+    const time = row.locator('.session-list-time')
+    const usage = row.locator('.session-list-token')
+    await expect(title).toHaveCSS('font-size', '13px')
+    await expect(title).toHaveCSS('font-weight', '500')
+    await expect(project).toHaveCSS('font-size', '12px')
+    const compactRow = page.locator('.sess-row[data-sid="second"]')
+    expect((await compactRow.boundingBox())!.height).toBeLessThan(70)
+    await expect(usage).toContainText('Token')
+    await expect(usage).toHaveAttribute('title', /Token · 估算金额.*\$/)
+    expect(await project.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    expect(await time.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const [titleBox, projectBox, timeBox, usageBox] = await Promise.all([title, project, time, usage].map(el => el.boundingBox()))
+    expect(projectBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height)
+    expect(projectBox!.y).toBe(timeBox!.y)
+    expect(usageBox!.y).toBeGreaterThan(timeBox!.y)
+    expect(usageBox!.x + usageBox!.width).toBeCloseTo(timeBox!.x + timeBox!.width)
+    await row.hover()
+    await expect(usage).toHaveCSS('visibility', 'visible')
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: test.info().outputPath('session-list.png'), animations: 'disabled' })
+  })
+}
+
 for (const width of [1040, 1440]) {
   test(`${width}px 今日用量首屏能读到模型首行，图表刻度不随宽度缩放`, async ({ page }) => {
     await page.setViewportSize({ width, height: 670 })
@@ -77,6 +114,7 @@ test('默认和窄桌面窗口保持紧凑五列以及固定操作列', async ({
 })
 
 test('搜索无匹配结果时仍可操作已选目录', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 670 })
   await bootUnlocked(page, config, '/codex')
   await page.getByRole('button', { name: '会话', exact: true }).click()
   const directory = page.getByRole('button', { name: '目录筛选', exact: true })
@@ -85,9 +123,55 @@ test('搜索无匹配结果时仍可操作已选目录', async ({ page }) => {
   await page.getByRole('textbox', { name: '搜索会话标题' }).fill('不存在的标题')
   await expect(page.getByText('当前目录没有匹配的会话', { exact: true })).toBeVisible()
   await expect(directory).toBeVisible()
-  await expect(page.getByRole('button', { name: '清空此目录', exact: true })).toBeVisible()
+  const clear = page.getByRole('button', { name: '清空此目录', exact: true })
+  await expect(clear).toBeVisible()
+  const directoryBox = (await directory.boundingBox())!
+  const environment = page.getByRole('button', { name: '会话环境', exact: true })
+  const environmentBox = (await environment.boundingBox())!
+  expect(directoryBox).toMatchObject({ y: environmentBox.y, width: environmentBox.width })
+  expect(directoryBox.x).toBeGreaterThanOrEqual(environmentBox.x + environmentBox.width)
+  expect((await clear.boundingBox())!.y).toBeGreaterThanOrEqual(directoryBox.y + directoryBox.height)
   await page.getByRole('button', { name: '清空会话搜索', exact: true }).click()
   await expect(page.locator('.sess-row')).toHaveCount(2)
+})
+
+test('长目录菜单在锚点一侧限高，滚动时保持位置', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 })
+  const sessions = Array.from({ length: 90 }, (_, index) => ({
+    ...config.codex.sessions[0],
+    sessionId: `project-${index}`,
+    cwd: `C:/Code/project-${index}`,
+    projectName: `project-${index}`,
+  }))
+  await bootUnlocked(page, { ...config, codex: { sessions } }, '/codex')
+  await page.getByRole('button', { name: '会话', exact: true }).click()
+  const directory = page.getByRole('button', { name: '目录筛选', exact: true })
+  const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio', { name: '全部目录' }) })
+
+  await directory.click()
+  await expect(menu).toBeVisible()
+  const upperAnchor = (await directory.boundingBox())!
+  const below = (await menu.boundingBox())!
+  expect(below.y).toBeCloseTo(upperAnchor.y + upperAnchor.height + 6)
+  expect(below.height).toBe(320)
+  expect(await menu.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await page.keyboard.press('Escape')
+
+  await page.addStyleTag({ content: '.sess-filters { position: relative; z-index: 1; transform: translateY(190px); }' })
+  await directory.click()
+  await expect(menu).toBeVisible()
+  const lowerAnchor = (await directory.boundingBox())!
+  const above = (await menu.boundingBox())!
+  expect(above.y).toBeGreaterThanOrEqual(8)
+  expect(above.y + above.height).toBeCloseTo(lowerAnchor.y - 6)
+  expect(above.height).toBeLessThan(320)
+  await menu.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const last = menu.getByRole('menuitemradio').last()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  expect(await menu.boundingBox()).toEqual(above)
+  await last.click()
+  await expect(menu).toHaveCount(0)
+  await expect(page.locator('.sess-row')).toHaveCount(1)
 })
 
 test('模型明细可复制完整会话 ID', async ({ page }) => {

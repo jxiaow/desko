@@ -324,11 +324,9 @@ onMounted(() => {
   </div>
 </template>
 
+<style scoped src="../shared/account-auth-dialog.css"></style>
+
 <style scoped>
-.auth-dialog { width: min(440px, calc(100vw - 32px)); min-height: 280px; max-height: calc(100dvh - 40px); }
-.auth-content { min-height: 0; overflow-y: auto; scrollbar-gutter: auto; padding: 8px 20px 14px 20px; }
-.auth-content .form-group { margin-bottom: 10px; }
-.auth-content .form-group label { margin-bottom: 4px; }
 .reauth-identity { margin: 0 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-description); overflow-wrap: anywhere; }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .note { font-size: var(--text-description); color: var(--warning); line-height: 1.6; }

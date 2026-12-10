@@ -725,12 +725,13 @@ fn sync_account_from_authority_sources_with_entries(
 
 fn sync_account_from_live_authority_sources(account: &mut CodexAccount) -> Result<bool, String> {
     let process_entries = crate::modules::process::collect_codex_process_entries();
-    sync_account_from_live_authority_sources_with_entries(account, &process_entries)
+    sync_account_from_live_authority_sources_with_entries(account, &process_entries, &[])
 }
 
 fn sync_account_from_live_authority_sources_with_entries(
     account: &mut CodexAccount,
     process_entries: &[(u32, Option<String>)],
+    wsl_homes: &[PathBuf],
 ) -> Result<bool, String> {
     let default_home = get_codex_home();
     let mut dirs = process_entries
@@ -742,6 +743,7 @@ fn sync_account_from_live_authority_sources_with_entries(
                 .unwrap_or_else(|| default_home.clone())
         })
         .collect::<Vec<_>>();
+    dirs.extend(wsl_homes.iter().cloned());
     let mut seen = HashSet::new();
     dirs.retain(|dir| seen.insert(dir.to_string_lossy().to_string()));
     let changed = sync_account_from_runtime_authority_dirs(&account.id, &dirs)?;
@@ -755,6 +757,20 @@ fn sync_account_from_live_authority_sources_with_entries(
         ));
     }
     Ok(changed)
+}
+
+// A running official client is the preferred source. Its profile may be stale
+// while another known profile already holds the replacement credentials.
+fn sync_account_from_preferred_authority_sources(
+    account: &mut CodexAccount,
+    runtime: &CodexQuotaRuntimeSnapshot,
+) -> Result<bool, String> {
+    if runtime.has_running_oauth_account(&account.id)
+        && sync_account_from_live_authority_sources_with_entries(account, runtime.process_entries(), &runtime.wsl_homes)?
+    {
+        return Ok(true);
+    }
+    sync_account_from_authority_sources_with_entries(account, runtime.process_entries())
 }
 
 async fn sync_active_official_account_before_switch() -> Result<bool, String> {

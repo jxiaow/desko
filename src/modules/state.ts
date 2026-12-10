@@ -7,7 +7,7 @@ export const WEB_MODULE_IDS = ['notes', 'entries', 'files', 'mfa', 'fileshare', 
 const WEB_MODULES = new Set<ModuleId>(WEB_MODULE_IDS)
 const availableInRuntime = (id: ModuleId) => !isWebRuntime() || WEB_MODULES.has(id)
 
-/** 八块模块一律默认关：库里没写过这个键就没有侧栏入口，落地页交给 /start 空态。 */
+/** 模块一律默认关：库里没写过这个键就没有侧栏入口，落地页交给 /start 空态。 */
 export const moduleFlags = reactive<Record<ModuleId, boolean>>(
   Object.fromEntries(MODULES.map((m) => [m.id, false])) as Record<ModuleId, boolean>
 )

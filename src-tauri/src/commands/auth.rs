@@ -1,7 +1,16 @@
 use crate::error::AppError;
 use crate::services::auth_service;
 use crate::AppState;
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Default)]
+pub(crate) enum IdleLock {
+    #[default]
+    Unavailable,
+    Available,
+    Suspended(Vec<u8>),
+}
 
 #[tauri::command]
 pub fn is_initialized(state: State<AppState>) -> Result<bool, AppError> {
@@ -20,6 +29,7 @@ fn setup_master_password_with_state(state: &AppState, password: String) -> Resul
     let mut master_key = state.master_key.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
     auth_service::setup_master_password(&db, &mut master_key, &password)?;
+    *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = IdleLock::Available;
     state.lock_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }
@@ -65,6 +75,7 @@ fn unlock_with_state(state: &AppState, password: String) -> Result<bool, AppErro
             }
         }
     } else { key };
+    *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = IdleLock::Available;
     *master_key = Some(next);
     attempts.reset();
     state.lock_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -74,6 +85,45 @@ fn unlock_with_state(state: &AppState, password: String) -> Result<bool, AppErro
 #[tauri::command]
 pub fn lock(state: State<AppState>) -> Result<(), AppError> {
     clear_keys(&state)
+}
+
+#[tauri::command]
+pub fn lock_for_idle(state: State<AppState>) -> Result<bool, AppError> {
+    suspend_for_idle(&state)
+}
+
+fn suspend_for_idle(state: &AppState) -> Result<bool, AppError> {
+    let _web_session = crate::web_access::SESSION_GATE.write().map_err(|_| AppError::NotUnlocked)?;
+    let mut master_key = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
+    let mut idle_lock = state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)?;
+    if !matches!(*idle_lock, IdleLock::Available) {
+        return Ok(false);
+    }
+    let enabled = state.db.lock().map_err(|_| AppError::NotUnlocked)?
+        .get_meta("idle_lock_passwordless")?.as_deref() == Some("true");
+    if !enabled {
+        return Ok(false);
+    }
+    let Some(key) = master_key.take() else { return Ok(false) };
+    *idle_lock = IdleLock::Suspended(key);
+    state.lock_epoch.fetch_add(1, Ordering::SeqCst);
+    clear_secondary_keys(state);
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn resume_idle_lock(state: State<AppState>) -> Result<bool, AppError> {
+    resume_suspended_session(&state)
+}
+
+fn resume_suspended_session(state: &AppState) -> Result<bool, AppError> {
+    let _web_session = crate::web_access::SESSION_GATE.write().map_err(|_| AppError::NotUnlocked)?;
+    let mut master_key = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
+    let mut idle_lock = state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)?;
+    let IdleLock::Suspended(key) = &mut *idle_lock else { return Ok(false) };
+    *master_key = Some(std::mem::take(key));
+    *idle_lock = IdleLock::Available;
+    Ok(true)
 }
 
 pub(crate) fn clear_keys(state: &AppState) -> Result<(), AppError> {
@@ -87,22 +137,32 @@ fn clear_keys_for_epoch(state: &AppState, expected: Option<u64>) -> Result<bool,
         return Ok(false);
     }
     *master_key = None;
-    state.lock_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = IdleLock::Unavailable;
+    state.lock_epoch.fetch_add(1, Ordering::SeqCst);
+    clear_secondary_keys(state);
+    Ok(true)
+}
+
+fn clear_secondary_keys(state: &AppState) {
     if let Ok(mut backup_key) = state.backup_key.lock() {
         *backup_key = None;
     }
     // 锁定本身不重置失败计数，否则在冷却期调用 lock 就能绕过限流。
     crate::commands::note_lock::close_domain(state);
-    Ok(true)
 }
 
 /// 给前端完成待保存小记的机会；WebView 无响应时两秒后仍由后端收回密钥。
 pub(crate) fn request_lock(app: &tauri::AppHandle) {
-    use tauri::{Emitter, Manager};
-    use std::sync::atomic::Ordering;
     let state = app.state::<AppState>();
     let epoch = {
         let _web_session = crate::web_access::SESSION_GATE.write().unwrap_or_else(|error| error.into_inner());
+        let master_key = state.master_key.lock().unwrap_or_else(|error| error.into_inner());
+        let mut idle_lock = state.idle_lock.lock().unwrap_or_else(|error| error.into_inner());
+        if master_key.is_none() && !matches!(*idle_lock, IdleLock::Suspended(_)) {
+            return;
+        }
+        // 主动锁定请求发出时即撤销免密恢复资格，防止与闲置计时器竞态。
+        *idle_lock = IdleLock::Unavailable;
         state.lock_epoch.fetch_add(1, Ordering::SeqCst) + 1
     };
     if app.emit("tray-lock", serde_json::json!({"forced": false})).is_err() {
@@ -179,6 +239,34 @@ mod tests {
         assert!(state.master_key.lock().unwrap().is_some());
         assert!(clear_keys_for_epoch(&state, Some(2)).unwrap());
         assert!(state.master_key.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn idle_lock_suspends_access_and_only_resumes_until_a_hard_lock() {
+        let state = crate::test_state();
+        assert!(!resume_suspended_session(&state).unwrap());
+        setup_master_password_with_state(&state, "test-password".into()).unwrap();
+        assert!(!suspend_for_idle(&state).unwrap());
+        state.db.lock().unwrap().set_meta("idle_lock_passwordless", "true").unwrap();
+        let key = crate::services::get_master_key(&state).unwrap();
+        *state.backup_key.lock().unwrap() = Some(vec![1; 32]);
+        *state.note_key.lock().unwrap() = Some(vec![2; 32]);
+
+        let previous = state.lock_epoch.load(Ordering::SeqCst);
+        assert!(suspend_for_idle(&state).unwrap());
+        assert_ne!(state.lock_epoch.load(Ordering::SeqCst), previous);
+        assert!(matches!(crate::services::get_master_key(&state), Err(AppError::NotUnlocked)));
+        assert!(state.backup_key.lock().unwrap().is_none());
+        assert!(state.note_key.lock().unwrap().is_none());
+        assert!(!suspend_for_idle(&state).unwrap());
+        assert!(resume_suspended_session(&state).unwrap());
+        assert_eq!(crate::services::get_master_key(&state).unwrap(), key);
+        assert!(!resume_suspended_session(&state).unwrap());
+
+        assert!(suspend_for_idle(&state).unwrap());
+        clear_keys(&state).unwrap();
+        assert!(!resume_suspended_session(&state).unwrap());
+        assert!(matches!(crate::services::get_master_key(&state), Err(AppError::NotUnlocked)));
     }
 
     #[test]

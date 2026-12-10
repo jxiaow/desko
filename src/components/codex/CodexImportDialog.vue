@@ -147,7 +147,7 @@ onUnmounted(() => { active = false })
       </template>
       <div v-else-if="source === 'json'" class="form-group">
         <label for="cx-paste">账号 JSON <span class="req" aria-hidden="true">*</span></label>
-        <textarea id="cx-paste" v-model="pasteJson" class="mono paste-box" rows="4" spellcheck="false" :disabled="busy" placeholder="粘贴 auth.json 或 Desko 导出的账号 JSON，一条或数组均可" />
+        <textarea id="cx-paste" v-model="pasteJson" class="account-json-input" rows="4" spellcheck="false" :disabled="busy" placeholder="粘贴 auth.json 或 Desko 导出的 JSON（单条或数组）" />
       </div>
       <template v-else>
         <div class="token-modes seg" role="group" aria-label="Token 类型">
@@ -180,6 +180,8 @@ onUnmounted(() => { active = false })
   </footer>
 </template>
 
+<style scoped src="../shared/account-credentials-input.css"></style>
+
 <style scoped>
 #codex-import-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .import-tabs { padding: 6px 16px 0; flex-shrink: 0; display: flex; align-items: center; }
@@ -188,8 +190,7 @@ onUnmounted(() => { active = false })
 .import-content { min-height: 0; overflow-y: auto; scrollbar-gutter: auto; padding: 8px 20px 12px 20px; }
 .import-content .form-group { margin-bottom: 8px; }
 .import-content .form-group label { margin-bottom: 4px; }
-.mono, .pathline code { font-family: var(--font-mono); }
-.paste-box { line-height: 1.6; font-size: var(--text-sm); resize: vertical; }
+.pathline code { font-family: var(--font-mono); }
 .pathline { display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-3); }
 .pathline .k { color: var(--text-muted); font-size: var(--text-xs); }
 .pathline code { color: var(--text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }

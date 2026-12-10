@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CodexUsageBucket } from '../../services/api/codex'
-import { loadUsage, usageBusy, usageError, usageHistoryEmpty, usageRange, usageReportRange, usageReport, usageUpdatedAt } from '../../services/codexState'
+import { loadUsage, usageBusy, usageDirectory, usageDirectoryOptions, usageEnvironment, usageEnvironmentOptions, usageError, usageHistoryEmpty, usageRange, usageReportRange, scopedUsageReport as usageReport, usageUpdatedAt } from '../../services/codexState'
 import { formatTokenCount as compact, formatUsageCost, formatUsageCostDetail, localDayKey } from '../../utils/codexUsage'
 import { writeClipboardText } from '../../utils/clipboard'
 import { useToastStore } from '../../stores/toast'
 import { errText } from '../../services/api/backup'
 import AppIcon from '../shared/AppIcon.vue'
+import OptionSelect from '../shared/OptionSelect.vue'
 import CodexUsageNotes from './CodexUsageNotes.vue'
 import CodexLoadingSkeleton from './CodexLoadingSkeleton.vue'
 import CodexDailyUsageChart from './CodexDailyUsageChart.vue'
@@ -43,6 +44,15 @@ function scheduleDayRefresh() {
 }
 onUnmounted(() => clearTimeout(dayTimer))
 usePageAutoRefresh(() => loadUsage({ preferCache: true }), () => usageBusy.value, { immediate: true })
+
+const environmentOptions = computed(() => [
+  { value: '', label: '全部环境' },
+  ...usageEnvironmentOptions.value.map(value => ({ value, label: value })),
+])
+const directoryOptions = computed(() => [
+  { value: '', label: '全部目录' },
+  ...usageDirectoryOptions.value.map(value => ({ value, label: value })),
+])
 
 const num = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 const days = computed(() => usageReport.value?.byDay.slice(-30) ?? [])
@@ -90,7 +100,7 @@ watch([hasDailyTab, () => models.value.length], ([dailyOk, modelLen]) => {
   if (breakdownTab.value === 'daily' && !dailyOk) breakdownTab.value = 'models'
   else if (breakdownTab.value === 'models' && !modelLen && dailyOk) breakdownTab.value = 'daily'
 })
-watch(usageReportRange, () => { showAllDays.value = false })
+watch([usageReportRange, usageEnvironment, usageDirectory], () => { showAllDays.value = false })
 const visibleDailyRows = computed(() => showAllDays.value ? dailyRows.value : dailyRows.value.slice(0, 10))
 const sessionTime = (timestamp: number) => new Date(timestamp * 1000).toLocaleString('zh-CN', { hour12: false })
 const totals = computed(() => usageReport.value?.totals ?? null)
@@ -108,6 +118,7 @@ const share = (value: number) => partsTotal.value > 0 ? value / partsTotal.value
 const ranges = { today: '今日用量', week: '近 7 天用量', month: '近 30 天用量', all: '全部用量' }
 const scope = computed(() => ranges[usageReportRange.value])
 const updatedDay = computed(() => localDayKey(new Date(usageUpdatedAt.value ?? Date.now())))
+const sessionTitle = (label: string, id: string) => (label.trim() && label !== id ? label : '未命名会话')
 const period = computed(() => {
   const from = usageReport.value?.fromTimestamp
   if (usageReportRange.value === 'all') return '全部本地会话记录'
@@ -154,6 +165,19 @@ function pct(part: number, whole: number): number {
         <p v-if="usageBusy && usageReportRange !== usageRange" class="page-note" role="status">正在读取{{ ranges[usageRange] }}，暂显示{{ scope }}。</p>
         <p v-if="usageError" class="page-note" role="status">刷新失败，显示上次统计：{{ usageError }}</p>
         <section class="usg-sum" :aria-label="scope">
+          <div v-if="usageEnvironmentOptions.length" class="usage-scope-filters">
+            <div class="usage-scope-field">
+              <span>环境</span>
+              <OptionSelect :model-value="usageEnvironment" :options="environmentOptions" aria-label="用量环境"
+                :menu-width="200" @update:model-value="usageEnvironment = String($event)" />
+            </div>
+            <div class="usage-scope-field">
+              <span>目录</span>
+              <OptionSelect :model-value="usageDirectory" :options="directoryOptions"
+                aria-label="用量目录" :disabled="!usageDirectoryOptions.length" :title="usageDirectory || '全部目录'"
+                :menu-width="360" @update:model-value="usageDirectory = String($event)" />
+            </div>
+          </div>
           <div class="usg-heading">
             <slot name="ranges" v-if="!openModel" />
             <span class="usg-period">{{ period }}</span>
@@ -174,7 +198,7 @@ function pct(part: number, whole: number): number {
           </div>
         </section>
 
-        <section v-if="usageReportRange === 'today' || days.length" class="rcard usage-trend">
+        <section v-if="(usageReportRange === 'today' && (!usageEnvironment || totals.requestCount)) || days.length" class="rcard usage-trend">
           <header class="usage-trend-head">
             <h2>{{ usageReportRange === 'today' ? '今日 Token 用量趋势' : `${scope}趋势` }}</h2>
             <dl class="usg-metrics composition-legend">
@@ -203,7 +227,7 @@ function pct(part: number, whole: number): number {
         <div v-else class="empty-state module-empty-state compact-empty-state">
           <div class="empty-icon"><AppIcon name="clock" :size="24" /></div>
           <div class="empty-title">这段时间没有用量记录</div>
-          <div class="empty-desc">切换时间范围查看其他日期。</div>
+          <div class="empty-desc">切换环境、目录或时间范围查看其他记录。</div>
         </div>
 
         <section v-if="models.length || hasDailyTab" class="rcard usg-breakdown" aria-label="用量明细">
@@ -316,8 +340,8 @@ function pct(part: number, whole: number): number {
               <tr v-for="s in visibleDrillSessions" :key="s.key" class="usg-ms-row" :data-session="s.key">
                 <th scope="row">
                   <div class="usg-ms-main">
-                    <button class="usg-session-title usg-session-open" type="button" :aria-label="`查看会话：${s.label}`" title="查看会话详情" @click="emit('openSession', s.key)">{{ s.label }}</button>
-                    <button v-if="s.label !== s.key" class="usg-ms-copy" type="button" :title="`复制会话 ID：${s.key}`" :aria-label="`复制会话 ID：${s.key}`"  :class="{ 'copy-confirmed': copied === s.key }" @click="copySessionId(s.key)"><template v-if="copied === s.key">✓ 已复制</template><AppIcon v-else name="copy" :size="13" /></button>
+                    <button class="usg-session-title usg-session-open" type="button" :aria-label="`查看会话：${sessionTitle(s.label, s.key)}`" title="查看会话详情" @click="emit('openSession', s.key)">{{ sessionTitle(s.label, s.key) }}</button>
+                    <button class="usg-ms-copy" type="button" :title="`复制会话 ID：${s.key}`" :aria-label="`复制会话 ID：${s.key}`"  :class="{ 'copy-confirmed': copied === s.key }" @click="copySessionId(s.key)"><template v-if="copied === s.key">✓ 已复制</template><AppIcon v-else name="copy" :size="13" /></button>
                     <div class="usg-ms-meta">
                       <span v-if="s.wsl" class="badge off">WSL</span>
                       <span :title="s.cwd">{{ s.cwd || '未知目录' }}</span>
@@ -343,6 +367,7 @@ function pct(part: number, whole: number): number {
   </div>
 </template>
 
+<style scoped src="../shared/usage-scope-filters.css"></style>
 <style scoped>
 .page-note { font-size: var(--text-xs); }
 .usg-view .empty-title { margin: 0; }
@@ -364,7 +389,20 @@ function pct(part: number, whole: number): number {
   gap: 12px;
 }
 .usg-sum { padding: 0; }
-.usg-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.usg-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; }
+.usage-scope-filters + .usg-heading { margin-block-start: 8px; }
+@container codex-usage (min-width: 750px) {
+  .usg-sum:has(> .usage-scope-filters) {
+    display: grid;
+    grid-template-columns: 192px minmax(0, 1fr);
+    column-gap: 14px;
+  }
+  .usg-sum > .usage-scope-filters {
+    grid-row: span 2;
+    align-self: center;
+  }
+  .usage-scope-filters + .usg-heading { margin-block-start: 0; }
+}
 .usg-heading :deep(.usage-ranges) { margin-inline-start: 0; }
 .usg-period { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .usg-sum { container-type: inline-size; }

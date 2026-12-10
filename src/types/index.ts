@@ -54,7 +54,7 @@ export interface UpdateEntryInput {
 }
 
 // App state
-export type AppState = 'setup' | 'locked' | 'unlocked'
+export type AppState = 'setup' | 'locked' | 'idle-locked' | 'unlocked'
 
 // Tab for filtering entries
 export interface Tab {

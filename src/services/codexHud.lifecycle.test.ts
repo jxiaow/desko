@@ -8,7 +8,7 @@ import { moduleFlags } from '../modules/state'
 import { accounts, currentId, usageToday, loadTodayUsage, loadQuotaSettings, refreshAccounts, acquireQuotaTicker, quotaRefreshMinutes } from './codexState'
 import {
   activateCodexHudBridge, deactivateCodexHudBridge, suspendCodexHudData,
-  hudEnabled, hudPinned, saveHudEnabled,
+  hudEnabled, hudPinned, saveHudEnabled, saveHudSource,
 } from './codexHud'
 import type { CodexHudEventPayload } from '../utils/codexHud'
 
@@ -23,7 +23,7 @@ vi.mock('./events', () => ({ listen: vi.fn(async (name, handler) => {
 vi.mock('@tauri-apps/api/event', () => ({ emitTo: vi.fn() }))
 vi.mock('../modules/state', async () => {
   const { reactive } = await import('vue')
-  return { moduleFlags: reactive({ codex: true }) }
+  return { moduleFlags: reactive({ codex: true, antigravity: false }) }
 })
 vi.mock('./codexState', async () => {
   const { computed, ref } = await import('vue')
@@ -50,14 +50,16 @@ async function ready(): Promise<void> {
   handlers.get('codex-hud:ready')?.()
   await flushPromises()
 }
-function lockedRefreshes(): number {
-  return vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'desko_hud_refresh_locked').length
+function lockedRefreshes(quotaOnly = false): number {
+  return vi.mocked(invoke).mock.calls.filter(([cmd, args]) =>
+    cmd === 'desko_hud_refresh_locked' && (!quotaOnly || args?.refreshQuota === true)).length
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   handlers.clear()
   moduleFlags.codex = true
+  moduleFlags.antigravity = false
   hudEnabled.value = true
   hudPinned.value = false
   accounts.value = []
@@ -93,6 +95,135 @@ it('挂件已显示暂无账号后，切号发布的账号与额度立即推送�
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'desko_hud_show')).toHaveLength(1)
 })
 
+it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', async () => {
+  moduleFlags.antigravity = true
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key =>
+    key === 'hud_source' ? 'both' : key === 'antigravity_quota_settings' ? '{"interval":5}' : '')
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === 'desko_hud_show') return true
+    if (cmd === 'desko_hud_refresh_locked') {
+      return args?.source === 'antigravity'
+        ? { agyQuota: { hourly: .24, weekly: .71, model: null }, today: { tokens: 2345, costUsd: null } }
+        : { account: { auth_mode: 'oauth', quota: { hourly_percentage: 17, hourly_window_present: true } }, today: { tokens: 3456, costUsd: null } }
+    }
+    if (cmd !== 'antigravity_action') return undefined
+    const request = args?.request as { action: string; target?: { kind: string } }
+    if (request.action === 'status') {
+      return request.target?.kind === 'wsl' ? { email: 'agy@example.test', signedIn: true } : { email: null, signedIn: false }
+    }
+    if (request.action === 'todayUsage') return { sources: { Ubuntu: 1234 }, failedSources: [], discoveryFailed: false }
+    if (request.action === 'list') return {
+      accounts: [{ id: 'agy-account', email: 'agy@example.test', deleted: false, quota: {
+        groups: [{ buckets: [{ window: '5h', remaining: .53 }, { window: 'weekly', remaining: .76 }] }],
+        updatedAt: Date.now(),
+      } }],
+      targets: { distros: ['Ubuntu'] },
+    }
+  })
+  accounts.value = [{ id: 'codex', auth_mode: 'oauth', quota: { hourly_percentage: 68, weekly_percentage: 42,
+    hourly_window_present: true, weekly_window_present: true } } as typeof accounts.value[number]]
+  currentId.value = 'codex'
+  await activateCodexHudBridge()
+  await ready()
+  expect(payload().state.comparison).toMatchObject([
+    { source: 'codex', primary: { percentage: 68 } },
+    { source: 'antigravity', primary: { percentage: 53 }, secondary: { percentage: 76 }, today: { tokens: 1234 } },
+  ])
+  expect(JSON.stringify(payload())).not.toContain('agy@example.test')
+  await saveHudSource('antigravity')
+  await flushPromises()
+  expect(payload().state).toMatchObject({ source: 'antigravity', primary: { percentage: 53 } })
+  expect(payload().state.comparison).toBeUndefined()
+  await saveHudSource('both')
+  await flushPromises()
+  expect(payload().state.comparison).toHaveLength(2)
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'desko_hud_show')).toHaveLength(1)
+  vi.mocked(invoke).mockClear()
+  suspendCodexHudData()
+  expect(payload().state.comparison?.map(reading => reading.primary)).toEqual([null, null])
+  await flushPromises()
+  expect(payload().state.locked).toBe(true)
+  expect(payload().state.comparison).toMatchObject([
+    { source: 'codex', primary: { percentage: 17 }, today: { tokens: 3456 } },
+    { source: 'antigravity', primary: { percentage: 24 }, secondary: { percentage: 71 }, today: { tokens: 2345 } },
+  ])
+  expect(invoke).toHaveBeenCalledWith('desko_hud_refresh_locked', { source: 'antigravity', refreshQuota: true, agyDistro: 'Ubuntu' })
+  expect(invoke).not.toHaveBeenCalledWith('antigravity_action', expect.anything())
+})
+
+it('AGY 备用模型额度可显示，轮询读取失败后保留缓存和失败状态', async () => {
+  vi.useFakeTimers()
+  moduleFlags.antigravity = true
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key =>
+    key === 'hud_source' ? 'antigravity' : key === 'antigravity_quota_settings' ? '{"interval":5}' : '')
+  let usageReads = 0
+  let quotaReads = 0
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === 'desko_hud_show') return true
+    if (cmd !== 'antigravity_action') return undefined
+    const request = args?.request as { action: string; background?: boolean }
+    if (request.action === 'status') return { email: 'agy@example.test', signedIn: true }
+    if (request.action === 'todayUsage') {
+      if (++usageReads > 1) throw new Error('无法读取会话')
+      return { sources: { Windows: 1234 }, failedSources: [], discoveryFailed: false }
+    }
+    if (request.action === 'quota') {
+      quotaReads++
+      throw new Error('配额刷新失败')
+    }
+    if (request.action === 'list') {
+      expect(request.background).toBe(true)
+      return { targets: { distros: [] }, accounts: [{
+        id: 'agy-account', email: 'agy@example.test', deleted: false,
+        quota: { groups: [{ buckets: [{ remaining: 0 }] }], updatedAt: 1 },
+      }] }
+    }
+  })
+  await activateCodexHudBridge()
+  await ready()
+  expect(payload().state).toMatchObject({ primary: { label: '模型', percentage: 0 }, today: { tokens: 1234 }, stale: true })
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(quotaReads).toBe(1)
+  expect(payload().state).toMatchObject({ today: { tokens: 1234 }, stale: true })
+})
+
+it('AGY 按来源保留今日用量，当前账号探测失败时继续显示缓存配额', async () => {
+  vi.useFakeTimers()
+  moduleFlags.antigravity = true
+  vi.mocked(settingsApi.getSetting).mockImplementation(async key => key === 'hud_source' ? 'antigravity' : '')
+  let round = 0
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === 'desko_hud_show') return true
+    if (cmd !== 'antigravity_action') return undefined
+    const request = args?.request as { action: string; target?: { kind: string } }
+    if (request.action === 'todayUsage') {
+      return { sources: round ? { Windows: 12 } : { Windows: 10, Ubuntu: 20 },
+        failedSources: round === 1 ? ['Ubuntu'] : [], discoveryFailed: false }
+    }
+    if (request.action === 'list') {
+      return { accounts: [{ id: 'agy', email: 'agy@example.test', deleted: false,
+        quota: { groups: [{ buckets: [{ window: '5h', remaining: 0.53 }] }], updatedAt: Date.now() } }],
+      targets: { distros: round === 2 ? [] : ['Ubuntu'] } }
+    }
+    if (request.action === 'status') {
+      if (request.target?.kind === 'windows') return { email: null, signedIn: false }
+      if (round) throw new Error('读取 WSL 状态失败')
+      return { email: 'agy@example.test', signedIn: true }
+    }
+  })
+  await activateCodexHudBridge()
+  await ready()
+  expect(payload().state).toMatchObject({ primary: { percentage: 53 }, today: { tokens: 30 }, stale: false })
+
+  round = 1
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(payload().state).toMatchObject({ primary: { percentage: 53 }, today: { tokens: 32 }, stale: true })
+
+  round = 2
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(payload().state).toMatchObject({ primary: null, today: { tokens: 32 }, stale: false })
+})
+
 it('关闭配额自动刷新后，回到主窗口仍会重新读取当前账号', async () => {
   quotaRefreshMinutes.value = 0
   await activateCodexHudBridge()
@@ -122,7 +253,7 @@ it('冷启动锁定态也显示角色，只走只读刷新，不取账号列表'
   expect(invoke).toHaveBeenCalledWith('desko_hud_show')
   expect(loadQuotaSettings).toHaveBeenCalled()
   expect(refreshAccounts).not.toHaveBeenCalled()
-  expect(invoke).toHaveBeenCalledWith('desko_hud_refresh_locked')
+  expect(invoke).toHaveBeenCalledWith('desko_hud_refresh_locked', { source: 'codex', refreshQuota: true })
   const payloads = vi.mocked(emitTo).mock.calls.map(call => call[2] as CodexHudEventPayload)
   expect(payloads[0]).toMatchObject({ reveal: true })
   expect(payloads.every(item => !('locked' in item))).toBe(true)
@@ -144,18 +275,21 @@ it('启动读设置期间解锁，仍先装好监听再创建窗口', async () =
   expect(payload()).not.toHaveProperty('locked')
 })
 
-it('锁定保留最近快照和固定设置，解锁恢复刷新而不重建窗口', async () => {
+it('锁定保留固定设置并换成实时读数，解锁后无需重建窗口', async () => {
   await activateCodexHudBridge()
   await ready()
   usageToday.value = { totalTokens: 321, estimatedCostUsd: 1.25 } as NonNullable<typeof usageToday.value>
   hudPinned.value = true
   await nextTick()
   await flushPromises()
+  vi.mocked(invoke).mockImplementation(async cmd => {
+    if (cmd === 'desko_hud_refresh_locked') return { account: null, today: { tokens: 456, costUsd: 2.5 } }
+  })
   suspendCodexHudData()
   usageToday.value = null
   await nextTick()
   await flushPromises()
-  expect(payload()).toMatchObject({ pinned: true, state: { today: { tokens: 321, costUsd: 1.25 } } })
+  expect(payload()).toMatchObject({ pinned: true, state: { today: { tokens: 456, costUsd: 2.5 } } })
   expect(payload()).not.toHaveProperty('locked')
   expect(invoke).not.toHaveBeenCalledWith('desko_hud_hide')
   expect(invoke).not.toHaveBeenCalledWith('desko_hud_destroy')
@@ -326,38 +460,43 @@ it('锁定后立即用只读命令刷新当前账号与今日用量', async () =
   await ready()
   suspendCodexHudData()
   await flushPromises()
-  expect(lockedRefreshes()).toBe(1)
+  expect(lockedRefreshes()).toBe(2)
   expect(payload().state.primary).toMatchObject({ label: '5h', percentage: 41 })
   expect(payload().state.secondary).toMatchObject({ label: 'w', percentage: 77 })
   expect(payload().state.today).toEqual({ tokens: 999, costUsd: 2.5 })
   expect(payload().state.locked).toBe(true)
 })
 
-it('锁定期间按配额自动刷新间隔轮询，解锁后停止', async () => {
+it('锁定期间本地用量每 30 秒更新，额度按配置间隔联网，解锁后全部停止', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
   await activateCodexHudBridge()
   await ready()
   suspendCodexHudData()
   await flushPromises()
-  expect(lockedRefreshes()).toBe(1)
-  await vi.advanceTimersByTimeAsync(10 * 60_000)
-  expect(lockedRefreshes()).toBe(2)
+  expect(lockedRefreshes(true)).toBe(1)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(lockedRefreshes()).toBe(3)
+  expect(lockedRefreshes(true)).toBe(1)
+  await vi.advanceTimersByTimeAsync(570_000)
+  expect(lockedRefreshes(true)).toBe(2)
+  const count = lockedRefreshes()
   await activateCodexHudBridge()
   await flushPromises()
   await vi.advanceTimersByTimeAsync(10 * 60_000)
-  expect(lockedRefreshes()).toBe(2)
+  expect(lockedRefreshes()).toBe(count)
 })
 
-it('配额自动刷新设为 0 时锁定不联网', async () => {
+it('配额自动刷新设为 0 时锁定不联网，仍读取今日用量', async () => {
   quotaRefreshMinutes.value = 0
   await activateCodexHudBridge()
   await ready()
   suspendCodexHudData()
   await flushPromises()
-  expect(lockedRefreshes()).toBe(0)
+  expect(invoke).toHaveBeenCalledWith('desko_hud_refresh_locked', { source: 'codex', refreshQuota: false })
+  expect(lockedRefreshes(true)).toBe(0)
 })
 
-it('锁定刷新失败保留上一份快照', async () => {
+it('锁定刷新失败时不再显示锁定前的读数', async () => {
   await activateCodexHudBridge()
   await ready()
   usageToday.value = { totalTokens: 321, estimatedCostUsd: 1.25 } as NonNullable<typeof usageToday.value>
@@ -365,12 +504,11 @@ it('锁定刷新失败保留上一份快照', async () => {
   await flushPromises()
   vi.mocked(invoke).mockImplementation(async cmd => {
     if (cmd === 'desko_hud_refresh_locked') throw new Error('offline')
-    if (cmd === 'desko_hud_show') return true
   })
   suspendCodexHudData()
   await flushPromises()
-  expect(lockedRefreshes()).toBe(1)
-  expect(payload().state.today).toEqual({ tokens: 321, costUsd: 1.25 })
+  expect(lockedRefreshes()).toBe(2)
+  expect(payload().state).toMatchObject({ today: null, primary: null, placeholder: '额度刷新失败', stale: true })
   expect(invoke).not.toHaveBeenCalledWith('desko_hud_hide')
 })
 
@@ -378,9 +516,10 @@ it('跨天后先清掉昨天的今日用量', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
   vi.setSystemTime(new Date(2026, 9, 26, 23, 59, 0))
   let attempt = 0
-  vi.mocked(invoke).mockImplementation(async cmd => {
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === 'desko_hud_show') return true
     if (cmd === 'desko_hud_refresh_locked') {
+      if (args?.refreshQuota) return { account: null }
       attempt += 1
       if (attempt === 1) return { account: null, today: { tokens: 111, costUsd: 1 } }
       throw new Error('offline')
@@ -392,7 +531,27 @@ it('跨天后先清掉昨天的今日用量', async () => {
   await flushPromises()
   expect(payload().state.today).toEqual({ tokens: 111, costUsd: 1 })
   vi.setSystemTime(new Date(2026, 9, 27, 0, 1, 0))
-  await vi.advanceTimersByTimeAsync(10 * 60_000)
+  await vi.advanceTimersByTimeAsync(30_000)
   expect(attempt).toBe(2)
   expect(payload().state.today).toBeNull()
+})
+
+it('联网额度请求未结束时，锁定挂件仍按时显示新用量', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  let tokens = 0
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === 'desko_hud_show') return true
+    if (cmd === 'desko_hud_refresh_locked') {
+      if (args?.refreshQuota) return new Promise(() => {})
+      return { today: { tokens: ++tokens, costUsd: null } }
+    }
+  })
+  await activateCodexHudBridge()
+  await ready()
+  suspendCodexHudData()
+  await flushPromises()
+  expect(payload().state.today?.tokens).toBe(1)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(payload().state.today?.tokens).toBe(2)
+  expect(lockedRefreshes(true)).toBe(1)
 })

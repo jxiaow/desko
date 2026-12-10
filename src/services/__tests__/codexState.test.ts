@@ -9,6 +9,17 @@ import type { CodexAccount } from '../api/codex'
 
 const mockInvoke = vi.mocked(invoke)
 
+// Module resets clear in-memory state. Quota trends intentionally survive in storage.
+beforeEach(() => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  })
+})
+const originalStorage = globalThis.localStorage
+afterEach(() => vi.stubGlobal('localStorage', originalStorage))
+
 describe('Codex 锁屏与异步请求', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -231,6 +242,8 @@ it('连续相同的配额读数保留此前的下降，锁定后清除采样', a
   expect(samples?.map(sample => sample.remaining)).toEqual([100, 47, 47])
   s.clearCodexSession()
   expect(s.quotaTrendSamples.value.size).toBe(0)
+  s.accounts.value = [snapshot(47, 19)]
+  expect(s.quotaTrendSamples.value.get(first.id)?.get('hourly:5 小时额度')).toEqual(samples)
 })
 
 describe('Codex 刷新竞态与恢复', () => {

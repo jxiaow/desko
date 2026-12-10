@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -58,12 +58,43 @@ static USAGE_SCAN_CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<UsageFileEntry>>>> 
 static CONTENT_SEARCH_CACHE: LazyLock<Mutex<HashMap<ContentSearchCacheKey, bool>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+const ROLLOUT_DETAILS_CACHE_LIMIT: usize = 16_384;
+static ROLLOUT_DETAILS_CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<RolloutDetails>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct SessionReadScope {
+    home: PathBuf,
+    auto_wsl: bool,
+    wsl_dirs: Vec<String>,
+}
+
+impl SessionReadScope {
+    fn current() -> Self {
+        let config = modules::config::get_user_config();
+        Self {
+            home: modules::codex_account::get_codex_home(),
+            auto_wsl: config.codex_usage_auto_wsl,
+            wsl_dirs: config.codex_usage_extra_dirs,
+        }
+    }
+}
+
+struct RolloutDetails {
+    len: u64,
+    modified_at: Option<SystemTime>,
+    id: Option<String>,
+    cwd: Option<String>,
+    activity: OnceLock<Option<i64>>,
+    fallback_title: OnceLock<Option<String>>,
+}
+
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionLocation {
     pub instance_id: String,
     pub instance_name: String,
+    pub environment: String,
     pub running: bool,
     pub wsl: bool,
 }
@@ -173,6 +204,7 @@ struct ThreadSnapshot {
     cwd: String,
     /// 官方客户端可重命名的项目名（工作目录所属项目），缺失时由前端回退到目录名。
     project_name: Option<String>,
+    fallback_title: Option<String>,
     updated_at: Option<i64>,
     rollout_path: PathBuf,
     session_index_entry: JsonValue,
@@ -214,7 +246,8 @@ pub fn list_sessions_across_instances(
         title_query: normalize_search_query(title_query),
         content_query: normalize_content_search_query(content_query),
     };
-    let instances = collect_read_instances()?;
+    let scope = SessionReadScope::current();
+    let instances = collect_read_instances(&scope)?;
     let process_entries = modules::process::collect_codex_process_entries();
     let mut session_map = HashMap::<String, CodexSessionRecord>::new();
     let has_search_filter = filter.title_query.is_some() || filter.content_query.is_some();
@@ -222,8 +255,14 @@ pub fn list_sessions_across_instances(
 
     for instance in &instances {
         let running = is_instance_running(instance, &process_entries);
+        let environment = modules::codex_session_wsl::usage_environment(&instance.data_dir);
         let wsl = modules::codex_session_wsl::is_wsl_path(&instance.data_dir);
-        for snapshot in load_read_snapshots(instance)? {
+        let snapshots = reading_optional_instance(instance, load_session_snapshots(instance, true))?;
+        for mut snapshot in snapshots {
+            let session_kind = classify_session_kind(&snapshot.title, &snapshot.cwd);
+            if let Some(title) = snapshot.fallback_title.take() {
+                snapshot.title = title;
+            }
             if !has_search_filter
                 || matched_session_ids.contains(&snapshot.id)
                 || reading_optional_instance(instance, matches_session_search_filter(&snapshot, &filter))?
@@ -242,13 +281,15 @@ pub fn list_sessions_across_instances(
                         updated_at: snapshot.updated_at,
                         location_count: 0,
                         locations: Vec::new(),
-                        session_kind: classify_session_kind(&snapshot.title, &snapshot.cwd),
+                        session_kind,
                     });
 
             if entry.updated_at.is_none() {
                 entry.updated_at = snapshot.updated_at;
             }
-            if entry.title.trim().is_empty() {
+            if (entry.title.trim().is_empty() || entry.title == entry.session_id)
+                && snapshot.title != snapshot.id
+            {
                 entry.title = snapshot.title.clone();
             }
             if entry.cwd.trim().is_empty() {
@@ -261,6 +302,7 @@ pub fn list_sessions_across_instances(
             entry.locations.push(CodexSessionLocation {
                 instance_id: instance.id.clone(),
                 instance_name: instance.name.clone(),
+                environment: environment.clone(),
                 running,
                 wsl,
             });
@@ -303,7 +345,7 @@ fn matches_session_search_filter(
     filter: &CodexSessionSearchFilter,
 ) -> Result<bool, String> {
     if let Some(query) = filter.title_query.as_deref() {
-        if !text_contains_query(&snapshot.title, query) {
+        if !text_contains_query(&snapshot.title, query) && !text_contains_query(&snapshot.id, query) {
             return Ok(false);
         }
     }
@@ -450,7 +492,7 @@ pub fn get_session_token_stats_across_instances(
         return Ok(Vec::new());
     }
 
-    let instances = collect_read_instances()?;
+    let instances = collect_read_instances(&SessionReadScope::current())?;
     let pricing = usage_pricing::snapshot();
     let mut stats_by_session_id = HashMap::<String, CodexSessionTokenStats>::new();
     let mut seen_events = HashMap::new();
@@ -461,15 +503,16 @@ pub fn get_session_token_stats_across_instances(
             instance,
             usage_rollout_files_in_dirs(std::slice::from_ref(&instance.data_dir)),
         )?;
-        for path in paths {
-            let meta = reading_optional_instance(instance, read_rollout_session_meta(&path))?;
-            let Some(id) = meta.as_ref().and_then(session_meta_id) else {
-                continue;
+        let entries = map_rollout_files(&paths, |path| -> Result<_, String> {
+            let details = load_rollout_details(path)?;
+            let Some(id) = details.id.as_ref().filter(|id| requested_ids.contains(*id)) else {
+                return Ok(None);
             };
-            if !requested_ids.contains(&id) {
-                continue;
-            }
-            let Some(entry) = reading_optional_instance(instance, load_usage_events(&path).map(Some))? else {
+            let entry = load_usage_events(path)?;
+            Ok((entry.session_id.as_ref() == Some(id)).then(|| (id.clone(), entry)))
+        })?;
+        for entry in entries {
+            let Some((id, entry)) = reading_optional_instance(instance, entry)? else {
                 continue;
             };
             let entry = unique_usage_events(entry, &mut seen_events);
@@ -568,6 +611,10 @@ pub struct CodexSessionUsageReport {
     pub scan_millis: u64,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub windows: HashMap<String, CodexSessionUsageReport>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub by_environment: HashMap<String, CodexSessionUsageReport>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub by_directory: HashMap<String, CodexSessionUsageReport>,
 }
 
 /// 当前窗口内、单个模型在某条会话中的增量；key 为会话 ID，label 为会话标题。
@@ -727,17 +774,25 @@ fn load_usage_events(rollout_path: &Path) -> Result<Arc<UsageFileEntry>, String>
 
 /// 最多四个读取线程；输出仍按路径原序排列，聚合与副本去重不受完成顺序影响。
 fn load_usage_entries(paths: &[PathBuf]) -> Result<Vec<Arc<UsageFileEntry>>, String> {
+    map_rollout_files(paths, load_usage_events)?.into_iter().collect()
+}
+
+/// Bound concurrent I/O and preserve the original path order for deduplication and ties.
+fn map_rollout_files<T: Send>(
+    paths: &[PathBuf],
+    read: impl Fn(&Path) -> T + Sync,
+) -> Result<Vec<T>, String> {
     let workers = std::thread::available_parallelism().map_or(1, usize::from).min(4).min(paths.len());
     if workers <= 1 {
-        return paths.iter().map(|path| load_usage_events(path)).collect();
+        return Ok(paths.iter().map(|path| read(path)).collect());
     }
     std::thread::scope(|scope| {
+        let read = &read;
         let handles: Vec<_> = (0..workers).map(|worker| {
             scope.spawn(move || paths.iter().enumerate().skip(worker).step_by(workers)
-                .map(|(index, path)| (index, load_usage_events(path))).collect::<Vec<_>>())
+                .map(|(index, path)| (index, read(path))).collect::<Vec<_>>())
         }).collect();
         let mut results = Vec::with_capacity(paths.len());
-        // 全部 join 后再返回错误，确保不会有脱离请求的读盘任务。
         let mut panicked = false;
         for handle in handles {
             match handle.join() {
@@ -745,9 +800,11 @@ fn load_usage_entries(paths: &[PathBuf]) -> Result<Vec<Arc<UsageFileEntry>>, Str
                 Err(_) => panicked = true,
             }
         }
-        if panicked { return Err("读取会话用量后台任务失败".to_string()); }
+        if panicked {
+            return Err("读取会话文件后台任务失败".to_string());
+        }
         results.sort_unstable_by_key(|(index, _)| *index);
-        results.into_iter().map(|(_, result)| result).collect()
+        Ok(results.into_iter().map(|(_, result)| result).collect())
     })
 }
 
@@ -1025,45 +1082,28 @@ fn query_session_usage_windows_with_config(
     for (path, entry) in paths.into_iter().zip(entries) {
         let entry = unique_usage_events(entry, &mut seen_events);
         missing_price |= entry.models.iter().any(|model| !pricing.contains_key(model));
-        for accumulator in accumulators.values_mut() {
-            let UsageWindowAccumulator {
-                from_timestamp,
-                by_day,
-                by_hour,
-                by_model,
-                model_sessions,
-                totals,
-                active_sessions,
-            } = accumulator;
-            let from_timestamp = *from_timestamp;
-            totals.file_count += 1;
-            let mut file_models = HashMap::new();
-            if accumulate_usage_entry(
-                &entry,
-                from_timestamp,
-                to_timestamp,
-                by_day,
-                by_hour,
-                &mut file_models,
-                totals,
-                &pricing,
-            ) {
+        let path = path.as_path();
+        let data_dir = path
+            .ancestors()
+            .find(|parent| {
+                parent
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| SESSION_DIRS.contains(&name))
+            })
+            .and_then(Path::parent)
+            .unwrap_or_else(|| Path::new(""));
+        let environment = modules::codex_session_wsl::usage_environment(data_dir);
+        let wsl = environment != "本机";
+        let cwd = entry.cwd.trim();
+        let mut display_info = None;
+        let mut display = || {
+            display_info.get_or_insert_with(|| {
                 let session_id = entry
                     .session_id
                     .clone()
                     .unwrap_or_else(|| format!("file:{}", path.display()));
-                active_sessions.insert(session_id.clone());
                 // 按来源目录读取展示信息，额外目录及 WSL 会话也能找到自己的标题。
-                let data_dir = path
-                    .ancestors()
-                    .find(|parent| {
-                        parent
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| SESSION_DIRS.contains(&name))
-                    })
-                    .and_then(Path::parent)
-                    .unwrap_or_else(|| Path::new(""));
                 let (display, index) = display_contexts
                     .entry(data_dir.to_path_buf())
                     .or_insert_with(|| {
@@ -1075,46 +1115,23 @@ fn query_session_usage_windows_with_config(
                 let index_title = index.get(&session_id).and_then(session_index_title);
                 let title = display
                     .resolve_title(&session_id, index_title.as_deref())
+                    .or_else(|| first_rollout_user_title(path))
                     .unwrap_or_else(|| session_id.clone());
-                let mut latest_by_model = HashMap::<&str, i64>::new();
-                for event in entry.events.iter().filter(|event| {
-                    !from_timestamp.is_some_and(|from| event.timestamp < from)
-                        && !to_timestamp.is_some_and(|to| event.timestamp >= to)
-                }) {
-                    let model = entry
-                        .models
-                        .get(event.model_index)
-                        .map(String::as_str)
-                        .unwrap_or("unknown");
-                    let latest = latest_by_model.entry(model).or_insert(event.timestamp);
-                    *latest = (*latest).max(event.timestamp);
-                }
-                let wsl = modules::codex_session_wsl::is_wsl_path(data_dir);
-                for (model, bucket) in file_models {
-                    merge_usage_bucket(
-                        by_model
-                            .entry(model.clone())
-                            .or_insert_with(|| new_bucket(model.clone(), bucket.label.clone())),
-                        &bucket,
-                    );
-                    let last_used_at = latest_by_model
-                        .get(model.as_str())
-                        .copied()
-                        .unwrap_or_default();
-                    let session = model_sessions
-                        .entry(model)
-                        .or_default()
-                        .entry(session_id.clone())
-                        .or_insert_with(|| CodexUsageSession {
-                            usage: new_bucket(session_id.clone(), title.clone()),
-                            cwd: entry.cwd.clone(),
-                            last_used_at,
-                            wsl: false,
-                        });
-                    session.wsl |= wsl;
-                    session.last_used_at = session.last_used_at.max(last_used_at);
-                    merge_usage_bucket(&mut session.usage, &bucket);
-                }
+                (session_id, title)
+            }).clone()
+        };
+        for accumulator in accumulators.values_mut() {
+            accumulator.add_file(&entry, to_timestamp, &pricing, wsl, &mut display);
+            let from_timestamp = accumulator.from_timestamp;
+            let environment_accumulator = accumulator.by_environment
+                .entry(environment.clone())
+                .or_insert_with(|| UsageWindowAccumulator::new(from_timestamp));
+            environment_accumulator.add_file(&entry, to_timestamp, &pricing, wsl, &mut display);
+            if !cwd.is_empty() && !entry.events.is_empty() {
+                environment_accumulator.by_directory
+                    .entry(cwd.to_owned())
+                    .or_insert_with(|| UsageWindowAccumulator::new(from_timestamp))
+                    .add_file(&entry, to_timestamp, &pricing, wsl, &mut display);
             }
         }
     }
@@ -1140,6 +1157,8 @@ struct UsageWindowAccumulator {
     model_sessions: HashMap<String, HashMap<String, CodexUsageSession>>,
     totals: CodexUsageTotals,
     active_sessions: HashSet<String>,
+    by_environment: HashMap<String, UsageWindowAccumulator>,
+    by_directory: HashMap<String, UsageWindowAccumulator>,
 }
 
 impl UsageWindowAccumulator {
@@ -1152,6 +1171,82 @@ impl UsageWindowAccumulator {
             model_sessions: HashMap::new(),
             totals: CodexUsageTotals::default(),
             active_sessions: HashSet::new(),
+            by_environment: HashMap::new(),
+            by_directory: HashMap::new(),
+        }
+    }
+
+    fn add_file(
+        &mut self,
+        entry: &UsageFileEntry,
+        to_timestamp: Option<i64>,
+        pricing: &usage_pricing::Prices,
+        wsl: bool,
+        display: &mut impl FnMut() -> (String, String),
+    ) {
+        let UsageWindowAccumulator {
+            from_timestamp,
+            by_day,
+            by_hour,
+            by_model,
+            model_sessions,
+            totals,
+            active_sessions,
+            ..
+        } = self;
+        let from_timestamp = *from_timestamp;
+        totals.file_count += 1;
+        let mut file_models = HashMap::new();
+        if accumulate_usage_entry(
+            entry,
+            from_timestamp,
+            to_timestamp,
+            by_day,
+            by_hour,
+            &mut file_models,
+            totals,
+            pricing,
+        ) {
+            let (session_id, title) = display();
+            active_sessions.insert(session_id.clone());
+            let mut latest_by_model = HashMap::<&str, i64>::new();
+            for event in entry.events.iter().filter(|event| {
+                !from_timestamp.is_some_and(|from| event.timestamp < from)
+                    && !to_timestamp.is_some_and(|to| event.timestamp >= to)
+            }) {
+                let model = entry
+                    .models
+                    .get(event.model_index)
+                    .map(String::as_str)
+                    .unwrap_or("unknown");
+                let latest = latest_by_model.entry(model).or_insert(event.timestamp);
+                *latest = (*latest).max(event.timestamp);
+            }
+            for (model, bucket) in file_models {
+                merge_usage_bucket(
+                    by_model
+                        .entry(model.clone())
+                        .or_insert_with(|| new_bucket(model.clone(), bucket.label.clone())),
+                    &bucket,
+                );
+                let last_used_at = latest_by_model
+                    .get(model.as_str())
+                    .copied()
+                    .unwrap_or_default();
+                let session = model_sessions
+                    .entry(model)
+                    .or_default()
+                    .entry(session_id.clone())
+                    .or_insert_with(|| CodexUsageSession {
+                        usage: new_bucket(session_id.clone(), title.clone()),
+                        cwd: entry.cwd.clone(),
+                        last_used_at,
+                        wsl: false,
+                    });
+                session.wsl |= wsl;
+                session.last_used_at = session.last_used_at.max(last_used_at);
+                merge_usage_bucket(&mut session.usage, &bucket);
+            }
         }
     }
 
@@ -1164,6 +1259,8 @@ impl UsageWindowAccumulator {
             model_sessions,
             mut totals,
             active_sessions,
+            by_environment,
+            by_directory,
         } = self;
 
         totals.session_count = active_sessions.len() as u64;
@@ -1203,6 +1300,12 @@ impl UsageWindowAccumulator {
             to_timestamp,
             scan_millis,
             windows: HashMap::new(),
+            by_environment: by_environment.into_iter()
+                .map(|(key, accumulator)| (key, accumulator.finish(to_timestamp, scan_millis)))
+                .collect(),
+            by_directory: by_directory.into_iter()
+                .map(|(key, accumulator)| (key, accumulator.finish(to_timestamp, scan_millis)))
+                .collect(),
         }
     }
 }
@@ -1335,19 +1438,19 @@ fn collect_instances() -> Result<Vec<CodexSyncInstance>, String> {
 }
 
 
-fn collect_read_instances() -> Result<Vec<CodexSyncInstance>, String> {
+fn collect_read_instances(scope: &SessionReadScope) -> Result<Vec<CodexSyncInstance>, String> {
     use modules::codex_session_wsl::{discover_usage_dirs, is_wsl_path, path_key};
 
     let mut instances = collect_instances()?;
+    instances[0].data_dir = scope.home.clone();
     if !cfg!(windows) {
         return Ok(instances);
     }
-    let config = modules::config::get_user_config();
-    let mut dirs: Vec<_> = config.codex_usage_extra_dirs.iter()
+    let mut dirs: Vec<_> = scope.wsl_dirs.iter()
         .map(PathBuf::from)
         .filter(|path| is_wsl_path(path))
         .collect();
-    if config.codex_usage_auto_wsl {
+    if scope.auto_wsl {
         dirs.extend(discover_usage_dirs());
     }
     let mut seen = HashSet::from([path_key(&instances[0].data_dir)]);
@@ -1378,10 +1481,6 @@ fn reading_optional_instance<T: Default>(
     }
 }
 
-fn load_read_snapshots(instance: &CodexSyncInstance) -> Result<Vec<ThreadSnapshot>, String> {
-    reading_optional_instance(instance, load_thread_snapshots(instance))
-}
-
 fn system_time_from_unix_seconds(value: Option<i64>) -> Option<SystemTime> {
     let seconds = value?;
     if seconds < 0 {
@@ -1402,6 +1501,13 @@ fn is_instance_running(
 
 
 fn load_thread_snapshots(instance: &CodexSyncInstance) -> Result<Vec<ThreadSnapshot>, String> {
+    load_session_snapshots(instance, false)
+}
+
+fn load_session_snapshots(
+    instance: &CodexSyncInstance,
+    include_fallback_titles: bool,
+) -> Result<Vec<ThreadSnapshot>, String> {
     let session_index_map = read_session_index_map(&instance.data_dir)?;
     let display_context = modules::codex_session_display::SessionDisplayContext::load(&instance.data_dir);
     let mut snapshots = Vec::new();
@@ -1410,46 +1516,87 @@ fn load_thread_snapshots(instance: &CodexSyncInstance) -> Result<Vec<ThreadSnaps
         if !root_dir.exists() {
             continue;
         }
-        for rollout_path in list_rollout_files(&root_dir)? {
-            let Some(session_meta) = read_rollout_session_meta(&rollout_path)? else {
-                continue;
+        let paths = list_rollout_files(&root_dir)?;
+        let rows = map_rollout_files(&paths, |path| -> Result<Option<ThreadSnapshot>, String> {
+            let details = if include_fallback_titles {
+                load_rollout_details(path)?
+            } else {
+                Arc::new(read_rollout_details(path, fs::metadata(path)
+                    .map_err(|error| format!("读取会话文件信息失败 ({}): {}", path.display(), error))?)?)
             };
-            let Some(id) = session_meta_id(&session_meta) else {
-                continue;
+            let Some(id) = details.id.as_ref() else {
+                return Ok(None);
             };
-            let cwd = session_meta_cwd(&session_meta).unwrap_or_else(|| "未知工作目录".to_string());
-            let index_title = session_index_map
-                .get(&id)
-                .and_then(session_index_title);
-            let title = display_context
-                .resolve_title(&id, index_title.as_deref())
+            let cwd = details.cwd.as_deref().unwrap_or("未知工作目录");
+            let index_entry = session_index_map.get(id);
+            let index_title = index_entry.and_then(session_index_title);
+            let title = display_context.resolve_title(id, index_title.as_deref())
                 .unwrap_or_else(|| id.clone());
-            let project_name = display_context.project_name_for_cwd(&cwd);
-            let updated_at = resolve_thread_snapshot_updated_at_seconds(
-                session_index_map.get(&id),
-                &rollout_path,
-            );
-            let session_index_entry = session_index_map
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| json!({ "id": id, "thread_name": title }));
+            let fallback_title = if include_fallback_titles && title == *id {
+                details.fallback_title.get_or_init(|| first_rollout_user_title(path)).clone()
+            } else {
+                None
+            };
 
-            snapshots.push(ThreadSnapshot {
-                id,
+            Ok(Some(ThreadSnapshot {
+                id: id.clone(),
+                cwd: cwd.to_string(),
+                project_name: display_context.project_name_for_cwd(cwd),
+                fallback_title,
+                updated_at: resolve_thread_snapshot_updated_at_seconds(index_entry, path, &details),
+                rollout_path: path.to_path_buf(),
+                session_index_entry: index_entry.cloned()
+                    .unwrap_or_else(|| json!({ "id": id, "thread_name": title })),
                 title,
-                cwd,
-                project_name,
-                updated_at,
-                rollout_path,
-                session_index_entry,
                 source_root: instance.data_dir.clone(),
-            });
+            }))
+        })?;
+        for row in rows {
+            if let Some(snapshot) = row? {
+                snapshots.push(snapshot);
+            }
         }
     }
-
     Ok(snapshots)
 }
 
+fn load_rollout_details(path: &Path) -> Result<Arc<RolloutDetails>, String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("读取会话文件信息失败 ({}): {}", path.display(), error))?;
+    let len = metadata.len();
+    let modified_at = metadata.modified().ok();
+    let key = modules::codex_session_wsl::path_key(path);
+    if modified_at.is_some() {
+        let cache = ROLLOUT_DETAILS_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(details) = cache.get(&key) {
+            if details.len == len && details.modified_at == modified_at {
+                return Ok(Arc::clone(details));
+            }
+        }
+    }
+
+    let details = Arc::new(read_rollout_details(path, metadata)?);
+    if modified_at.is_some() {
+        let mut cache = ROLLOUT_DETAILS_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+        if cache.len() < ROLLOUT_DETAILS_CACHE_LIMIT || cache.contains_key(&key) {
+            cache.insert(key, Arc::clone(&details));
+        }
+    }
+    Ok(details)
+}
+
+
+fn read_rollout_details(path: &Path, metadata: fs::Metadata) -> Result<RolloutDetails, String> {
+    let meta = read_rollout_session_meta(path)?;
+    Ok(RolloutDetails {
+        len: metadata.len(),
+        modified_at: metadata.modified().ok(),
+        id: meta.as_ref().and_then(session_meta_id),
+        cwd: meta.as_ref().and_then(session_meta_cwd),
+        activity: OnceLock::new(),
+        fallback_title: OnceLock::new(),
+    })
+}
 
 fn list_rollout_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut result = Vec::new();
@@ -1506,6 +1653,47 @@ fn read_rollout_session_meta(path: &Path) -> Result<Option<JsonValue>, String> {
     Ok(None)
 }
 
+
+// Read a bounded prefix only when the client's databases and index have no title.
+fn first_rollout_user_title(path: &Path) -> Option<String> {
+    const TITLE_SCAN_BYTES: u64 = 256 * 1024;
+    let reader = BufReader::new(File::open(path).ok()?.take(TITLE_SCAN_BYTES));
+    for line in reader.lines().map_while(Result::ok) {
+        if !line.contains(r#""user_message""#) && !line.contains(r#""user""#) {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<JsonValue>(&line) else {
+            continue;
+        };
+        let Some(payload) = event.get("payload") else {
+            continue;
+        };
+        let text = match (event.get("type").and_then(JsonValue::as_str), payload.get("type").and_then(JsonValue::as_str)) {
+            (Some("event_msg"), Some("user_message")) => payload.get("message").and_then(JsonValue::as_str),
+            (Some("response_item"), Some("message")) if payload.get("role").and_then(JsonValue::as_str) == Some("user") => {
+                payload.get("content").and_then(JsonValue::as_array)
+                    .into_iter().flatten()
+                    .filter_map(|item| item.get("text").and_then(JsonValue::as_str))
+                    .find(|text| is_user_title_text(text))
+            }
+            _ => None,
+        };
+        if let Some(title) = text.filter(|text| is_user_title_text(text))
+            .and_then(modules::codex_session_display::truncate_client_title)
+        {
+            return Some(title);
+        }
+    }
+    None
+}
+
+fn is_user_title_text(text: &str) -> bool {
+    let text = text.trim_start();
+    !text.is_empty()
+        && !["<environment_context>", "<user_instructions>", "<system-reminder>",
+            "# AGENTS.md instructions", "<permissions instructions>"]
+            .iter().any(|prefix| text.starts_with(prefix))
+}
 
 fn session_meta_id(meta: &JsonValue) -> Option<String> {
     meta.get("payload")
@@ -1590,9 +1778,10 @@ fn parse_session_index_updated_at_seconds(entry: &JsonValue) -> Option<i64> {
 fn resolve_thread_snapshot_updated_at_seconds(
     session_index_entry: Option<&JsonValue>,
     rollout_path: &Path,
+    details: &RolloutDetails,
 ) -> Option<i64> {
     let indexed = session_index_entry.and_then(parse_session_index_updated_at_seconds);
-    let activity = rollout_file_activity_seconds(rollout_path);
+    let activity = *details.activity.get_or_init(|| read_rollout_activity_seconds(rollout_path, details.len));
     let resolved = match (indexed, activity) {
         (Some(indexed), Some(activity))
             if indexed.abs_diff(activity) > SESSION_INDEX_ACTIVITY_DRIFT_SECONDS as u64 =>
@@ -1603,13 +1792,15 @@ fn resolve_thread_snapshot_updated_at_seconds(
         (None, Some(activity)) => Some(activity),
         (None, None) => None,
     };
-    resolved.or_else(|| rollout_file_modified_seconds(rollout_path))
+    resolved.or_else(|| system_time_seconds(details.modified_at?))
 }
 
 
 fn rollout_file_activity_seconds(path: &Path) -> Option<i64> {
-    let metadata = fs::metadata(path).ok()?;
-    let file_len = metadata.len();
+    read_rollout_activity_seconds(path, fs::metadata(path).ok()?.len())
+}
+
+fn read_rollout_activity_seconds(path: &Path, file_len: u64) -> Option<i64> {
     let mut file = File::open(path).ok()?;
     let mut offset = file_len;
     let mut scanned_bytes = 0u64;
@@ -1617,7 +1808,8 @@ fn rollout_file_activity_seconds(path: &Path) -> Option<i64> {
 
     while offset > 0 && scanned_bytes < ROLLOUT_ACTIVITY_MAX_SCAN_BYTES {
         let remaining_scan = ROLLOUT_ACTIVITY_MAX_SCAN_BYTES - scanned_bytes;
-        let chunk_len = ROLLOUT_ACTIVITY_READ_CHUNK_BYTES
+        let chunk_size = if scanned_bytes == 0 { 8 * 1024 } else { ROLLOUT_ACTIVITY_READ_CHUNK_BYTES };
+        let chunk_len = chunk_size
             .min(offset as usize)
             .min(remaining_scan as usize);
         if chunk_len == 0 {
@@ -1727,13 +1919,11 @@ fn normalize_codex_timestamp_seconds(timestamp: i64) -> i64 {
 
 
 fn rollout_file_modified_seconds(path: &Path) -> Option<i64> {
-    fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|value| i64::try_from(value.as_secs()).ok())
+    system_time_seconds(fs::metadata(path).ok()?.modified().ok()?)
+}
+
+fn system_time_seconds(time: SystemTime) -> Option<i64> {
+    i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()
 }
 
 
@@ -2071,28 +2261,49 @@ pub fn resolve_session_rollout_path(session_id: String) -> Result<PathBuf, Strin
     if session_id.is_empty() {
         return Err(String::from("请选择一条会话"));
     }
-    let mut best_snapshot: Option<ThreadSnapshot> = None;
-    for instance in &collect_read_instances()? {
-        for snapshot in load_read_snapshots(instance)? {
-            if snapshot.id != session_id {
-                continue;
-            }
-            let should_replace = best_snapshot
-                .as_ref()
-                .map(|current| {
-                    snapshot.updated_at.unwrap_or_default() > current.updated_at.unwrap_or_default()
-                })
-                .unwrap_or(true);
-            if should_replace {
-                best_snapshot = Some(snapshot);
+    let scope = SessionReadScope::current();
+    resolve_latest_session_rollout(&collect_read_instances(&scope)?, &session_id)
+}
+
+fn resolve_latest_session_rollout(instances: &[CodexSyncInstance], session_id: &str) -> Result<PathBuf, String> {
+    let mut best: Option<(PathBuf, i64)> = None;
+    for instance in instances {
+        let candidates = reading_optional_instance(instance, find_session_rollouts(instance, session_id))?;
+        for (path, updated_at) in candidates {
+            if best.as_ref().is_none_or(|(_, current)| updated_at > *current) {
+                best = Some((path, updated_at));
             }
         }
     }
-    let Some(snapshot) = best_snapshot else {
-        return Err(String::from("未找到该会话文件"));
-    };
-    Ok(snapshot.rollout_path)
+    best.map(|(path, _)| path).ok_or_else(|| "未找到该会话文件".to_string())
 }
+
+fn find_session_rollouts(instance: &CodexSyncInstance, session_id: &str) -> Result<Vec<(PathBuf, i64)>, String> {
+    let mut matches = Vec::new();
+    for dir_name in SESSION_DIRS {
+        let root = instance.data_dir.join(dir_name);
+        if !root.exists() {
+            continue;
+        }
+        let paths = list_rollout_files(&root)?;
+        let details = map_rollout_files(&paths, load_rollout_details)?;
+        for (path, details) in paths.into_iter().zip(details) {
+            let details = details?;
+            if details.id.as_deref() == Some(session_id) {
+                matches.push((path, details));
+            }
+        }
+    }
+    if matches.is_empty() {
+        return Ok(Vec::new());
+    }
+    let index = read_session_index_map(&instance.data_dir)?;
+    Ok(matches.into_iter().map(|(path, details)| {
+        let updated_at = resolve_thread_snapshot_updated_at_seconds(index.get(session_id), &path, &details);
+        (path, updated_at.unwrap_or_default())
+    }).collect())
+}
+
 
 fn trash_snapshots_for_instance(
     instance: &CodexSyncInstance,
@@ -2751,6 +2962,73 @@ mod tests {
     }
 
     #[test]
+    fn rollout_details_reuse_title_and_activity_until_file_changes() {
+        let root = make_temp_dir("codex-rollout-read-cache");
+        let path = root.join("rollout-test.jsonl");
+        write_rollout(&path, "session-1", "original");
+        let first = load_rollout_details(&path).unwrap();
+        assert_eq!(first.id.as_deref(), Some("session-1"));
+        assert_eq!(first.fallback_title.get_or_init(|| first_rollout_user_title(&path)), &None);
+        let updated = resolve_thread_snapshot_updated_at_seconds(None, &path, &first).unwrap();
+        assert!(first.activity.get().is_some());
+        assert!(Arc::ptr_eq(&first, &load_rollout_details(&path).unwrap()));
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, "{}", json!({
+            "type":"event_msg", "timestamp":"2026-06-02T02:02:03Z",
+            "payload":{"type":"user_message","message":"新会话标题"}
+        })).unwrap();
+        drop(file);
+        let second = load_rollout_details(&path).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(second.fallback_title.get_or_init(|| first_rollout_user_title(&path)).as_deref(), Some("新会话标题"));
+        assert_eq!(resolve_thread_snapshot_updated_at_seconds(None, &path, &second), Some(updated + 3600));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opening_a_listed_session_uses_newer_copy_in_another_root() {
+        let root = make_temp_dir("codex-session-open-latest");
+        let path = root.join("sessions/rollout-original.jsonl");
+        write_rollout(&path, "opened", "original");
+        let optional_root = root.join("extra");
+        let instance = |id: &str, data_dir: PathBuf| CodexSyncInstance {
+            id: id.into(), name: id.into(), data_dir, last_pid: None,
+        };
+        let main = instance(DEFAULT_INSTANCE_ID, root.clone());
+        let extra = instance("extra", optional_root.clone());
+        let instances = [main, extra];
+        assert_eq!(resolve_latest_session_rollout(&instances, "opened").unwrap(), path);
+
+        let newer = optional_root.join("sessions/rollout-newer.jsonl");
+        write_rollout(&newer, "opened", "newer");
+        let mut file = fs::OpenOptions::new().append(true).open(&newer).unwrap();
+        use std::io::Write as _;
+        writeln!(file, "{}", json!({"timestamp":"2099-12-31T00:00:00Z","type":"event_msg","payload":{"type":"user_message"}})).unwrap();
+        drop(file);
+        assert_eq!(resolve_latest_session_rollout(&instances, "opened").unwrap(), newer);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rollout_title_skips_injected_context_and_tool_output() {
+        let temp = make_temp_dir("codex-title-fallback");
+        let path = temp.join("rollout.jsonl");
+        let lines = [
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+                {"type":"input_text","text":"<environment_context>cwd: /var/tmp</environment_context>"}
+            ]}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[
+                {"type":"output_text","text":"assistant message"}
+            ]}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"检查   下载路径"}}),
+        ];
+        fs::write(&path, lines.map(|line| line.to_string()).join("\n")).unwrap();
+        assert_eq!(first_rollout_user_title(&path).as_deref(), Some("检查 下载路径"));
+        fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn usage_sources_merge_extra_homes_and_archives_without_recounting_path_aliases() {
         let root = make_temp_dir("codex-extra-usage-sources");
         let default_home = root.join("default");
@@ -2817,7 +3095,7 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_thread_snapshot_updated_at_seconds(Some(&stale_index), &rollout_path),
+            resolve_thread_snapshot_updated_at_seconds(Some(&stale_index), &rollout_path, &load_rollout_details(&rollout_path).unwrap()),
             Some(1_780_362_123)
         );
 
@@ -2836,7 +3114,7 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_thread_snapshot_updated_at_seconds(Some(&current_index), &rollout_path),
+            resolve_thread_snapshot_updated_at_seconds(Some(&current_index), &rollout_path, &load_rollout_details(&rollout_path).unwrap()),
             Some(1_780_363_800)
         );
 
@@ -2920,6 +3198,7 @@ mod tests {
             title: "第一条".to_string(),
             cwd: "/tmp/project".to_string(),
             project_name: None,
+            fallback_title: None,
             updated_at: None,
             rollout_path: rollout_path.clone(),
             session_index_entry: json!({ "id": "session-1", "thread_name": "第一条" }),
@@ -2981,6 +3260,7 @@ mod tests {
             title: String::new(),
             cwd: String::new(),
             project_name: None,
+            fallback_title: None,
             updated_at: None,
             rollout_path: base_dir.join("missing.jsonl"),
             session_index_entry: JsonValue::Null,
@@ -3071,6 +3351,11 @@ mod tests {
         assert!((stats[0].estimated_cost_usd.unwrap() - 2.53).abs() < 1e-10);
         assert_eq!(report.totals.estimated_cost_usd, stats[0].estimated_cost_usd);
         assert_eq!(report.totals.total_tokens, stats[0].total_tokens);
+        let environment = modules::codex_session_wsl::usage_environment(&root);
+        let directory = &report.by_environment[&environment].by_directory["C:\\billing"];
+        assert_eq!(directory.totals.total_tokens, report.totals.total_tokens);
+        assert_eq!(directory.totals.estimated_cost_usd, report.totals.estimated_cost_usd);
+        assert_eq!(directory.by_hour[0].total_tokens, report.by_hour[0].total_tokens);
         assert!((report.by_day.iter().map(|row| row.estimated_cost_usd.unwrap()).sum::<f64>() - 2.53).abs() < 1e-10);
         assert!((report.by_hour.iter().map(|row| row.estimated_cost_usd.unwrap()).sum::<f64>() - 2.53).abs() < 1e-10);
         assert!((report.by_model.iter().map(|row| row.estimated_cost_usd.unwrap()).sum::<f64>() - 2.53).abs() < 1e-10);
@@ -3099,6 +3384,9 @@ mod tests {
         assert!((filtered.totals.estimated_cost_usd.unwrap() - 0.33).abs() < 1e-10);
         assert!(!filtered.model_sessions.contains_key("gpt-5.4"));
         assert_eq!(filtered.model_sessions["gpt-5.4-mini"][0].usage.total_tokens, 550_000);
+        let directory = &filtered.by_environment[&environment].by_directory["C:\\billing"];
+        assert_eq!(directory.model_sessions["gpt-5.4-mini"][0].usage.total_tokens, 550_000);
+        assert!(!directory.model_sessions.contains_key("gpt-5.4"));
 
         // 批量窗口与各自单独查询完全同账，包含会话数、模型、金额和截止边界。
         let to = DateTime::parse_from_rfc3339("2026-10-11T03:30:00Z").unwrap().timestamp();
@@ -3118,6 +3406,16 @@ mod tests {
             for value in [&mut actual, &mut expected] {
                 value.as_object_mut().unwrap().remove("scanMillis");
                 value.as_object_mut().unwrap().remove("windows");
+                if let Some(environments) = value["byEnvironment"].as_object_mut() {
+                    for report in environments.values_mut() {
+                        report.as_object_mut().unwrap().remove("scanMillis");
+                        if let Some(directories) = report.get_mut("byDirectory").and_then(JsonValue::as_object_mut) {
+                            for directory in directories.values_mut() {
+                                directory.as_object_mut().unwrap().remove("scanMillis");
+                            }
+                        }
+                    }
+                }
             }
             assert_eq!(actual, expected, "window {key}");
         }

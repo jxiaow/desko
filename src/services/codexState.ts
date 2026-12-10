@@ -239,6 +239,8 @@ export function clearCodexSession(): void {
   sessionTokensPending.value = new Set()
   sessionTokensError.value = ''
   sessionOpenId.value = ''
+  sessionEnvironmentFilter.value = ''
+  discoveredSessionEnvironments.value = []
   sessionDirectoryFilter.value = null
   rescanQueued = false
   trashSessions.value = []
@@ -248,6 +250,8 @@ export function clearCodexSession(): void {
   recycledBusy.value = false
   recycledError.value = ''
   usageReport.value = null
+  usageEnvironment.value = ''
+  usageDirectory.value = ''
   usageWindowCache.clear()
   usageReportRange.value = usageRange.value
   usageUpdatedAt.value = null
@@ -543,9 +547,25 @@ export const sessionTokens = ref<Record<string, CodexSessionTokenStats>>({})
 export const sessionTokensLoaded = ref<Set<string>>(new Set())
 export const sessionTokensPending = ref<Set<string>>(new Set())
 export const sessionTokensError = ref('')
-/** 保留选中的会话与目录筛选，切换页签后恢复 */
+/** 切换页签后恢复选中的会话和筛选条件。 */
 export const sessionOpenId = ref('')
+export const sessionEnvironmentFilter = ref('')
 export const sessionDirectoryFilter = ref<string | null>(null)
+const discoveredSessionEnvironments = ref<string[]>([])
+
+function sessionEnvironments(session: CodexSessionRecord): string[] {
+  return session.locations?.length
+    ? session.locations.map(location => location.environment || (location.wsl ? 'WSL' : '本机'))
+    : ['本机']
+}
+export function matchesSessionEnvironment(session: CodexSessionRecord, environment: string): boolean {
+  return !environment || sessionEnvironments(session).includes(environment)
+}
+export const sessionEnvironmentOptions = computed(() => {
+  const options = new Set([...discoveredSessionEnvironments.value, ...sessions.value.flatMap(sessionEnvironments)])
+  if (sessionEnvironmentFilter.value) options.add(sessionEnvironmentFilter.value)
+  return [...options].sort(compareCodexEnvironments)
+})
 
 /** 全扫期间又来一次（边扫边改搜索词）：先记下，本轮结束立刻补一次，别让新词被吞掉 */
 let rescanQueued = false
@@ -573,7 +593,10 @@ export async function loadSessions({ background = false }: { background?: boolea
       rescanQueued = true
     } else {
       sessions.value = list
-      if (!query) sessionTotalCount.value = list.length
+      if (!query) {
+        sessionTotalCount.value = list.length
+        discoveredSessionEnvironments.value = [...new Set(list.flatMap(sessionEnvironments))]
+      }
       sessionsLoaded.value = true
       refreshed = true
       // 刷新沿用旧数字直到新统计返回；旧请求不能覆盖这一轮的结果。
@@ -1013,6 +1036,20 @@ async function clearBatchDeleteJob(): Promise<void> {
  */
 export const usageRange = ref<UsageRange>('today')
 export const usageReport = ref<CodexSessionUsageReport | null>(null)
+export const usageEnvironment = ref('')
+export const usageDirectory = ref('')
+const compareCodexEnvironments = (a: string, b: string) =>
+  Number(b === '本机') - Number(a === '本机') || a.localeCompare(b)
+export const usageEnvironmentOptions = computed(() => Object.keys(usageReport.value?.byEnvironment ?? {})
+  .sort(compareCodexEnvironments))
+export const usageDirectoryOptions = computed(() => Object.keys(usageReport.value?.byEnvironment?.[usageEnvironment.value]?.byDirectory ?? {})
+  .sort((a, b) => a.localeCompare(b)))
+function scopeUsage(report: CodexSessionUsageReport) {
+  const environment = usageEnvironment.value ? report.byEnvironment?.[usageEnvironment.value] : report
+  return usageDirectory.value ? environment?.byDirectory?.[usageDirectory.value] : environment
+}
+export const scopedUsageReport = computed(() => usageReport.value ? scopeUsage(usageReport.value) ?? usageReport.value : null)
+watch(usageEnvironment, () => { usageDirectory.value = '' }, { flush: 'sync' })
 // fileCount 是全部扫描文件数，与选中的统计时间范围无关。
 export const usageHistoryEmpty = computed(() => usageReport.value?.totals.fileCount === 0)
 export const usageReportRange = ref<UsageRange>('today')
@@ -1032,7 +1069,8 @@ const usageWindowCache = new Map<UsageRange, {
 
 export function getUsageWeekBuckets(updatedAt: number): CodexSessionUsageReport['byDay'] | undefined {
   const cached = usageWindowCache.get('week')
-  if (cached?.updatedAt === updatedAt) return cached.report.byDay
+  if (cached?.updatedAt !== updatedAt) return undefined
+  return scopeUsage(cached.report)?.byDay
 }
 
 function showCachedUsage(range: UsageRange): boolean {
@@ -1040,6 +1078,8 @@ function showCachedUsage(range: UsageRange): boolean {
   if (!cached || localDayKey(new Date(cached.updatedAt)) !== localDayKey(new Date())
     || cached.fromTimestamp !== usageWindowFrom(range)) return false
   usageReport.value = cached.report
+  if (!cached.report.byEnvironment?.[usageEnvironment.value]) usageEnvironment.value = ''
+  if (!usageDirectoryOptions.value.includes(usageDirectory.value)) usageDirectory.value = ''
   usageReportRange.value = range
   usageUpdatedAt.value = cached.updatedAt
   return true

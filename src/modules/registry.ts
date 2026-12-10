@@ -10,6 +10,7 @@ import { clearFileshareSession, fsRefresh, fsRunning } from '../services/filesha
 import { clearTunnelSession } from '../services/tunnelState'
 import { isWebRuntime } from '../services/runtime'
 import { loadStoragePaths, clearCodexSession } from '../services/codexState'
+import { loadAgyQuotaSettings } from '../services/api/antigravity'
 
 /** 页面模块的标识，与路由名、侧栏项一一对应 */
 export type ModuleId =
@@ -21,6 +22,7 @@ export type ModuleId =
   | 'tunnel'
   | 'bypass'
   | 'codex'
+  | 'antigravity'
 
 /** 设置弹窗左导航的页签 id：固定页签 + 带配置页签的模块 id */
 export type SettingsTabId =
@@ -28,6 +30,7 @@ export type SettingsTabId =
   | 'profiles'
   | 'modules'
   | 'appearance'
+  | 'hud'
   | 'backup'
   | 'security'
   | 'about'
@@ -187,6 +190,21 @@ export const MODULES: ModuleDef[] = [
       icon: 'navCodex',
       pane: async () => (await import('./settings/CodexSettings.vue')).default,
       load: loadStoragePaths,
+    },
+  },
+  {
+    id: 'antigravity',
+    settingKey: 'antigravity_enabled',
+    title: 'Antigravity',
+    desc: '管理 Windows 和 WSL 的 AGY 账号与额度',
+    brief: 'AGY 账号、额度和切换',
+    icon: 'terminal',
+    view: async () => (await import('../views/AntigravityView.vue')).default,
+    settings: {
+      label: 'Antigravity',
+      icon: 'terminal',
+      pane: async () => (await import('./settings/AntigravitySettings.vue')).default,
+      load: () => loadAgyQuotaSettings().catch(() => {}),
     },
   },
 ]

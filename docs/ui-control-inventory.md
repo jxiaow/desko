@@ -17,7 +17,7 @@
 
 - **目标**。以重设计规范和旗舰原型确定视觉与布局，使用本清单为每个界面分配入口、控件、状态和反馈位置。
 - **粒度**。同类重复项按一行、一张卡或一种菜单记录。可操作控件、影响决策的状态信息和键盘入口都列入。装饰图标只在承担状态或操作含义时记录。下拉的动态选项以来源或规则描述。
-- **端别**。桌面指 Windows/Tauri。浏览器指 Desko Web 的桌面与触屏布局。局域网传输独立网页和 Codex 桌面挂件各有自己的入口。系统文件选择、系统确认和浏览器下载这类交接动作由对应入口发起。
+- **端别**。桌面指 Windows/Tauri。浏览器指 Desko Web 的桌面与触屏布局。局域网传输独立网页和桌面额度挂件各有自己的入口。系统文件选择、系统确认和浏览器下载这类交接动作由对应入口发起。
 - **交付要求**。页面稿标注控件位置、打开的弹窗或下一级菜单、禁用或不可用条件，并表现加载、空、失败和执行中等实际状态。共享确认框、表单与菜单可以沿用同一模板，关键流程标注例外。
 - **设计专属改动**。术语重命名、把弹窗改成详情栏、移动菜单都要在设计稿里写清入口映射。原型的账号趋势、会话消息流、快捷键等新增构想单列评估。现有名称以清单为准，例如「网址收藏」「验证码」「网络选路」。 [模块注册](../src/modules/registry.ts#L74)
 - **尺寸**。桌面至少对拍默认 1040×670 和最小 800×600；浏览器触屏界面另查抽屉、遮盖层、软键盘与底部操作。 [桌面窗口配置](../src-tauri/tauri.conf.json#L17) · [浏览器适配](../src/styles/web.css)
@@ -58,7 +58,7 @@
 | 选项菜单 / 弹出菜单 | 触发按钮表达当前项，选项显示文字、选中状态和禁用状态，可用 Tab 到达选项，再用 Enter 或 Space 激活。外部交互或 Esc 关闭；不同触发点提供各自菜单项。 [OptionSelect](../src/components/shared/OptionSelect.vue) · [PopoverMenu](../src/components/shared/PopoverMenu.vue) |
 | 新建按钮 | 共享按钮可显示图标和业务标签，点击进入各模块的新增流程；紧凑样式保留业务名称。 [CreateAction](../src/components/shared/CreateAction.vue) |
 | 通知 | 成功、提示、错误使用同一 Toast 表面，显示对应图标与文本，按时收起。 [ToastNotification](../src/components/shared/ToastNotification.vue) · [通知状态](../src/stores/toast.ts) |
-| Windows 托盘 | 左键显示主窗口。右键菜单「显示」「锁定」「桌面额度挂件」勾选项、「退出」。退出进入确认框；挂件开关与 Codex 设置联动。 [托盘菜单](../src-tauri/src/main.rs#L203) |
+| Windows 托盘 | 左键显示主窗口。右键菜单「显示」「锁定」「桌面额度挂件」勾选项、「退出」。退出进入确认框；挂件开关与「桌面额度挂件」设置联动。 [托盘菜单](../src-tauri/src/main.rs#L203) |
 | 锁定与会话失效 | 解锁、切换档案、锁定和恢复均涉及敏感内容收起；正常锁定先尝试保存草稿，失败会提示且取消锁定。浏览器退出或会话失效回登录并清理会话状态。 [App](../src/App.vue#L97) |
 
 ## Codex
@@ -159,10 +159,10 @@
 
 ### 桌面额度挂件（独立窗口）
 
-- 角色及额度状态，支持兔子、企鹅、蜗牛。紧凑态以角色反映额度；展开态显示配额窗口及百分比、今日 Token、估算金额或警告，另有锁定、无数据、缓存/低额度提示和固定展开标识。点展开读数区打开 Codex 页面。挂件由桌面原生窗口承载。
+- 角色及额度状态，支持兔子、企鹅、蜗牛。紧凑态以角色反映额度；展开态显示配额窗口及百分比、今日 Token、估算金额或警告，另有锁定、无数据、缓存/低额度提示和固定展开标识。支持单独显示 Codex、单独显示 AGY 或同时显示。双源紧凑态显示两项额度，展开后分卡显示并打开各自的账号页。挂件由桌面原生窗口承载。
 - 悬停一段时间展开，移开收起（固定展开除外）；按住拖动挂件位置；点击角色触发动作，跟随系统减少动态效果设定。
-- 右键系统菜单「挂件设置…」「隐藏挂件」。托盘和 Codex 设置也可管理显示、固定展开、皮肤和桌面小动作。
-- 组件 [CodexHudApp](../src/components/codex/hud/CodexHudApp.vue) · [挂件角色与读数](../src/components/codex/hud/CodexHudSprite.vue) · [原生菜单](../src-tauri/src/commands/hud.rs#L345) · [挂件设置](#模块配置页签)
+- 右键系统菜单可切换「始终置顶」和「取消置顶」，并提供「挂件设置…」「隐藏挂件」。窗口置顶偏好会保存。托盘可管理显示。「设置 → 桌面额度挂件」管理显示来源、固定展开、皮肤和桌面小动作。
+- 组件 [CodexHudApp](../src/components/codex/hud/CodexHudApp.vue) · [挂件角色与读数](../src/components/codex/hud/CodexHudSprite.vue) · [原生菜单](../src-tauri/src/commands/hud.rs#L345) · [挂件设置](../src/components/settings/QuotaHudSettings.vue)
 
 ## 小记
 
@@ -415,7 +415,6 @@
 | 局域网传输 | 端口数字输入、仅本机访问开关。独立访问口令可设置/修改或「清除口令」；内联口令输入及设置/取消按钮。共享目录列表显示路径、对外目录信息及各自移除按钮，至少保留一条；桌面「添加文件夹」走系统选择，也可点「手动输入路径」；浏览器「手动添加」。路径输入及添加/取消，首个目录用于接收独立网页上传。状态/设置错误在对应项反馈。 [FileshareSettings](../src/modules/settings/FileshareSettings.vue) |
 | Codex 凭据和会话（桌面） | 显示可用存储路径、「打开 config.toml」；「切换账号时重启 Codex」开关；「自动统计 WSL 会话」开关；额外统计目录多行输入、「重新读取目录配置」和「保存统计目录」，含忙碌、无变化与加载失败状态。 [CodexSettings](../src/modules/settings/CodexSettings.vue) |
 | Codex 配额 | 自动刷新下拉「不自动」「5/10/30 分钟」；低配额阈值下拉「剩余 10/20/30%」。浏览器可设置其配额刷新偏好。 [CodexSettings](../src/modules/settings/CodexSettings.vue) · [配额选项](../src/services/codexState.ts#L322) |
-| Codex 桌面额度挂件 | 桌面额度挂件、固定展开面板、桌面小动作三个开关。皮肤单选带预览，兔子、企鹅、蜗牛。挂件菜单也可打开此页。 [CodexSettings](../src/modules/settings/CodexSettings.vue#L340) · [皮肤](../src/utils/codexHud.ts#L39) |
 
 ### 浏览器设置
 

@@ -191,7 +191,7 @@ pub fn rename(app_root: &Path, id: &str, new_name: &str) -> Result<(), String> {
 
 /// 删档：拒唯一档案、拒 active；通过后删目录再删注册表项。
 /// 目录删除有护栏 —— 必须落在 profiles 基目录下且不等于基目录本身。
-pub fn delete(app_root: &Path, id: &str) -> Result<(), String> {
+pub fn delete(app_root: &Path, id: &str, clean: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let _lock = registry_lock();
     valid_id(id)?;
     let mut reg = load_registry_checked(app_root)?;
@@ -216,6 +216,7 @@ pub fn delete(app_root: &Path, id: &str) -> Result<(), String> {
     if !under_base {
         return Err("非法档案目录".to_string());
     }
+    clean(&dir)?;
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("删除档案目录失败: {e}"))?;
     }
@@ -743,16 +744,21 @@ mod tests {
     fn delete_guards_and_happy_path() {
         let root = booted("f2_delete");
         // 唯一档案（default 且 active）不可删
-        assert!(delete(&root, DEFAULT_ID).is_err(), "最后一个档案不可删");
+        assert!(delete(&root, DEFAULT_ID, |_| Ok(())).is_err(), "最后一个档案不可删");
 
         let second = create(&root, "副", Some("side")).unwrap();
         // active 不可删
-        assert!(delete(&root, DEFAULT_ID).is_err(), "当前使用档案不可删");
+        assert!(delete(&root, DEFAULT_ID, |_| Ok(())).is_err(), "当前使用档案不可删");
         // 未知不可删
-        assert!(delete(&root, "nope").is_err());
+        assert!(delete(&root, "nope", |_| Ok(())).is_err());
+
+        // 先清理档案外的临时凭据；清理失败时保留档案，允许重试。
+        assert!(delete(&root, &second.id, |_| Err("cleanup failed".into())).is_err());
+        assert!(profile_dir(&root, &second.id).is_dir());
+        assert_eq!(load_registry_checked(&root).unwrap().profiles.len(), 2);
 
         // 正常删非 active
-        delete(&root, &second.id).unwrap();
+        delete(&root, &second.id, |_| Ok(())).unwrap();
         assert!(!profile_dir(&root, &second.id).exists(), "目录应随删档移除");
         let reg = load_registry_checked(&root).unwrap();
         assert_eq!(reg.profiles.len(), 1);

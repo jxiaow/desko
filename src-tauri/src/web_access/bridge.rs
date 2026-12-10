@@ -183,6 +183,10 @@ impl Backend for AppBackend {
                     "web_poll_events" => Ok(self.events.since(arg(&args, "after")?)),
                     "get_setting" | "set_setting" => {
                         let key: String = arg(&args, "key")?;
+                        if command == "get_setting" && key == "codex_session_windows_temp_dir" {
+                            self.require_module("codex_enabled")?;
+                            return Ok(json!(commands::settings::codex_session_windows_temp_dir()));
+                        }
                         if !WEB_MODULE_KEYS.contains(&key.as_str()) {
                             return Err("请在桌面端修改此设置".into());
                         }

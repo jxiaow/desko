@@ -229,6 +229,7 @@ pub(crate) async fn restore_package_while_busy(
         state.data_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         db.swap_into_restored_with_accounts(&data_dir, &attachments, &staging, accounts.as_deref())?;
         *master = None;
+        *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = crate::commands::auth::IdleLock::Unavailable;
         state.lock_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *state.backup_key.lock().map_err(|_| AppError::Database("lock error".into()))? = None;
         crate::commands::note_lock::close_domain(&state);

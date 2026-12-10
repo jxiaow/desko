@@ -6,6 +6,9 @@ import {
 } from './codexQuota'
 
 export type CodexHudSkin = 'bunny' | 'penguin' | 'snail'
+export type HudSource = 'codex' | 'antigravity'
+export type HudDisplayMode = HudSource | 'both'
+export const hudSourceName = (source?: HudSource) => source === 'antigravity' ? 'AGY' : 'Codex'
 
 export interface CodexHudWindow {
   label: string
@@ -15,6 +18,7 @@ export interface CodexHudWindow {
 
 export interface CodexHudState {
   skin: CodexHudSkin
+  source?: HudSource
   theme: { theme: string; base: 'light' | 'dark'; accent: string; atmosphere: boolean }
   primary: CodexHudWindow | null
   secondary: CodexHudWindow | null
@@ -25,6 +29,22 @@ export interface CodexHudState {
   placeholderAlert: boolean
   today: { tokens: number; costUsd: number | null } | null
   updatedAt: number | null
+  comparison?: HudReading[]
+}
+
+export type HudReading = Pick<CodexHudState, 'primary' | 'secondary' | 'today' | 'severe' | 'stale' | 'placeholder'> & { source: HudSource }
+
+export function compareHudReadings(codex: CodexHudState, agy: CodexHudState): CodexHudState {
+  return {
+    ...codex,
+    severe: codex.severe || agy.severe,
+    stale: codex.stale || agy.stale,
+    placeholderAlert: codex.placeholderAlert || agy.placeholderAlert,
+    comparison: ([['codex', codex], ['antigravity', agy]] as const).map(([source, reading]) => ({
+      source, primary: reading.primary, secondary: reading.secondary,
+      today: reading.today, severe: reading.severe, stale: reading.stale, placeholder: reading.placeholder,
+    })),
+  }
 }
 
 export interface CodexHudEventPayload {
@@ -212,6 +232,12 @@ export function formatHudCost(value: number | null | undefined): string {
 }
 
 export function hudAriaLabel(state: CodexHudState): string {
+  if (state.comparison) {
+    const details = state.comparison.map(reading => hudAriaLabel({
+      ...state, ...reading, locked: undefined, stale: state.locked ? false : reading.stale, comparison: undefined,
+    })).join('；')
+    return state.locked ? `应用已锁定；${details}` : details
+  }
   const parts: string[] = []
   if (state.locked && state.placeholder !== '应用已锁定') parts.push('应用已锁定')
   if (state.primary) {
@@ -222,14 +248,15 @@ export function hudAriaLabel(state: CodexHudState): string {
       parts.push(`${hudWindowAria(state.secondary.label)} ${secondary}`)
     }
     if (state.severe) parts.push('额度偏低')
-    if (state.stale) parts.push('刷新失败，显示缓存')
+    if (state.stale && !state.locked) parts.push('刷新失败，显示缓存')
   } else if (state.placeholder) {
     parts.push(state.placeholder)
   }
   if (state.today) {
-    parts.push(`今日 ${state.today.tokens.toLocaleString('zh-CN')} tok，${formatHudCost(state.today.costUsd)}`)
+    const cost = state.source === 'antigravity' ? '' : `，${formatHudCost(state.today.costUsd)}`
+    parts.push(`今日 ${state.today.tokens.toLocaleString('zh-CN')} tok${cost}`)
   } else {
-    parts.push('今日用量暂无')
+    parts.push(state.locked && state.stale ? '今日用量刷新失败' : '今日用量暂无')
   }
-  return `Codex 桌面挂件：${parts.join('；')}`
+  return `${hudSourceName(state.source)} 桌面挂件：${parts.join('；')}`
 }

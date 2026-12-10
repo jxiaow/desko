@@ -117,7 +117,7 @@ def process_kind(info, managed=None):
     return None
 
 
-def clients(home, proc=Path("/proc")):
+def clients(home, proc=Path("/proc"), quota=False):
     excluded = set()
     pid = os.getpid()
     while pid and pid not in excluded:
@@ -146,6 +146,10 @@ def clients(home, proc=Path("/proc")):
             env = (path / "environ").read_bytes().split(b"\0")
             configured = next((item[11:].decode() for item in env if item.startswith(b"CODEX_HOME=")), "")
             if configured and Path(configured) != home:
+                continue
+            if quota:
+                if info["state"] not in ("Z", "X"):
+                    found.append(info)
                 continue
             kind = process_kind(info, managed)
             if not kind and {"app-server", "--managed-daemon"}.issubset(info["args"]):
@@ -346,12 +350,15 @@ def write_auth(home, payload):
 def main():
     try:
         signal.alarm(8)
-        if len(sys.argv) != 3 or sys.argv[2] not in ("probe", "stop", "write-auth"):
+        if len(sys.argv) != 3 or sys.argv[2] not in ("probe", "quota-probe", "stop", "write-auth"):
             raise ValueError("invalid action")
         home = validate_home(Path(sys.argv[1]))
         action = sys.argv[2]
         if action == "probe":
             result = probe(home)
+        elif action == "quota-probe":
+            running = bool(clients(home, quota=True))
+            result = {"identity": file_identity(home) if running else None, "running": running}
         elif action == "stop":
             result = stop(home)
         else:

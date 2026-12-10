@@ -58,6 +58,13 @@ class WslHelperTests(unittest.TestCase):
         proc = self.fake_proc(tty=0, args=['codex', 'app-server', '--managed-daemon'], env='CODEX_HOME=/fixture/other')
         self.assertEqual(helper.clients(self.home, proc), [])
 
+    def test_quota_probe_counts_a_headless_codex_in_the_same_home(self):
+        proc = self.fake_proc(tty=0, args=['codex', 'app-server'])
+        self.assertEqual(helper.clients(self.home, proc), [])
+        self.assertEqual([row["pid"] for row in helper.clients(self.home, proc, quota=True)], [99123])
+        self.fake_proc(pid=99124, tty=0, env='CODEX_HOME=/fixture/other')
+        self.assertEqual([row["pid"] for row in helper.clients(self.home, proc, quota=True)], [99123])
+
     def test_helper_and_ancestors_are_excluded_from_client_scope(self):
         proc = self.fake_proc()
         self.fake_proc(pid=os.getpid(), parent=99123)

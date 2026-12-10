@@ -374,11 +374,12 @@ pub(crate) fn is_refresh_ownership_deferred_error(message: &str) -> bool {
 
 /// 一轮额度刷新共享的 Codex 运行态快照。
 ///
-/// 系统进程探测在 Windows 上会启动 PowerShell，因此批量刷新必须先采集一次，
+/// 批量刷新共享一次系统进程探测，
 /// 再由所有账号复用。只有真正进入 refresh_token 临界区时才重新采集。
 #[derive(Clone)]
 pub(crate) struct CodexQuotaRuntimeSnapshot {
     process_entries: Arc<Vec<(u32, Option<String>)>>,
+    wsl_homes: Arc<Vec<PathBuf>>,
     running_oauth_account_ids: Result<Arc<HashSet<String>>, Arc<String>>,
 }
 
@@ -386,6 +387,7 @@ impl CodexQuotaRuntimeSnapshot {
     pub(crate) fn empty() -> Self {
         Self {
             process_entries: Arc::new(Vec::new()),
+            wsl_homes: Arc::new(Vec::new()),
             running_oauth_account_ids: Ok(Arc::new(HashSet::new())),
         }
     }
@@ -397,13 +399,15 @@ impl CodexQuotaRuntimeSnapshot {
     }
 
     fn capture_blocking() -> Self {
-        let process_entries = crate::modules::process::collect_codex_process_entries();
-        let running_oauth_account_ids =
-            running_codex_oauth_account_ids_from_entries(&process_entries)
-                .map(Arc::new)
-                .map_err(Arc::new);
+        let native = crate::modules::process::quota_codex_process_entries();
+        let wsl = running_wsl_quota_authorities();
+        let wsl_homes = wsl.iter().map(|(path, _)| path.clone()).collect();
+        let running_oauth_account_ids = native.as_ref()
+            .map(|entries| Arc::new(running_codex_oauth_account_ids_from_entries(entries, &wsl)))
+            .map_err(|error| Arc::new(error.clone()));
         Self {
-            process_entries: Arc::new(process_entries),
+            process_entries: Arc::new(native.unwrap_or_default()),
+            wsl_homes: Arc::new(wsl_homes),
             running_oauth_account_ids,
         }
     }
@@ -457,19 +461,7 @@ pub(crate) async fn prepare_account_for_quota_query_with_runtime_snapshot(
         return Ok(account);
     }
 
-    let official_runtime_has_account = runtime_snapshot.has_running_oauth_account(&account.id);
-    let sync_result = if official_runtime_has_account {
-        sync_account_from_live_authority_sources_with_entries(
-            &mut account,
-            runtime_snapshot.process_entries(),
-        )
-    } else {
-        sync_account_from_authority_sources_with_entries(
-            &mut account,
-            runtime_snapshot.process_entries(),
-        )
-    };
-    if let Err(error) = sync_result {
+    if let Err(error) = sync_account_from_preferred_authority_sources(&mut account, runtime_snapshot) {
         logger::log_warn(&format!(
             "Codex 额度查询前同步官方凭据失败，继续使用当前 access_token: account_id={}, error={}",
             account.id, error
@@ -512,20 +504,7 @@ pub(crate) async fn prepare_account_for_quota_query_with_runtime_snapshot(
         return Ok(account);
     }
     let fresh_runtime_snapshot = CodexQuotaRuntimeSnapshot::capture().await?;
-    let official_runtime_has_account =
-        fresh_runtime_snapshot.has_running_oauth_account(&account.id);
-    let sync_result = if official_runtime_has_account {
-        sync_account_from_live_authority_sources_with_entries(
-            &mut account,
-            fresh_runtime_snapshot.process_entries(),
-        )
-    } else {
-        sync_account_from_authority_sources_with_entries(
-            &mut account,
-            fresh_runtime_snapshot.process_entries(),
-        )
-    };
-    if let Err(error) = sync_result {
+    if let Err(error) = sync_account_from_preferred_authority_sources(&mut account, &fresh_runtime_snapshot) {
         logger::log_warn(&format!(
             "Codex 额度查询进入 RT 临界区后同步官方凭据失败: account_id={}, error={}",
             account.id, error
@@ -542,7 +521,50 @@ pub(crate) async fn prepare_account_for_quota_query_with_runtime_snapshot(
             .unwrap_or_else(|| "账号需要重新授权".to_string()));
     }
 
-    perform_managed_token_refresh(account, "额度查询前 access_token 已过期", false).await
+    ensure_quota_refresh_ownership(&fresh_runtime_snapshot, account_id)?;
+    let account = perform_managed_token_refresh(account, "额度查询前 access_token 已过期", false).await?;
+    if codex_oauth::is_token_expired(&account.tokens.access_token) {
+        return Err("为避免重复轮换 refresh_token，等待最新凭据同步".into());
+    }
+    Ok(account)
+}
+
+/// Avoid rotating an OAuth refresh token held by an official runtime.
+fn ensure_quota_refresh_ownership(
+    runtime: &CodexQuotaRuntimeSnapshot,
+    account_id: &str,
+) -> Result<(), String> {
+    match runtime.running_oauth_account_ids() {
+        Ok(ids) if !ids.contains(account_id) => Ok(()),
+        Ok(_) => Err("官方 ChatGPT/Codex 客户端正在使用此账号，等待客户端更新凭据".into()),
+        Err(_) => Err("无法确认官方 ChatGPT/Codex 客户端是否正在使用此账号，请稍后重试".into()),
+    }
+}
+
+/// Retry an upstream expiry response only after obtaining different credentials.
+pub(crate) async fn recover_quota_bearer(rejected: &CodexAccount) -> Result<CodexAccount, String> {
+    let account_id = &rejected.id;
+    let lock = codex_token_lock_for(account_id);
+    let _guard = lock.lock().await;
+    let _file_guard = acquire_codex_token_refresh_file_lock(account_id, "quota-expired").await?;
+    let mut account = load_account(account_id).ok_or_else(|| format!("账号不存在: {}", account_id))?;
+    if !is_standard_oauth_account(&account) {
+        return Ok(account);
+    }
+    let runtime = CodexQuotaRuntimeSnapshot::capture().await?;
+    sync_account_from_preferred_authority_sources(&mut account, &runtime)?;
+    if account.tokens.access_token != rejected.tokens.access_token
+        || account.requires_reauth
+        || !account_has_refresh_token(&account)
+    {
+        return Ok(account);
+    }
+    ensure_quota_refresh_ownership(&runtime, account_id)?;
+    let account = perform_managed_token_refresh(account, "额度接口返回 access_token 已过期", false).await?;
+    if account.tokens.access_token == rejected.tokens.access_token {
+        return Err("为避免重复轮换 refresh_token，等待最新凭据同步".into());
+    }
+    Ok(account)
 }
 
 /// 客户端和后台请求均以 `access_token` 作为刷新依据；`id_token` 仅作为
@@ -631,8 +653,11 @@ pub(crate) fn oauth_account_id_for_runtime_dir(base_dir: &Path) -> Option<String
 /// Cockpit 的绑定配置推断占用，避免旧绑定误拦截多开启动或 OAuth 绑定。
 fn running_codex_oauth_account_ids_from_entries(
     process_entries: &[(u32, Option<String>)],
-) -> Result<HashSet<String>, String> {
-    let store = crate::modules::codex_instance::load_instance_store()?;
+    wsl: &[(PathBuf, Option<CodexWslIdentity>)],
+) -> HashSet<String> {
+    if process_entries.is_empty() && wsl.is_empty() {
+        return HashSet::new();
+    }
     let accounts = list_accounts();
     let mut account_ids = HashSet::new();
 
@@ -650,53 +675,22 @@ fn running_codex_oauth_account_ids_from_entries(
         }
     }
 
-    let default_pid_matches = crate::modules::process::resolve_codex_pid_from_entries(
-        store.default_settings.last_pid,
-        None,
-        &process_entries,
-    )
-    .is_some();
-    // 官方 app-server 可能仍在运行，但 GUI PID 的记录在重启/接管过程中短暂失配。
-    // 只要默认实例仍有受管 PID 且系统能确认存在 Codex 进程，就保守保护当前 OAuth，
-    // 避免后台刷新先轮换 refresh_token、随后让官方客户端进入 Auth/relogin。
-    let default_running = default_pid_matches
-        || (store.default_settings.last_pid.is_some() && !process_entries.is_empty());
-    if !default_pid_matches && default_running {
-        logger::log_warn(
-            "[Codex运行态] 默认实例 PID 暂时未匹配，但仍检测到 Codex 进程；本轮后台 OAuth 刷新将保护当前账号",
-        );
-    }
-    if default_running {
-        if let Some(account_id) =
-            oauth_account_id_for_runtime_snapshot(&get_codex_home(), &accounts)
-        {
+    for (path, identity) in wsl {
+        if let Some(identity) = identity {
+            account_ids.extend(accounts.iter()
+                .filter(|account| ordinary_oauth(account) && wsl_identities_match(&account_wsl_identity(account), identity))
+                .map(|account| account.id.clone()));
+        } else if let Some(account_id) = oauth_account_id_for_runtime_snapshot(path, &accounts) {
             account_ids.insert(account_id);
         }
     }
-
-    for instance in store.instances {
-        let running = crate::modules::process::resolve_codex_pid_from_entries(
-            instance.last_pid,
-            Some(&instance.user_data_dir),
-            &process_entries,
-        )
-        .is_some();
-        if !running {
-            continue;
-        }
-        if let Some(account_id) =
-            oauth_account_id_for_runtime_snapshot(Path::new(&instance.user_data_dir), &accounts)
-        {
-            account_ids.insert(account_id);
-        }
-    }
-
-    Ok(account_ids)
+    account_ids
 }
 
 pub(crate) fn running_codex_oauth_account_ids() -> Result<HashSet<String>, String> {
-    let process_entries = crate::modules::process::collect_codex_process_entries();
-    running_codex_oauth_account_ids_from_entries(&process_entries)
+    let process_entries = crate::modules::process::quota_codex_process_entries()?;
+    let wsl = running_wsl_quota_authorities();
+    Ok(running_codex_oauth_account_ids_from_entries(&process_entries, &wsl))
 }
 
 pub fn is_pending_oauth_account(account: &CodexAccount) -> bool {

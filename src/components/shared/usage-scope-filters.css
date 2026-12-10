@@ -1,0 +1,14 @@
+.usage-scope-filters {
+  display: grid;
+  gap: 6px;
+  width: min(192px, 100%);
+}
+.usage-scope-field {
+  display: grid;
+  grid-template-columns: 2em minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.usage-scope-field :deep(.select) { min-width: 0; width: 100%; }

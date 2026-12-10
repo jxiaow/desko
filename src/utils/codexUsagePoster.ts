@@ -5,6 +5,7 @@ export const USAGE_POSTER_SIZE = { width: 1200, height: 840 } as const
 export type UsagePosterTheme = 'light' | 'dark'
 type PosterBucket = Pick<CodexUsageBucket, 'inputTokens' | 'cachedInputTokens' | 'outputTokens' | 'totalTokens'>
 export interface UsagePosterData {
+  product?: string
   title: string
   period: string
   asOf: string
@@ -92,7 +93,7 @@ export async function renderUsagePoster(data: UsagePosterData, theme: UsagePoste
   ctx.roundRect(left, 55, 48, 48, 12)
   ctx.fill()
   text('D', left + 24, 89, 28, dark ? '#051412' : '#ffffff', 700, 'center')
-  text('Desko · Codex', left + 68, 91, 34, ink, 700)
+  text(`Desko · ${data.product ?? 'Codex'}`, left + 68, 91, 34, ink, 700)
   text(data.title, right, 90, 29, muted, 600, 'right')
 
   text('总 Token', left, 177, 30, muted, 500)

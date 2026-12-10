@@ -37,8 +37,8 @@ test.describe('模块开关', () => {
     await expect(page).toHaveURL(/\/start$/)
     await expect(page.locator('.onb-page')).toBeVisible()
     await expect(page.locator('.onb-title')).toHaveText('选择要启用的模块')
-    await expect(page.locator('.module-tile')).toHaveCount(8)
-    await expect(page.locator('.onb-count')).toHaveText('已选择 0 / 8 个模块')
+    await expect(page.locator('.module-tile')).toHaveCount(9)
+    await expect(page.locator('.onb-count')).toHaveText('已选择 0 / 9 个模块')
     await expect(page.locator('.onb-cta')).toBeDisabled()
     await page.evaluate(async () => {
       const path = '/src/services/transport.ts'
@@ -65,7 +65,7 @@ test.describe('模块开关', () => {
 
     await page.locator('.module-tile', { hasText: '笔记' }).click()
     await expect(page).toHaveURL(/\/start$/)
-    await expect(page.locator('.onb-count')).toHaveText('已选择 1 / 8 个模块')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 1 / 9 个模块')
     await expect(page.locator('.onb-cta')).toBeEnabled()
     await expect(page.locator('.module-tile[aria-pressed="true"]')).toHaveCount(1)
     await expect(page.locator('#app-sidebar')).toHaveCount(0)
@@ -81,14 +81,14 @@ test.describe('模块开关', () => {
     expect(settings.files_enabled).toBeUndefined()
   })
 
-  test('模块页签：8 行齐全，顺序即侧栏顺序', async ({ page }) => {
+  test('模块页签：9 行齐全，顺序即侧栏顺序', async ({ page }) => {
     await bootUnlocked(page)
     const dialog = await openSettings(page, 'modules')
     expect(
       await dialog.locator('.settings-pane:visible .setting-item .setting-name').evaluateAll((els) =>
         els.map((el) => el.textContent?.trim()),
       ),
-    ).toEqual(['笔记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex'])
+    ).toEqual(['笔记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex', 'Antigravity'])
   })
 
   test('关核心页：入口当场收起，当前页带回下一个开启的模块，重开即恢复', async ({ page }) => {
@@ -138,7 +138,7 @@ test.describe('模块开关', () => {
     await bootUnlocked(page, OFF, '/entries')
     await expect(page).toHaveURL(/\/start$/)
     await expect(page.locator('.onb-title')).toHaveText('选择要启用的模块')
-    await expect(page.locator('.module-tile')).toHaveCount(8)
+    await expect(page.locator('.module-tile')).toHaveCount(9)
     await expect(page.locator('a.nav-item')).toHaveCount(0)
     expect(await e2e.count(page, 'list_notes')).toBe(0)
     expect(await e2e.count(page, 'list_entries_with_paths')).toBe(0)
@@ -157,7 +157,7 @@ test.describe('模块开关', () => {
 
     await expect(page).toHaveURL(/\/start$/)
     await expect(page.locator('.module-tile[aria-pressed="true"]')).toHaveCount(1)
-    await expect(page.locator('.onb-count')).toHaveText('已选择 1 / 8 个模块')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 1 / 9 个模块')
     await expect(page.locator('#app-sidebar')).toHaveCount(0)
 
     await page.locator('.onb-cta').click()
@@ -166,7 +166,7 @@ test.describe('模块开关', () => {
     await expect(page.locator('#app-sidebar')).toBeVisible()
   })
 
-  test('最小窗口底栏直接可见，八块全选后 CTA 仍落到顺序最前的模块', async ({ page }) => {
+  test('最小窗口底栏直接可见，全选模块后 CTA 仍落到顺序最前的模块', async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 })
     await bootUnlocked(page, OFF)
     await expect(page.locator('.onb-page')).toBeVisible()
@@ -174,14 +174,14 @@ test.describe('模块开关', () => {
     await expect(page.locator('.onb-cta')).toBeInViewport()
     expect(await page.locator('.content-inner.onb-page').evaluate((el) => el.scrollTop)).toBe(0)
 
-    for (const name of ['笔记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex']) {
+    for (const name of ['笔记', '网址收藏', '文件快捷', '验证码', '局域网传输', '内网穿透', '网络选路', 'Codex', 'Antigravity']) {
       const tile = page.locator('.module-tile', { hasText: name })
       await tile.click()
       await expect(tile).toHaveAttribute('aria-pressed', 'true')
       await expect(page).toHaveURL(/\/start$/)
       await expect(page.locator('#app-sidebar')).toHaveCount(0)
     }
-    await expect(page.locator('.onb-count')).toHaveText('已选择 8 / 8 个模块')
+    await expect(page.locator('.onb-count')).toHaveText('已选择 9 / 9 个模块')
     await expect(page.locator('#app-sidebar')).toHaveCount(0)
     await expect(page).toHaveURL(/\/start$/)
 

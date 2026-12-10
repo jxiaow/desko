@@ -124,6 +124,24 @@ pub fn is_wsl_path(path: &Path) -> bool {
     path_key(path).to_str().is_some_and(|text| text.starts_with(r"\\wsl.localhost\"))
 }
 
+/// Use the actual rollout source, including the distribution of a WSL share.
+pub(super) fn usage_environment(path: &Path) -> String {
+    let path_key = path_key(path);
+    if let Some(distro) = path_key.to_str()
+        .and_then(|text| text.strip_prefix(r"\\wsl.localhost\"))
+        .and_then(|text| text.split('\\').next())
+        .filter(|name| !name.is_empty())
+    {
+        return format!("WSL · {}", distro);
+    }
+    if is_wsl_path(path) {
+        return std::env::var("WSL_DISTRO_NAME").ok()
+            .filter(|name| !name.trim().is_empty())
+            .map_or_else(|| "WSL".to_string(), |name| format!("WSL · {}", name));
+    }
+    "本机".to_string()
+}
+
 /// wsl$ 与 wsl.localhost 指向同一文件系统；保留 Linux 路径的大小写。
 pub fn path_key(path: &Path) -> PathBuf {
     #[cfg(windows)]
@@ -173,6 +191,10 @@ mod tests {
         let path = Path::new(r"\\wsl.localhost\Ubuntu\home\user\.codex");
         assert_eq!(path_key(path), path_key(Path::new(r"\\?\UNC\wsl$\Ubuntu\home\user\.codex")));
         assert_ne!(path_key(path), path_key(Path::new(r"\\wsl$\Ubuntu\home\User\.codex")));
+        assert_eq!(usage_environment(path), "WSL · Ubuntu");
+        assert_eq!(usage_environment(Path::new(r"\\?\UNC\wsl$\Ubuntu\home\user\.codex")), "WSL · Ubuntu");
+        assert_eq!(usage_environment(Path::new(r"\\wsl.localhost\Debian\root\.codex")), "WSL · Debian");
+        assert_eq!(usage_environment(Path::new(r"C:\workspace")), "本机");
     }
 
     #[cfg(windows)]

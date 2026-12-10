@@ -86,11 +86,21 @@ fn wsl_distribution(path: &str) -> Option<String> {
 }
 
 // Bounded reads shared by WSL discovery/path resolution and Git status.
-pub fn capture(mut command: Command, timeout: Duration) -> Result<(Vec<u8>, bool), String> {
+pub fn capture(command: Command, timeout: Duration) -> Result<(Vec<u8>, bool), String> {
+    capture_with_input(command, timeout, None)
+}
+
+pub fn capture_with_input(mut command: Command, timeout: Duration, input: Option<Vec<u8>>) -> Result<(Vec<u8>, bool), String> {
     let job = ProcessJob::new().map_err(|e| e.to_string())?;
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|e| format!("无法启动环境命令：{e}"))?;
     if let Err(e) = job.assign(&child) { let _ = child.kill(); let _ = child.wait(); return Err(e.to_string()); }
+    let writer = input.map(|bytes| {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().unwrap();
+        std::thread::spawn(move || stdin.write_all(&bytes))
+    });
     let mut stdout = child.stdout.take().unwrap();
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -113,11 +123,12 @@ pub fn capture(mut command: Command, timeout: Duration) -> Result<(Vec<u8>, bool
     };
     drop(job);
     if status.is_err() { let _ = child.kill(); let _ = child.wait(); }
+    if let Some(writer) = writer { let _ = writer.join(); }
     let bytes = reader.join().map_err(|_| "命令输出读取失败")??;
     Ok((bytes, status?.success()))
 }
 
-fn distro_names(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn distro_names(bytes: &[u8]) -> Vec<String> {
     let output = if bytes.contains(&0) || bytes.starts_with(&[0xff, 0xfe]) {
         String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>())
     } else { String::from_utf8_lossy(bytes).into_owned() };

@@ -4,13 +4,16 @@ use tauri::{AppHandle, Emitter, State};
 
 pub(crate) fn notify_module_change(app: &AppHandle, key: &str, value: &str) {
     if key == "codex_enabled" && value != "true" { crate::services::codex_bridge::stop(app); }
-    if let Some(id) = key.strip_suffix("_enabled").filter(|id| matches!(*id, "notes" | "entries" | "files" | "mfa" | "codex" | "fileshare" | "tunnel" | "bypass")) {
+    if let Some(id) = key.strip_suffix("_enabled").filter(|id| matches!(*id, "notes" | "entries" | "files" | "mfa" | "codex" | "fileshare" | "tunnel" | "bypass" | "antigravity")) {
         let _ = app.emit("desko:module-changed", serde_json::json!({"id":id,"enabled":value == "true"}));
     }
 }
 
 #[tauri::command]
 pub fn get_setting(state: State<AppState>, key: String) -> Result<String, AppError> {
+    if key == "codex_session_windows_temp_dir" {
+        return Ok(codex_session_windows_temp_dir());
+    }
     if key == "codex_usage_auto_wsl" {
         return Ok(codex_core::modules::config::get_user_config().codex_usage_auto_wsl.to_string());
     }
@@ -57,7 +60,7 @@ pub fn set_setting(state: State<AppState>, app: AppHandle, key: String, value: S
         }).map_err(AppError::Setting)?;
         return Ok(());
     }
-    const ALLOWED_KEYS: &[&str] = &["auto_lock_timeout", "lock_on_close", "lock_on_system_lock", "theme", "accent", "background_atmosphere", "window_material", "note_paste_cleanup", "sidebar_collapsed", "workspace_directory_open", "workspace_directory_pinned", "auto_backup_interval", "auto_backup_realtime", "keep_remote", "terminal", "notes_enabled", "entries_enabled", "files_enabled", "mfa_enabled", "fileshare_enabled", "tunnel_enabled", "codex_enabled", "bypass_enabled", "codex_quota_auto_refresh_minutes", "codex_quota_alert_threshold", "codex_hud_enabled", "codex_hud_skin", "codex_hud_ambient", "codex_hud_pinned"];
+    const ALLOWED_KEYS: &[&str] = &["auto_lock_timeout", "idle_lock_passwordless", "lock_on_close", "lock_on_system_lock", "theme", "accent", "background_atmosphere", "window_material", "note_paste_cleanup", "sidebar_collapsed", "workspace_directory_open", "workspace_directory_pinned", "auto_backup_interval", "auto_backup_realtime", "keep_remote", "terminal", "notes_enabled", "entries_enabled", "files_enabled", "mfa_enabled", "fileshare_enabled", "tunnel_enabled", "codex_enabled", "antigravity_enabled", "antigravity_quota_settings", "bypass_enabled", "codex_quota_auto_refresh_minutes", "codex_quota_alert_threshold", "codex_hud_enabled", "codex_hud_skin", "codex_hud_ambient", "codex_hud_pinned", "hud_source"];
     if !ALLOWED_KEYS.contains(&key.as_str()) {
         return Err(AppError::Database(format!("setting key not allowed: {}", key)));
     }
@@ -66,4 +69,8 @@ pub fn set_setting(state: State<AppState>, app: AppHandle, key: String, value: S
     drop(db);
     notify_module_change(&app, &key, &value);
     Ok(())
+}
+
+pub(crate) fn codex_session_windows_temp_dir() -> String {
+    if cfg!(windows) { std::env::temp_dir().to_string_lossy().into_owned() } else { String::new() }
 }

@@ -1,5 +1,5 @@
 import { isWebRuntime } from '../services/runtime'
-import { onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, watch } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { useToastStore } from '../stores/toast'
 import { settingsApi as api } from '../services/api/settings'
@@ -7,6 +7,7 @@ import { settingsApi as api } from '../services/api/settings'
 export interface LockRequest {
   forced?: boolean
   resetDrafts?: boolean
+  allowResume?: boolean
 }
 
 export function useAutoLock(
@@ -15,7 +16,8 @@ export function useAutoLock(
 ) {
   const authStore = useAuthStore()
   const toastStore = useToastStore()
-  const isLocked = () => authStore.appState === 'locked'
+  const webRuntime = isWebRuntime()
+  const isLocked = () => authStore.appState === 'locked' || authStore.appState === 'idle-locked'
 
   let active = true
   let autoLockInterval: ReturnType<typeof setInterval> | null = null
@@ -26,8 +28,14 @@ export function useAutoLock(
     lastActivityTime = Date.now()
   }
 
+  watch(() => authStore.appState, (state) => {
+    if (state === 'unlocked') updateActivity()
+  }, { flush: 'sync' })
+
+  const activityEvents = ['mousemove', 'pointerdown', 'keydown', 'click', 'scroll']
+
   onMounted(async () => {
-    if (!isWebRuntime()) {
+    if (!webRuntime) {
       const { listen } = await import('@tauri-apps/api/event')
       unlistenTray = await listen<LockRequest>('tray-lock', (event) => {
         if (active) void doLock(event.payload ?? {})
@@ -38,21 +46,23 @@ export function useAutoLock(
     const checkAutoLock = async () => {
       if (authStore.appState !== 'unlocked') return
       evictExpiredPasswords()
-      const timeout = await api.getSetting('auto_lock_timeout')
-      if (!active || authStore.appState !== 'unlocked') return
-      const timeoutMinutes = parseInt(timeout) || 0
-      if (timeoutMinutes <= 0) return
-      const elapsed = (Date.now() - lastActivityTime) / 1000 / 60
-      if (elapsed >= timeoutMinutes) {
-        await doLock({ forced: true })
-        if (isLocked()) toastStore.showToast(isWebRuntime() ? '浏览器访问已自动退出' : '已自动锁定', 'info')
+      try {
+        const timeoutMinutes = Number(await api.getSetting('auto_lock_timeout'))
+        const timedOut = () => active && authStore.appState === 'unlocked'
+          && timeoutMinutes > 0 && Date.now() - lastActivityTime >= timeoutMinutes * 60_000
+        if (!timedOut()) return
+        const allowResume = !webRuntime && await api.getSetting('idle_lock_passwordless') === 'true'
+        if (!timedOut()) return
+        await doLock(allowResume ? { forced: true, allowResume: true } : { forced: true })
+        if (active && isLocked()) {
+          toastStore.showToast(webRuntime ? '浏览器访问已自动退出' : '已自动锁定', 'info')
+        }
+      } catch (e: any) {
+        if (active && authStore.appState === 'unlocked') toastStore.showToast('自动锁定失败：' + (e.message ?? e), 'error')
       }
     }
 
-    document.addEventListener('mousemove', updateActivity)
-    document.addEventListener('keypress', updateActivity)
-    document.addEventListener('click', updateActivity)
-    document.addEventListener('scroll', updateActivity)
+    for (const event of activityEvents) document.addEventListener(event, updateActivity, true)
 
     autoLockInterval = setInterval(checkAutoLock, 30000)
   })
@@ -61,9 +71,6 @@ export function useAutoLock(
     active = false
     if (autoLockInterval) clearInterval(autoLockInterval)
     if (unlistenTray) unlistenTray()
-    document.removeEventListener('mousemove', updateActivity)
-    document.removeEventListener('keypress', updateActivity)
-    document.removeEventListener('click', updateActivity)
-    document.removeEventListener('scroll', updateActivity)
+    for (const event of activityEvents) document.removeEventListener(event, updateActivity, true)
   })
 }

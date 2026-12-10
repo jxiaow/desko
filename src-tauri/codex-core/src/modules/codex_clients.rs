@@ -141,7 +141,7 @@ fn interactive(args: &[OsString]) -> bool {
     }
     true
 }
-fn package_contains(path: &Path, location: &Path) -> bool {
+pub(super) fn package_contains(path: &Path, location: &Path) -> bool {
     path.to_string_lossy()
         .replace('\\', "/")
         .to_lowercase()
@@ -362,6 +362,11 @@ fn enumerate() -> Result<Vec<Client>, String> {
 fn enumerate() -> Result<Vec<Client>, String> {
     Ok(vec![])
 }
+#[cfg(windows)]
+pub(super) fn codex_app_locations() -> Result<Vec<PathBuf>, String> {
+    Ok(packages()?.into_iter().map(|package| package.location).collect())
+}
+
 #[cfg(windows)]
 fn packages() -> Result<Vec<Package>, String> {
     use std::{

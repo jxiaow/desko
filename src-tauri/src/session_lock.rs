@@ -28,11 +28,6 @@ mod imp {
     /// 密钥清理与 tray-lock 广播对齐「关闭窗口时锁定」那条路径
     fn lock_if_enabled(app: &AppHandle) {
         let state = app.state::<crate::AppState>();
-        // 开机后系统先锁屏、应用还没解锁：master_key 为空就不必再锁一次
-        let unlocked = state.master_key.lock().map(|k| k.is_some()).unwrap_or(false);
-        if !unlocked {
-            return;
-        }
         let enabled = state
             .db
             .lock()

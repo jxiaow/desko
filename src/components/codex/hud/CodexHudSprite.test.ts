@@ -24,15 +24,16 @@ const mountExpanded = (skin: CodexHudSkin, patch: Partial<CodexHudState> = {}) =
   mount(CodexHudSprite, { props: { state: state({ skin, ...patch }), expanded: true } })
 
 describe('挂件三皮肤', () => {
-  it('锁定时以打盹和解锁状态替换额度与用量读数', () => {
-    const expanded = mountExpanded('bunny', { locked: true, placeholder: '应用已锁定' })
+  it('锁定时保留实时额度和用量，缺少读数时仍显示锁定状态', () => {
+    const expanded = mountExpanded('bunny', { locked: true })
     expect(expanded.get('.sprite').classes()).not.toContain('empty')
-    expect(expanded.get('.hud-locked').text()).toBe('Desko 已锁定')
+    expect(expanded.get('.hud-card-heading').text()).toContain('应用已锁定')
     expect(expanded.find('.char .sleep').exists()).toBe(true)
-    expect(expanded.find('.hud-quota-track').exists()).toBe(false)
-    expect(expanded.find('.hud-row2').exists()).toBe(false)
-    const compact = mountSkin('bunny', { locked: true, primary: null, placeholder: '暂无账号' })
-    expect(compact.get('.hud-compact-reading').text()).toBe('已锁定')
+    expect(expanded.get('.hud-quota-track i').attributes('style')).toContain('68%')
+    expect(expanded.get('.hud-row1').text()).toContain('42%')
+    expect(expanded.get('.hud-row2').text()).toContain('194.2万')
+    expect(mountSkin('bunny', { locked: true }).get('.hud-compact-reading').text()).toBe('68%')
+    expect(mountSkin('bunny', { locked: true, primary: null, today: null }).get('.hud-compact-reading').text()).toBe('已锁定')
   })
 
   it('兔子用双耳画额度，右耳的次额度比左耳浅', () => {

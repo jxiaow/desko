@@ -9,14 +9,14 @@ import { formatTokenCount } from '../../utils/codexUsage'
 import { renderUsagePoster, USAGE_POSTER_SIZE, type UsagePosterData, type UsagePosterTheme } from '../../utils/codexUsagePoster'
 import AppIcon from '../shared/AppIcon.vue'
 
-const props = defineProps<{ data: UsagePosterData }>()
+const props = defineProps<{ data: UsagePosterData; hideCost?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLElement | null>(null)
 const { trapFocus } = useDialogFocus(dialog)
 const { clearClipboardTimer } = useClipboard()
 const toast = useToastStore()
 const theme = ref<UsagePosterTheme>(document.documentElement.dataset.base === 'dark' ? 'dark' : 'light')
-const showCost = ref(true)
+const showCost = ref(!props.hideCost)
 const image = shallowRef<Blob | null>(null)
 const preview = ref('')
 const rendering = ref(false)
@@ -117,7 +117,7 @@ async function copyImage() {
               <button v-for="option in [{ key: 'dark', label: '深色' }, { key: 'light', label: '浅色' }] as const" :key="option.key" type="button" :class="{ on: theme === option.key }" :aria-pressed="theme === option.key" :disabled="!!action" @click="theme = option.key">{{ option.label }}</button>
             </div>
           </div>
-          <label class="poster-cost-toggle"><input v-model="showCost" type="checkbox" :disabled="!!action">展示估算金额</label>
+          <label v-if="!hideCost" class="poster-cost-toggle"><input v-model="showCost" type="checkbox" :disabled="!!action">展示估算金额</label>
         </div>
         <div class="poster-preview" :aria-busy="rendering">
           <img v-if="preview && !error" :src="preview" :alt="summary" :width="USAGE_POSTER_SIZE.width" :height="USAGE_POSTER_SIZE.height">

@@ -99,6 +99,22 @@ async fn perform_managed_token_refresh(
                 return Ok(current);
             }
             account = current;
+            if is_refresh_token_reused_error(&err) || is_reauth_required_refresh_error(&err) {
+                // Codex may have rotated the same credentials while the request
+                // was in flight. Check its stores again before marking reauth.
+                let observed_generation = account.token_generation;
+                if let Ok(runtime) = CodexQuotaRuntimeSnapshot::capture().await {
+                    let synced = sync_account_from_preferred_authority_sources(&mut account, &runtime);
+                    if let Err(error) = synced {
+                        logger::log_warn(&format!("Codex 刷新失败后回读凭据失败: {}", error));
+                    }
+                    let latest = load_account(&account.id)
+                        .ok_or_else(|| format!("账号已删除或无法读取: account_id={}", account.id))?;
+                    if latest.token_generation != observed_generation {
+                        return Ok(latest);
+                    }
+                }
+            }
             let user_error = format_refresh_error_for_user(&err);
             crate::modules::codex_auth_diagnostic::log_event(
                 "managed_token_refresh_error",
@@ -185,13 +201,9 @@ async fn refresh_managed_account_locked(
     if account.is_api_key_auth() || account.is_agent_identity_auth() {
         return finish_managed_runtime_account_refresh(account, validate_for_client);
     }
-    let official_runtime_has_account = running_codex_oauth_account_ids()
-        .map(|account_ids| account_ids.contains(&account.id))
-        .unwrap_or(false);
-    let sync_result = if official_runtime_has_account {
-        sync_account_from_live_authority_sources(&mut account)
-    } else {
-        sync_account_from_authority_sources(&mut account)
+    let sync_result = match CodexQuotaRuntimeSnapshot::capture().await {
+        Ok(runtime) => sync_account_from_preferred_authority_sources(&mut account, &runtime),
+        Err(error) => Err(error),
     };
     if let Err(err) = sync_result {
         logger::log_warn(&format!(

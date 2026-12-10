@@ -68,6 +68,8 @@ struct WslProbe {
     daemon_count: usize,
     #[serde(default)]
     cli_count: usize,
+    #[serde(default)]
+    running: Option<bool>,
 }
 fn build_target_from_home(distro: &str, root: &Path, home: &Path) -> Option<WslCodexHomeTarget> {
     let relative = home.strip_prefix(root).ok()?;
@@ -122,7 +124,7 @@ fn run_wsl_assignment_action(
         os::windows::process::CommandExt,
         process::{Command, Stdio},
     };
-    if !matches!(action, "probe" | "stop" | "write-auth") {
+    if !matches!(action, "probe" | "quota-probe" | "stop" | "write-auth") {
         return Err("WSL 操作无效".into());
     }
     // Recheck running distros before each launch; a disappearing target must not
@@ -193,28 +195,52 @@ fn run_wsl_assignment_action(
 }
 fn read_assignment_targets() -> Result<Vec<(WslCodexHomeTarget, WslProbe)>, String> {
     let targets = discover_wsl_codex_homes()?;
-    let mut result = vec![];
-    for chunk in targets.chunks(4) {
-        let rows = std::thread::scope(|scope| {
-            chunk
-                .iter()
-                .map(|target| {
-                    scope.spawn(move || {
-                        let value = run_wsl_assignment_action(target, "probe", None)?;
-                        serde_json::from_value::<WslProbe>(value)
-                            .map(|probe| (target.clone(), probe))
-                            .map_err(|_| "WSL 预览响应无效".to_string())
-                    })
-                })
-                .collect::<Vec<_>>()
-                .into_iter()
-                .map(|thread| thread.join().map_err(|_| "WSL 预览失败".to_string())?)
-                .collect::<Result<Vec<_>, String>>()
-        })?;
-        result.extend(rows);
-    }
-    Ok(result)
+    targets.chunks(4).flat_map(|chunk| probe_wsl_targets(chunk, "probe")).collect()
 }
+
+fn probe_wsl_targets(targets: &[WslCodexHomeTarget], action: &str) -> Vec<Result<(WslCodexHomeTarget, WslProbe), String>> {
+    std::thread::scope(|scope| {
+        targets.iter().map(|target| {
+            scope.spawn(move || {
+                let value = run_wsl_assignment_action(target, action, None)?;
+                serde_json::from_value::<WslProbe>(value)
+                    .map(|probe| (target.clone(), probe))
+                    .map_err(|_| "WSL 预览响应无效".to_string())
+            })
+        })
+        .collect::<Vec<_>>().into_iter()
+        .map(|thread| thread.join().map_err(|_| "WSL 预览失败".to_string())?)
+        .collect()
+    })
+}
+
+fn running_wsl_quota_authorities() -> Vec<(PathBuf, Option<CodexWslIdentity>)> {
+    let targets = match discover_wsl_codex_homes() {
+        Ok(targets) => targets,
+        Err(error) => {
+            logger::log_warn(&format!("无法枚举 WSL Codex 目录: {error}"));
+            return Vec::new();
+        }
+    };
+    targets.chunks(4).flat_map(|chunk| {
+        chunk.iter().zip(probe_wsl_targets(chunk, "quota-probe"))
+    }).filter_map(|(target, result)| {
+        let identity = match result {
+            Ok((_, probe)) if probe.running != Some(true) => return None,
+            Ok((_, probe)) => Some(probe.identity?),
+            Err(error) => {
+                // When this home cannot be probed, defer only an account whose
+                // OAuth credentials can be identified in that exact home.
+                logger::log_warn(&format!("无法探测 WSL · {} 的 Codex 进程: {error}", target.label.distro));
+                None
+            }
+        };
+        let path = PathBuf::from(format!(r"\\wsl.localhost\{}", target.label.distro))
+            .join(target.linux_dir.trim_start_matches('/').replace('/', "\\"));
+        Some((path, identity))
+    }).collect()
+}
+
 fn wsl_identities_match(left: &CodexWslIdentity, right: &CodexWslIdentity) -> bool {
     match (
         left.account_id.as_deref().filter(|s| !s.is_empty()),

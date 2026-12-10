@@ -214,20 +214,32 @@ fn remove_secret_backup(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_secret_string_atomic_internal(path: &Path, content: &str) -> Result<(), String> {
+fn write_secret_string_atomic_internal(
+    path: &Path,
+    content: &str,
+    remove_backup: bool,
+    commit: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<(), String> {
     let parent = path.parent().ok_or("无法定位目标目录")?;
     fs::create_dir_all(parent).map_err(|e| format_io_error("创建目录", parent, &e))?;
-    remove_secret_backup(path)?;
+    if remove_backup {
+        remove_secret_backup(path)?;
+    }
     let temp_path = build_temp_file_path(parent, path, "secret-atomic");
     if let Err(err) = write_secret_temp_file(&temp_path, content) {
         let _ = fs::remove_file(&temp_path);
         return Err(err);
     }
-    if let Err(err) = fs::rename(&temp_path, path) {
+    if let Err(err) = commit(&temp_path, path) {
         let _ = fs::remove_file(&temp_path);
-        return Err(format_io_error("替换私有文件", path, &err));
+        return Err(err);
     }
     Ok(())
+}
+
+fn replace_secret_file(staged: &Path, destination: &Path) -> Result<(), String> {
+    fs::rename(staged, destination)
+        .map_err(|error| format_io_error("替换私有文件", destination, &error))
 }
 
 pub fn write_string_atomic(path: &Path, content: &str) -> Result<(), String> {
@@ -259,7 +271,18 @@ where
 pub fn write_secret_string_atomic(path: &Path, content: &str) -> Result<(), String> {
     let lock = path_write_lock(path)?;
     let _guard = lock.lock().map_err(|_| "文件写入锁已损坏".to_string())?;
-    write_secret_string_atomic_internal(path, content)
+    write_secret_string_atomic_internal(path, content, true, replace_secret_file)
+}
+
+/// Write a user-selected export with private file permissions and without touching siblings.
+pub fn write_secret_export_atomic(
+    path: &Path,
+    content: &str,
+    commit: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let lock = path_write_lock(path)?;
+    let _guard = lock.lock().map_err(|_| "文件写入锁已损坏".to_string())?;
+    write_secret_string_atomic_internal(path, content, false, commit)
 }
 
 pub fn write_secret_string_atomic_if_changed(path: &Path, content: &str) -> Result<bool, String> {
@@ -272,7 +295,7 @@ pub fn write_secret_string_atomic_if_changed(path: &Path, content: &str) -> Resu
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format_io_error("读取私有文件", path, &error)),
     }
-    write_secret_string_atomic_internal(path, content)?;
+    write_secret_string_atomic_internal(path, content, true, replace_secret_file)?;
     Ok(true)
 }
 
@@ -316,7 +339,7 @@ pub(crate) fn replace_secret_string_if_matches(
     };
     if current.as_deref() != expected { return Ok(false); }
     match replacement {
-        Some(content) => write_secret_string_atomic_internal(path, content)?,
+        Some(content) => write_secret_string_atomic_internal(path, content, true, replace_secret_file)?,
         None => match fs::remove_file(path) {
             Ok(()) => {},
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
@@ -431,6 +454,22 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn secret_export_preserves_sibling_backup() {
+        let dir = make_temp_dir("secret-export");
+        let path = dir.join("accounts.json");
+        let backup = dir.join("accounts.json.bak");
+        fs::write(&backup, "user backup").unwrap();
+        let result = super::write_secret_export_atomic(&path, "cancelled", |_, _| Err("locked".into()));
+        assert_eq!(result.unwrap_err(), "locked");
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        super::write_secret_export_atomic(&path, "export", super::replace_secret_file).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "export");
+        assert_eq!(fs::read_to_string(backup).unwrap(), "user backup");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn make_temp_dir(prefix: &str) -> std::path::PathBuf {
         let unique = SystemTime::now()

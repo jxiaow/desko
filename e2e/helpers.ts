@@ -114,6 +114,7 @@ const SETTINGS_TAB = {
   files: '文件快捷',
   fileshare: '局域网传输',
   codex: 'Codex',
+  hud: '桌面额度挂件',
   appearance: '外观',
   backup: '备份与恢复',
   security: '安全',

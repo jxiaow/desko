@@ -71,7 +71,7 @@ impl SessionDisplayContext {
         ];
         for candidate in candidates.into_iter().flatten() {
             let trimmed = candidate.trim();
-            if !trimmed.is_empty() {
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(session_id) {
                 return Some(trimmed.to_string());
             }
         }
@@ -332,7 +332,7 @@ fn path_matches_project_root(normalized_cwd: &str, normalized_root: &str) -> boo
 }
 
 /// 与客户端一致：压缩空白，超过 60 字符时截断并追加省略号。
-fn truncate_client_title(value: &str) -> Option<String> {
+pub(super) fn truncate_client_title(value: &str) -> Option<String> {
     let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;

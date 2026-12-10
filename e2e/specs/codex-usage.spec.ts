@@ -568,3 +568,63 @@ for (const width of [800, 1235]) {
     await chart.screenshot({ path: `.tmp/codex-total-detail/month-${width}.png` })
   })
 }
+
+test('用量按环境联动目录并切换汇总、时间范围和模型会话', async ({ page }) => {
+  await bootUnlocked(page, {
+    settings: { codex_enabled: 'true', codex_quota_auto_refresh_minutes: '0' },
+    codex: {
+      sessions: [
+        { sessionId: 'native-today', title: '本机任务', cwd: 'C:\\demo', daysAgo: 0, input: 100, output: 20, model: 'gpt-5.4' },
+        { sessionId: 'wsl-today', title: 'WSL 任务', cwd: '/home/demo', wsl: true, daysAgo: 0, input: 200, output: 30, model: 'gpt-5.4' },
+        { sessionId: 'wsl-yesterday', title: 'WSL 历史', cwd: '/home/demo', wsl: true, daysAgo: 1, input: 300, output: 40, model: 'gpt-5.4' },
+        { sessionId: 'wsl-tools', title: 'WSL 工具', cwd: '/home/tools', wsl: true, daysAgo: 1, input: 50, output: 10, model: 'gpt-5.4-mini' },
+      ],
+    },
+  }, '/codex')
+  await page.getByRole('button', { name: '用量', exact: true }).click()
+  const environment = page.getByRole('button', { name: '用量环境' })
+  const directory = page.getByRole('button', { name: '用量目录' })
+  const environmentBox = (await environment.boundingBox())!
+  const directoryBox = (await directory.boundingBox())!
+  expect(directoryBox).toMatchObject({ x: environmentBox.x, width: environmentBox.width })
+  expect(directoryBox.y).toBeGreaterThanOrEqual(environmentBox.y + environmentBox.height)
+  await page.screenshot({ path: test.info().outputPath('codex-usage-filter-column.png'), animations: 'disabled' })
+  const total = page.locator('.usg-num')
+  await expect(total).toHaveText('350')
+  await expect(directory).toBeDisabled()
+  await environment.press('ArrowDown')
+  const allEnvironments = page.getByRole('menuitemradio', { checked: true })
+  await expect(allEnvironments).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitemradio', { name: '本机', exact: true })).toBeFocused()
+  await page.screenshot({ path: test.info().outputPath('codex-usage-menu.png'), animations: 'disabled' })
+  await page.keyboard.press('Enter')
+  await expect(environment).toBeFocused()
+  await directory.click()
+  await expect(page.getByRole('menuitemradio')).toHaveText(['全部目录', 'C:\\demo'])
+  await page.getByRole('menuitemradio', { name: 'C:\\demo', exact: true }).click()
+  await expect(total).toHaveText('120')
+  await environment.click()
+  await page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', exact: true }).click()
+  await expect(directory).toHaveText('全部目录')
+  await expect(total).toHaveText('230')
+  await directory.click()
+  await expect(page.getByRole('menuitemradio')).toHaveText(['全部目录', '/home/demo', '/home/tools'])
+  await page.getByRole('menuitemradio', { name: '/home/tools', exact: true }).click()
+  await expect(total).toHaveText('0')
+  await page.getByRole('button', { name: '近 7 天', exact: true }).click()
+  await expect(environment).toHaveText('WSL · Ubuntu')
+  await expect(directory).toHaveText('/home/tools')
+  await expect(total).toHaveText('60')
+  await directory.click()
+  await page.getByRole('menuitemradio', { name: '/home/demo', exact: true }).click()
+  await expect(total).toHaveText('570')
+  await expect(page.locator('[data-model="gpt-5.4-mini"]')).toHaveCount(0)
+  await page.getByRole('button', { name: '分享', exact: true }).click()
+  const share = page.getByRole('dialog', { name: '分享' })
+  await expect(share.locator('#usage-share-summary')).toContainText('WSL · Ubuntu · demo')
+  await share.getByRole('button', { name: '关闭' }).click()
+  await page.locator('[data-model="gpt-5.4"]').click()
+  await expect(page.locator('.usg-ms-row')).toHaveCount(2)
+  await expect(page.locator('[data-session="native-today"]')).toHaveCount(0)
+})

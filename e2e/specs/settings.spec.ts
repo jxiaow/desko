@@ -36,7 +36,7 @@ test.describe('Settings 设置', () => {
       settings: Object.fromEntries(['notes', 'entries', 'files', 'mfa', 'fileshare', 'tunnel', 'bypass', 'codex'].map(id => [`${id}_enabled`, 'true'])),
     })
     const dialog = await openSettings(page)
-    await expect(dialog.locator('.settings-nav .nav-tab')).toHaveCount(11)
+    await expect(dialog.locator('.settings-nav .nav-tab')).toHaveCount(13)
     const scroll = dialog.locator('.settings-nav')
     expect(await scroll.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
     await expect(dialog).toHaveCSS('width', '752px')
@@ -72,7 +72,7 @@ test.describe('Settings 设置', () => {
     expect(await e2e.count(page, 'get_setting')).toBeGreaterThanOrEqual(2)
   })
 
-  test('设置行组：面板分割线、26px 按钮与动作状态', async ({ page }) => {
+  test('设置行组：面板分割线、28px 按钮与动作状态', async ({ page }) => {
     await bootUnlocked(page, { settings: { ...SEED.settings, theme: 'paper' } })
     const dialog = await openSettings(page)
     await settingsTab(dialog, 'backup')
@@ -80,9 +80,9 @@ test.describe('Settings 设置', () => {
 
     const row = pane.locator('.setting-item', { hasText: '数据库路径' })
     await expect(row).toHaveCSS('border-bottom-width', '1px')
-    await expect(row).toHaveCSS('min-height', '46px')
-    await expect(row.getByRole('button')).toHaveCSS('height', '26px')
-    await expect(pane.locator('.setting-item', { hasText: '云端保留份数' }).locator('.number-input')).toHaveCSS('height', '26px')
+    await expect(row).toHaveCSS('min-height', '48px')
+    await expect(row.getByRole('button')).toHaveCSS('height', '28px')
+    await expect(pane.locator('.setting-item', { hasText: '云端保留份数' }).locator('.number-input')).toHaveCSS('height', '28px')
 
     // 路径走等宽体，并且能一键复制
     expect(await pane.locator('.db-path').evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Consolas')
@@ -102,12 +102,12 @@ test.describe('Settings 设置', () => {
 
     const backup = pane.locator('.setting-item', { hasText: '立即备份' }).locator('button.action-btn.primary')
     await expect(backup).toHaveCSS('background-color', /rgba\(15, 23, 42, 0\.04[35]\)/)
-    await expect(backup).toHaveCSS('color', 'rgb(88, 97, 116)')
+    await expect(backup).toBeDisabled()
     await expect(backup).toHaveCSS('opacity', '0.45')
     // 补齐备份密码 → schedulable，这一档才显示主按钮底色
     await setBackupPwd(page, pane)
-    await expect(backup).toHaveCSS('background-color', 'rgb(20, 22, 27)')
-    await expect(backup).toHaveCSS('color', 'rgb(255, 255, 255)')
+    await expect(backup).toBeEnabled()
+    await expect(backup).toHaveCSS('opacity', '1')
   })
 
   test('终端偏好：文件快捷页可选，改动落盘', async ({ page }) => {
@@ -125,7 +125,7 @@ test.describe('Settings 设置', () => {
   test('模块配置页签始终可见，模块开关决定配置是否可用', async ({ page }) => {
     await bootUnlocked(page, SEED)
     const dialog = await openSettings(page, 'fileshare')
-    await expect(dialog.locator('.settings-nav .nav-tab')).toHaveCount(11)
+    await expect(dialog.locator('.settings-nav .nav-tab')).toHaveCount(13)
     await expect(visiblePane(dialog)).toContainText('请先在功能模块页开启局域网传输')
 
     await settingsTab(dialog, 'modules')
@@ -249,6 +249,49 @@ test.describe('Settings 设置', () => {
     await expect(page.locator('.unlock-input')).toBeVisible()
     await expectToast(page, '已自动锁定')
     expect((await e2e.snapshot(page)).unlocked).toBe(false)
+  })
+
+  test('开启闲置锁定后免输密码，继续使用后仍可手动锁定', async ({ page }) => {
+    await page.clock.install()
+    const auth = await bootUnlocked(page, { settings: { auto_lock_timeout: '1' } })
+    const dialog = await openSettings(page, 'security')
+    const passwordless = dialog.getByRole('switch', { name: '闲置锁定后免输密码' })
+    await expect(passwordless).not.toBeChecked()
+    await expect(passwordless).toBeEnabled()
+    await dialog.locator('.setting-item', { hasText: '闲置锁定后免输密码' }).locator('label.switch').click()
+    await expect.poll(async () => (await e2e.snapshot(page)).settings.idle_lock_passwordless).toBe('true')
+
+    // 活动会重新计时，锁定时收起设置与工作区。
+    await page.clock.fastForward(35_000)
+    await page.keyboard.press('ArrowDown')
+    await page.clock.fastForward(35_000)
+    await auth.expectUnlocked()
+    await page.clock.fastForward(35_000)
+    const resume = page.getByRole('button', { name: '继续使用', exact: true })
+    await expect(resume).toBeVisible()
+    await expect(dialog).toHaveCount(0)
+    await expect(auth.unlockInput).toHaveCount(0)
+    expect((await e2e.snapshot(page)).unlocked).toBe(false)
+
+    const unlockCalls = await e2e.count(page, 'unlock')
+    await resume.click()
+    await auth.expectUnlocked()
+    expect(await e2e.count(page, 'unlock')).toBe(unlockCalls)
+    expect(await e2e.count(page, 'resume_idle_lock')).toBe(1)
+    await page.clock.fastForward(35_000)
+    await auth.expectUnlocked()
+
+    await auth.lock()
+    await auth.expectUnlockPage()
+    await expect(resume).toHaveCount(0)
+    await auth.unlock(E2E_PASSWORD)
+    await auth.expectUnlocked()
+
+    await page.clock.fastForward(65_000)
+    await expect(resume).toBeVisible()
+    await e2e.emitEvent(page, 'tray-lock')
+    await auth.expectUnlockPage()
+    await expect(resume).toHaveCount(0)
   })
 
   test('切换关闭窗口时锁定', async ({ page }) => {

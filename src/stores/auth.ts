@@ -41,6 +41,14 @@ export const useAuthStore = defineStore('auth', () => {
     appState.value = 'unlocked'
   }
 
+  const resumeIdleLock = async (onUnlock: () => void) => {
+    if (appState.value !== 'idle-locked') return
+    const resumed = await api.resumeIdleLock()
+    if (appState.value !== 'idle-locked') return
+    if (resumed) onUnlock()
+    appState.value = resumed ? 'unlocked' : 'locked'
+  }
+
   const lock = async () => {
     await api.lock()
     appState.value = 'locked'
@@ -52,6 +60,7 @@ export const useAuthStore = defineStore('auth', () => {
     checkInitialized,
     setupMasterPassword,
     unlock,
+    resumeIdleLock,
     lock,
   }
 })

@@ -1,7 +1,8 @@
-import { ref, watch, type WatchStopHandle } from 'vue'
+import { computed, ref, shallowRef, watch, type WatchStopHandle } from 'vue'
 import { emitTo, type UnlistenFn } from '@tauri-apps/api/event'
 import { errText } from './api/backup'
 import { settingsApi } from './api/settings'
+import { agyAction, agyAccountsRevision, agyQuotaSettings, agyQuotaWindows, agyTarget, loadAgyQuotaSettings, type AgyAccount, type AgyInventory, type AgyStatus, type AgyTodayUsage } from './api/antigravity'
 import { listen } from './events'
 import { requestOpenSettingsTab } from './fileshareSettings'
 import { invoke } from './transport'
@@ -25,10 +26,13 @@ import {
 import {
   DEFAULT_HUD_SKIN,
   buildCodexHudSnapshot,
+  compareHudReadings,
   isHudSkin,
   type CodexHudEventPayload,
   type CodexHudSkin,
   type CodexHudState,
+  type HudDisplayMode,
+  type HudSource,
 } from '../utils/codexHud'
 import type { CodexQuotaAccount } from '../utils/codexQuota'
 import { localDayKey } from '../utils/codexUsage'
@@ -41,29 +45,47 @@ const KEY_HUD_ENABLED = 'codex_hud_enabled'
 const KEY_HUD_SKIN = 'codex_hud_skin'
 const KEY_HUD_AMBIENT = 'codex_hud_ambient'
 const KEY_HUD_PINNED = 'codex_hud_pinned'
+const KEY_HUD_SOURCE = 'hud_source'
 const HUD_LABEL = 'codex-hud'
 
 export const hudEnabled = ref(true)
 export const hudSkin = ref<CodexHudSkin>(DEFAULT_HUD_SKIN)
 export const hudAmbient = ref(true)
 export const hudPinned = ref(false)
+export const hudSource = ref<HudDisplayMode>('codex')
+export const activeHudSource = computed<HudDisplayMode | null>(() => {
+  const selection = hudSource.value
+  if (selection === 'both' ? moduleFlags.codex && moduleFlags.antigravity : moduleFlags[selection]) return selection
+  return moduleFlags.codex ? 'codex' : moduleFlags.antigravity ? 'antigravity' : null
+})
+const showsCodex = () => activeHudSource.value === 'codex' || activeHudSource.value === 'both'
+const showsAgy = () => activeHudSource.value === 'antigravity' || activeHudSource.value === 'both'
 
 /** 落盘写入推进版本：慢一步的读回不得盖掉用户刚点的开关 */
 let hudRevision = 0
 
 export async function loadHudSettings(): Promise<void> {
   const revision = hudRevision
-  const [enabled, skin, ambient, pinned] = await Promise.all([
+  const [enabled, skin, ambient, pinned, source] = await Promise.all([
     settingsApi.getSetting(KEY_HUD_ENABLED).catch(() => null),
     settingsApi.getSetting(KEY_HUD_SKIN).catch(() => null),
     settingsApi.getSetting(KEY_HUD_AMBIENT).catch(() => null),
     settingsApi.getSetting(KEY_HUD_PINNED).catch(() => null),
+    settingsApi.getSetting(KEY_HUD_SOURCE).catch(() => null),
   ])
   if (revision !== hudRevision) return
   if (enabled !== null) hudEnabled.value = enabled !== 'false'
   if (skin !== null) hudSkin.value = isHudSkin(skin) ? skin : DEFAULT_HUD_SKIN
   if (ambient !== null) hudAmbient.value = ambient !== 'false'
   if (pinned !== null) hudPinned.value = pinned === 'true'
+  if (source !== null) hudSource.value = source === 'antigravity' || source === 'both' ? source : 'codex'
+}
+
+export async function saveHudSource(source: HudDisplayMode): Promise<void> {
+  if (source === hudSource.value) return
+  hudRevision++
+  await settingsApi.setSetting(KEY_HUD_SOURCE, source)
+  hudSource.value = source
 }
 
 export async function saveHudPinned(pinned: boolean): Promise<void> {
@@ -137,17 +159,27 @@ export function buildCodexHudState(): CodexHudState {
 
 interface LockedHudPayload {
   account: CodexQuotaAccount | null
-  today: { tokens: number; costUsd: number | null } | null
+  agyQuota: { hourly: number | null; weekly: number | null; model: number | null } | null
+  today: CodexHudState['today']
+  quotaFailed: boolean
+  usageFailed: boolean
+}
+
+interface LockedHudReading {
+  state?: CodexHudState
+  todayDay?: string
+  quotaRequestedAt?: number
+  quotaBusy?: boolean
+  usageBusy?: boolean
 }
 
 let active = false
 let bridgeReady: Promise<void> | null = null
 let dataActive = false
-let lockedSnapshot: CodexHudState | null = null
-let lockedTodayDay = ''
+let lockedAgyDistro: string | undefined
+const lockedReadings = new Map<HudSource, LockedHudReading>()
 let lockedTimer: ReturnType<typeof setInterval> | null = null
-let lockedTask: Promise<void> | null = null
-let lockedStarting = false
+let lockedStarting: Promise<void> | null = null
 /** 解锁、隐藏时递增，晚到的锁定刷新结果不得盖到新快照上。 */
 let lockedEpoch = 0
 let hudWanted = false
@@ -157,25 +189,160 @@ let usageTimer: ReturnType<typeof setInterval> | null = null
 let unlisten: UnlistenFn[] = []
 let stopWantWatch: WatchStopHandle | null = null
 let stopStateWatch: WatchStopHandle | null = null
-let hudOpenHandler: (() => void) | null = null
+let hudOpenHandler: ((source: HudSource) => void) | null = null
 let windowSync: Promise<void> = Promise.resolve()
 
-export function setCodexHudOpenHandler(handler: (() => void) | null): void {
+const agySnapshot = shallowRef<{ account?: AgyAccount; distro?: string; today: CodexHudState['today']; stale: boolean; usageStale?: boolean; quotaFailedAt?: number }>({
+  today: null, stale: false,
+})
+let agyTask: Promise<void> | null = null
+let agyEpoch = 0
+let agyTimer: ReturnType<typeof setInterval> | null = null
+let agyLastQuotaAttempt = 0
+let agyTodayDay = ''
+const agyTodaySources = new Map<string, number>()
+
+function buildAgyHudState(): CodexHudState {
+  const snapshot = dataActive ? agySnapshot.value : null
+  const account = snapshot?.account
+  const windows = agyQuotaWindows(account).map(bucket => ({
+    label: bucket.id === '5h' ? '5h' : 'w',
+    percentage: Math.round(bucket.remaining * 100),
+  }))
+  const model = account?.quota?.groups.flatMap(group => group.buckets)
+    .filter(bucket => !bucket.window)
+    .reduce<number | null>((min, bucket) => min === null ? bucket.remaining : Math.min(min, bucket.remaining), null)
+  if (!windows.length && model != null) windows.push({ label: '模型', percentage: Math.round(model * 100) })
+  return {
+    source: 'antigravity', skin: hudSkin.value, theme: hudTheme(),
+    primary: windows[0] ?? null, secondary: windows[1] ?? null,
+    placeholder: windows.length ? null : account ? '暂无额度' : '暂无当前账号',
+    severe: windows.some(window => window.percentage <= agyQuotaSettings.threshold),
+    stale: !!(snapshot?.stale || snapshot?.usageStale || snapshot?.quotaFailedAt !== undefined),
+    placeholderAlert: !!(snapshot?.stale || snapshot?.usageStale) && !windows.length,
+    today: snapshot?.today ?? null, updatedAt: account?.quota ? Math.floor(account.quota.updatedAt / 1000) : null,
+  }
+}
+
+function buildHudState(): CodexHudState {
+  const agy = () => dataActive ? buildAgyHudState() : buildLockedHudState('antigravity')
+  if (activeHudSource.value === 'antigravity') return agy()
+  const codex = dataActive ? buildCodexHudState() : buildLockedHudState('codex')
+  return activeHudSource.value === 'both' ? compareHudReadings(codex, agy()) : codex
+}
+
+function stopAgyRefresh() {
+  agyEpoch++
+  if (agyTimer) clearInterval(agyTimer)
+  agyTimer = null
+  agyTask = null
+  agyLastQuotaAttempt = 0
+  agyTodayDay = ''
+  agyTodaySources.clear()
+  agySnapshot.value = { today: null, stale: false }
+}
+
+function canReadAgyHud() {
+  return active && hudWanted && dataActive && showsAgy()
+}
+
+async function refreshAgyHud(includeUsage = true): Promise<void> {
+  if (!canReadAgyHud()) return
+  if (agyTask) return agyTask
+  const epoch = agyEpoch
+  const current = () => epoch === agyEpoch && canReadAgyHud()
+  const task = (async () => {
+    const day = localDayKey(new Date())
+    if (agyTodayDay !== day) {
+      agyTodayDay = day
+      agyTodaySources.clear()
+      agySnapshot.value = { ...agySnapshot.value, today: null, usageStale: false }
+    }
+    const today = includeUsage
+      ? agyAction<AgyTodayUsage>('todayUsage').catch(() => undefined)
+      : Promise.resolve(undefined)
+    try {
+      const inventory = await agyAction<AgyInventory>('list', { background: true })
+      if (!current()) return
+      const previous = agySnapshot.value
+      let account: AgyAccount | undefined
+      let accountDistro: string | undefined
+      let stale = Boolean(inventory.targets.wslError)
+      let statusConfirmed = false
+      for (const distro of ['', ...inventory.targets.distros]) {
+        const status = await agyAction<AgyStatus>('status', { target: agyTarget(distro), background: true }).catch(() => null)
+        if (!current()) return
+        if (!status) {
+          stale = true
+          if (previous.distro === distro) {
+            account = inventory.accounts.find(row => !row.deleted && row.id === previous.account?.id)
+          }
+        } else {
+          account = inventory.accounts.find(row => !row.deleted && row.email === status.email)
+          statusConfirmed = Boolean(account)
+        }
+        if (account) {
+          accountDistro = distro
+          break
+        }
+      }
+      if (!account && inventory.targets.wslError && previous.distro) {
+        account = inventory.accounts.find(row => !row.deleted && row.id === previous.account?.id)
+        if (account) accountDistro = previous.distro
+      }
+      const quotaFailedAt = account && account.id === previous.account?.id
+        && (account.quota?.updatedAt ?? 0) <= (previous.quotaFailedAt ?? -1)
+        ? previous.quotaFailedAt : undefined
+      agySnapshot.value = { ...previous, account, distro: accountDistro, stale, quotaFailedAt }
+      void pushState()
+      const minutes = agyQuotaSettings.interval
+      const now = Date.now()
+      const lastQuota = Math.max(account?.quota?.updatedAt ?? 0, agyLastQuotaAttempt)
+      if (includeUsage && account && statusConfirmed && minutes > 0 && now - lastQuota >= minutes * 60_000) {
+        const id = account.id
+        agyLastQuotaAttempt = now
+        try {
+          const accounts = await agyAction<AgyAccount[]>('quota', { id, target: agyTarget(accountDistro) })
+          if (current()) agySnapshot.value = { ...agySnapshot.value, account: accounts.find(row => row.id === id && !row.deleted), quotaFailedAt: undefined }
+        } catch {
+          if (current()) agySnapshot.value = { ...agySnapshot.value, quotaFailedAt: now }
+        }
+      }
+    } catch {
+      if (current()) agySnapshot.value = { ...agySnapshot.value, stale: true }
+    } finally {
+      const usage = await today
+      if (current()) {
+        if (includeUsage && day === localDayKey(new Date())) {
+          if (usage) {
+            for (const [source, tokens] of Object.entries(usage.sources)) agyTodaySources.set(source, tokens)
+          }
+          const tokens = [...agyTodaySources.values()].reduce((sum, value) => sum + value, 0)
+          agySnapshot.value = {
+            ...agySnapshot.value,
+            today: agyTodaySources.size ? { tokens, costUsd: null } : null,
+            usageStale: !usage || usage.discoveryFailed || usage.failedSources.length > 0,
+          }
+        }
+        await pushState()
+      }
+    }
+  })()
+  agyTask = task
+  try { await task } finally { if (agyTask === task) agyTask = null }
+}
+
+export function setCodexHudOpenHandler(handler: ((source: HudSource) => void) | null): void {
   hudOpenHandler = handler
 }
 
 async function pushState(reveal = false): Promise<void> {
   if (!active || !hudWanted) return
   if (!hudReady) return
+  const state = buildHudState()
   try {
     await emitTo(HUD_LABEL, 'codex-hud:state', {
-      state: dataActive ? buildCodexHudState() : {
-        ...(lockedSnapshot ?? buildCodexHudState()),
-        placeholder: lockedSnapshot?.placeholder ?? '应用已锁定',
-        locked: true,
-        skin: hudSkin.value,
-        theme: hudTheme(),
-      },
+      state: dataActive ? state : { ...state, locked: true, skin: hudSkin.value, theme: hudTheme() },
       reveal,
       ambient: hudAmbient.value,
       pinned: hudPinned.value,
@@ -185,70 +352,116 @@ async function pushState(reveal = false): Promise<void> {
   }
 }
 
-/** 跨过零点先扔掉昨天的今日用量：新数字没回来之前宁可不显示。 */
-function rollLockedToday(): void {
-  const day = localDayKey(new Date())
-  if (lockedTodayDay === day) return
-  lockedTodayDay = day
-  if (lockedSnapshot) lockedSnapshot = { ...lockedSnapshot, today: null }
+function lockedQuotaMinutes(source: HudSource) {
+  return source === 'codex' ? quotaRefreshMinutes.value : agyQuotaSettings.interval
 }
 
-async function refreshLockedData(): Promise<void> {
-  if (lockedTask || dataActive) return
-  if (!active || !hudWanted || !hudReady) return
+function buildLockedHudState(source: HudSource): CodexHudState {
+  const reading = lockedReadings.get(source)
+  const state = reading?.state ?? {
+    ...buildCodexHudSnapshot({ account: null, skin: hudSkin.value, theme: hudTheme(), today: null }),
+    source,
+    placeholder: lockedQuotaMinutes(source) > 0 ? '正在读取额度…' : '额度自动刷新已关闭',
+  }
+  return reading?.todayDay === localDayKey(new Date()) ? state : { ...state, today: null }
+}
+
+function buildLockedAgyQuota(quota: LockedHudPayload['agyQuota']): CodexHudState {
+  const state = buildLockedHudState('antigravity')
+  const windows = [
+    { label: '5h', fraction: quota?.hourly },
+    { label: 'w', fraction: quota?.weekly },
+  ].flatMap(({ label, fraction }) => fraction == null ? [] : [{ label, percentage: Math.round(fraction * 100) }])
+  if (!windows.length && quota?.model != null) {
+    windows.push({ label: '模型', percentage: Math.round(quota.model * 100) })
+  }
+  return {
+    ...state,
+    primary: windows[0] ?? null,
+    secondary: windows[1] ?? null,
+    severe: windows.some(window => window.percentage <= agyQuotaSettings.threshold),
+    placeholder: windows.length ? null : '暂无实时额度',
+    placeholderAlert: false,
+  }
+}
+
+async function refreshLockedReading(source: HudSource, reading: LockedHudReading, refreshQuota: boolean): Promise<void> {
   const epoch = lockedEpoch
-  const task = (async () => {
-    rollLockedToday()
-    try {
-      const payload = await invoke<LockedHudPayload>('desko_hud_refresh_locked')
-      if (epoch !== lockedEpoch || dataActive || !active) return
-      lockedSnapshot = buildCodexHudSnapshot({
-        account: payload.account,
-        skin: hudSkin.value,
-        theme: hudTheme(),
-        today: payload.today ?? lockedSnapshot?.today ?? null,
-      })
-      if (payload.today) lockedTodayDay = localDayKey(new Date())
-      await pushState()
-    } catch {
-      // 一次网络失败保留上一份快照；额度错误已经落在 quota_error 里。
-      if (epoch === lockedEpoch && !dataActive) await pushState()
-    }
-  })()
-  lockedTask = task
+  const day = localDayKey(new Date())
+  const busy = refreshQuota ? 'quotaBusy' : 'usageBusy'
+  reading[busy] = true
+  let result: LockedHudPayload
   try {
-    await task
+    const agyDistro = source === 'antigravity' && refreshQuota ? lockedAgyDistro : undefined
+    result = await invoke<LockedHudPayload>('desko_hud_refresh_locked', { source, refreshQuota, ...(agyDistro !== undefined ? { agyDistro } : {}) })
+    if (!result) throw new Error('挂件未收到刷新结果')
+  } catch {
+    result = { account: null, agyQuota: null, today: null, quotaFailed: refreshQuota, usageFailed: !refreshQuota }
   } finally {
-    if (lockedTask === task) lockedTask = null
+    reading[busy] = false
+  }
+  if (epoch !== lockedEpoch || !active || dataActive || !(source === 'codex' ? showsCodex() : showsAgy())) return
+  const previous = buildLockedHudState(source)
+  if (refreshQuota) {
+    const state = source === 'codex' ? buildCodexHudSnapshot({
+      account: result.account, skin: hudSkin.value, theme: hudTheme(), today: previous.today,
+    }) : buildLockedAgyQuota(result.agyQuota)
+    if (!state.primary) state.placeholder = result.quotaFailed ? '额度刷新失败' : '暂无实时额度'
+    reading.state = { ...state, source, stale: previous.stale, placeholderAlert: result.quotaFailed }
+  } else {
+    reading.todayDay = day
+    reading.state = { ...previous, today: result.today, stale: !!result.usageFailed }
+  }
+  await pushState()
+}
+
+function refreshLockedSource(source: HudSource): void {
+  const reading = lockedReadings.get(source) ?? {}
+  lockedReadings.set(source, reading)
+  if (!reading.usageBusy) void refreshLockedReading(source, reading, false)
+  const now = Date.now()
+  const minutes = lockedQuotaMinutes(source)
+  if (!reading.quotaBusy && minutes > 0
+    && (reading.quotaRequestedAt === undefined || now - reading.quotaRequestedAt >= minutes * 60_000)) {
+    reading.quotaRequestedAt = now
+    void refreshLockedReading(source, reading, true)
   }
 }
 
-/** 锁定态只轮询当前账号额度与本机今日用量；节奏沿用配额自动刷新设置，0=不联网。 */
+function refreshLockedData(): void {
+  if (!active || !hudWanted || !hudReady || dataActive) return
+  if ([...lockedReadings.values()].some(reading => reading.state?.today
+    && reading.todayDay !== localDayKey(new Date()))) void pushState()
+  if (showsCodex()) void refreshLockedSource('codex')
+  if (showsAgy()) void refreshLockedSource('antigravity')
+}
+
+/** 本地用量继续轮询，联网额度沿用各来源自动刷新间隔。 */
 async function startLockedRefresh(): Promise<void> {
-  if (lockedStarting || lockedTimer) return
-  if (!active || !hudWanted || !hudReady || dataActive || !isTauriRuntime()) return
-  lockedStarting = true
-  try {
-    await loadQuotaSettings()
-  } finally {
-    lockedStarting = false
-  }
-  if (!active || !hudWanted || !hudReady || dataActive || lockedTimer) return
-  const minutes = quotaRefreshMinutes.value
-  if (minutes <= 0) return
-  void refreshLockedData()
-  lockedTimer = setInterval(() => { void refreshLockedData() }, minutes * 60_000)
+  if (lockedStarting || lockedTimer || !active || !hudWanted || !hudReady || dataActive || !isTauriRuntime()) return
+  const epoch = lockedEpoch
+  const starting = Promise.all([
+    showsCodex() ? loadQuotaSettings() : undefined,
+    showsAgy() ? loadAgyQuotaSettings() : undefined,
+  ]).then(() => {})
+  lockedStarting = starting
+  await starting.catch(() => {})
+  if (lockedStarting === starting) lockedStarting = null
+  if (epoch !== lockedEpoch || !active || !hudWanted || !hudReady || dataActive) return
+  refreshLockedData()
+  lockedTimer = setInterval(refreshLockedData, USAGE_REFRESH_MS)
 }
 
 function stopLockedRefresh(): void {
   lockedEpoch++
   if (lockedTimer) clearInterval(lockedTimer)
   lockedTimer = null
-  lockedTask = null
+  lockedStarting = null
+  lockedReadings.clear()
 }
 
 async function refreshHudUsage(): Promise<void> {
-  if (!active || !hudWanted || !dataActive) return
+  if (!active || !hudWanted || !dataActive || !showsCodex()) return
   await loadTodayUsage()
   await pushState()
 }
@@ -260,26 +473,39 @@ function stopUsageRefresh(): void {
 
 function refreshOnResume(): void {
   if (!active || !hudWanted || document.visibilityState === 'hidden') return
-  if (dataActive) {
-    void refreshAccounts({ silent: true })
-    void refreshHudUsage()
-    void refreshQuotasOnEnter()
-  } else if (quotaRefreshMinutes.value > 0) {
-    void refreshLockedData()
+  if (!dataActive) {
+    refreshLockedData()
+    return
   }
+  if (showsAgy()) void refreshAgyHud()
+  if (!showsCodex()) return
+  void refreshAccounts({ silent: true })
+  void refreshHudUsage()
+  void refreshQuotasOnEnter()
 }
 
-async function ensureHudData(): Promise<void> {
-  if (!dataActive) return
+async function ensureAgyHudData(): Promise<void> {
+  await loadAgyQuotaSettings().catch(() => {})
+  if (!canReadAgyHud()) return
+  if (!agyTimer) agyTimer = setInterval(() => { void refreshAgyHud() }, USAGE_REFRESH_MS)
+  void refreshAgyHud()
+}
+
+async function ensureCodexHudData(): Promise<void> {
   await loadQuotaSettings()
-  if (!active || !hudWanted || !dataActive) return
+  if (!active || !hudWanted || !dataActive || !showsCodex()) return
   if (!loaded.value) await refreshAccounts()
-  if (!active || !hudWanted || !dataActive) return
+  if (!active || !hudWanted || !dataActive || !showsCodex()) return
   acquireQuotaTicker('codex-hud')
   // 主窗口收进托盘时挂件仍可见，本地用量不随主窗口可见性或联网开关停更。
   if (!usageTimer) usageTimer = setInterval(() => { void refreshHudUsage() }, USAGE_REFRESH_MS)
   void refreshQuotasOnEnter().then(() => pushState())
   void refreshHudUsage()
+}
+
+async function ensureHudData(): Promise<void> {
+  if (!dataActive) return
+  await Promise.all([showsCodex() && ensureCodexHudData(), showsAgy() && ensureAgyHudData()])
 }
 
 async function showHud(): Promise<void> {
@@ -291,11 +517,12 @@ async function showHud(): Promise<void> {
   } catch (e) {
     hudWanted = false
     stopUsageRefresh()
+    stopAgyRefresh()
     releaseQuotaTicker('codex-hud')
     useToastStore().showToast(`桌面挂件窗口创建失败：${errText(e)}`, 'error')
     return
   }
-  if (!active || !hudEnabled.value || !moduleFlags.codex) {
+  if (!active || !hudEnabled.value || !activeHudSource.value) {
     await hideHud(true)
     return
   }
@@ -310,6 +537,7 @@ async function showHud(): Promise<void> {
 async function hideHud(force = false): Promise<void> {
   stopLockedRefresh()
   stopUsageRefresh()
+  stopAgyRefresh()
   releaseQuotaTicker('codex-hud')
   if (!hudWanted && !force) return
   hudWanted = false
@@ -327,7 +555,7 @@ function syncHudWindow(): Promise<void> {
   // previous toggle must not remove the window just enabled by the next one.
   const task = windowSync.catch(() => {}).then(async () => {
     if (!active) return
-    const want = hudEnabled.value && moduleFlags.codex && isTauriRuntime()
+    const want = hudEnabled.value && activeHudSource.value && isTauriRuntime()
     if (!want) await hideHud(true)
     else if (!hudWanted) await showHud()
   })
@@ -343,14 +571,12 @@ async function onHudReady(): Promise<void> {
   if (!dataActive) void startLockedRefresh()
 }
 
-/** 收回账号会话前保留展示快照；锁定期间只走只读聚合命令继续刷新。 */
+/** 锁定态只接收后台的实时聚合读数。 */
 export function suspendCodexHudData(): void {
-  if (dataActive) {
-    lockedSnapshot = buildCodexHudState()
-    lockedTodayDay = localDayKey(new Date())
-  }
+  if (dataActive) lockedAgyDistro = agySnapshot.value.distro
   dataActive = false
   stopUsageRefresh()
+  stopAgyRefresh()
   releaseQuotaTicker('codex-hud')
   void pushState()
   void startLockedRefresh()
@@ -359,6 +585,7 @@ export function suspendCodexHudData(): void {
 async function closeFromHud(): Promise<void> {
   stopLockedRefresh()
   stopUsageRefresh()
+  stopAgyRefresh()
   hudRevision++
   hudEnabled.value = false
   try {
@@ -371,7 +598,7 @@ async function closeFromHud(): Promise<void> {
 /** 托盘勾选态与模块启用、挂件显示设置保持一致。 */
 async function syncTrayItem(): Promise<void> {
   try {
-    await invoke('desko_hud_set_tray', { checked: hudEnabled.value && moduleFlags.codex })
+    await invoke('desko_hud_set_tray', { checked: hudEnabled.value && !!activeHudSource.value })
   } catch {
     /* 托盘还没建起来时命令会报错，下一次开关变化会再报 */
   }
@@ -390,8 +617,7 @@ export async function activateCodexHudBridge(unlocked = true): Promise<void> {
   dataActive = unlocked
   if (unlocked) {
     stopLockedRefresh()
-    lockedSnapshot = null
-    lockedTodayDay = ''
+    lockedAgyDistro = undefined
   }
   if (active) {
     await bridgeReady
@@ -417,19 +643,41 @@ async function initializeHudBridge(): Promise<void> {
   unlisten = [
     await listen('codex-hud:ready', () => { void onHudReady() }),
     await listen('codex-hud:request-close', () => { void closeFromHud() }),
-    await listen('codex-hud:open', () => hudOpenHandler?.()),
-    await listen('codex-hud:open-settings', () => requestOpenSettingsTab('codex')),
+    await listen<HudSource | null>('codex-hud:open', (event) => {
+      const source = event?.payload
+      if (source === 'antigravity' && showsAgy()) hudOpenHandler?.('antigravity')
+      else if (showsCodex()) hudOpenHandler?.('codex')
+      else if (showsAgy()) hudOpenHandler?.('antigravity')
+    }),
+    await listen('codex-hud:open-settings', () => requestOpenSettingsTab('hud')),
     await listen('tray-hud-toggle', () => { void toggleHudFromTray() }),
   ]
   window.addEventListener('focus', refreshOnResume)
   document.addEventListener('visibilitychange', refreshOnResume)
   stopWantWatch = watch(
-    [hudEnabled, () => moduleFlags.codex],
-    () => {
+    [hudEnabled, activeHudSource],
+    ([enabled, source], [, previousSource]) => {
+      if (source !== previousSource) {
+        if (!dataActive) stopLockedRefresh()
+        if (!showsCodex()) {
+          stopUsageRefresh()
+          if (previousSource === 'codex' || previousSource === 'both') releaseQuotaTicker('codex-hud')
+        }
+        if (!showsAgy()) {
+          stopAgyRefresh()
+          lockedAgyDistro = undefined
+        }
+        if (enabled && source && hudWanted) {
+          dataTask = ensureHudData()
+          if (!dataActive) void startLockedRefresh()
+          void pushState()
+        }
+      }
       void syncTrayItem()
       void syncHudWindow()
     },
   )
+  unlisten.push(watch(agyAccountsRevision, () => { void refreshAgyHud(false) }))
   stopStateWatch = watch(
     [accounts, currentId, usageToday, hudSkin, hudAmbient, hudPinned,
       () => appearance.theme, () => appearance.accent, () => appearance.backgroundAtmosphere],
@@ -444,10 +692,10 @@ export async function deactivateCodexHudBridge(): Promise<void> {
   dataActive = false
   stopLockedRefresh()
   stopUsageRefresh()
+  stopAgyRefresh()
+  lockedAgyDistro = undefined
   window.removeEventListener('focus', refreshOnResume)
   document.removeEventListener('visibilitychange', refreshOnResume)
-  lockedSnapshot = null
-  lockedTodayDay = ''
   stopWantWatch?.()
   stopWantWatch = null
   stopStateWatch?.()

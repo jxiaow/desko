@@ -14,24 +14,36 @@ import {
   HUD_MOVE_MS,
   HUD_SCENE_GAPS_MS,
   hudAriaLabel,
+  hudSourceName,
   type CodexHudEventPayload,
   type CodexHudMove,
   type CodexHudState,
+  type HudSource,
 } from '../../../utils/codexHud'
 
 const state = ref<CodexHudState | null>(null)
 const expanded = ref(false)
 const renderedExpanded = ref(false)
-const expansionOffset = ref<{ x: number; y: number } | null>(null)
-const opening = computed(() => expanded.value && !renderedExpanded.value)
+type HudOffset = { x: number; y: number } | null
+const expansionOffset = ref<HudOffset>(null)
+const panelOpen = ref(false)
+const animatePanel = ref(false)
+const hud = ref<HTMLElement | null>(null)
 const pinned = ref(false)
 const appWindow = getCurrentWindow()
 const ariaLabel = computed(() => {
-  if (!state.value) return 'Codex 桌面挂件'
-  const base = state.value.locked ? 'Codex 桌面挂件：应用已锁定' : hudAriaLabel(state.value)
-  if (!renderedExpanded.value) return `${base}；悬停展开，点击角色互动`
-  if (pinned.value) return `${base}；已固定展开，可在挂件设置中取消，点击面板打开 Codex`
-  return `${base}；移开鼠标收起，点击角色互动，点击面板打开 Codex`
+  if (!state.value) return '桌面额度挂件'
+  if (state.value.comparison) {
+    const label = hudAriaLabel(state.value)
+    const action = state.value.locked ? '点击来源卡片前往解锁' : '点击来源卡片打开对应账号页'
+    return panelOpen.value ? `${label}；${action}` : `${label}；悬停展开`
+  }
+  const source = hudSourceName(state.value.source)
+  const base = hudAriaLabel(state.value)
+  const open = state.value.locked ? '点击面板前往解锁' : `点击面板打开 ${source}`
+  if (!panelOpen.value) return `${base}；悬停展开，点击角色互动`
+  if (pinned.value) return `${base}；已固定展开，可在挂件设置中取消，${open}`
+  return `${base}；移开鼠标收起，点击角色互动，${open}`
 })
 
 /** 掠过窗口不该弹面板，停一下才算“想看”；这个停留时长就是两者的分界。 */
@@ -52,6 +64,8 @@ let armed = false
 let dragging = false
 let hovered = false
 let resizeRequest = 0
+let nativeResize: Promise<HudOffset> | undefined
+let positionRevision = 0
 let pressedPanel = false
 let pressedPet = false
 let pressX = 0
@@ -96,6 +110,8 @@ async function revealAfterPaint(): Promise<void> {
       ? document.fonts.ready
       : Promise.resolve()
     await Promise.race([fonts, new Promise((resolve) => setTimeout(resolve, 600))])
+    expansionOffset.value = await invoke<HudOffset>('desko_hud_set_expanded', { expanded: false, preview: true })
+    await nextTick()
     await waitForPaint()
     await invoke('desko_hud_reveal')
     revealed = true
@@ -128,6 +144,9 @@ async function applyPayload(payload: CodexHudEventPayload): Promise<void> {
     resizeRequest++
     expanded.value = false
     renderedExpanded.value = false
+    panelOpen.value = false
+    animatePanel.value = false
+    expansionOffset.value = null
     cancelMove()
     resetDirector()
   } else {
@@ -157,41 +176,56 @@ async function applyPayload(payload: CodexHudEventPayload): Promise<void> {
 async function setExpanded(next: boolean): Promise<void> {
   if (expanded.value === next) return
   const request = ++resizeRequest
-  if (next) expansionOffset.value = null
   expanded.value = next
   if (!next) {
     clearTimeout(hoverLeaveTimer)
-    renderedExpanded.value = false
+    panelOpen.value = false
   }
   try {
-    if (next) {
-      const offset = await invoke<{ x: number; y: number } | null>(
-        'desko_hud_set_expanded', { expanded: true, preview: true },
-      )
-      if (request !== resizeRequest) return
-      // 贴边避让前先画出隐藏旧面板的帧，避免原生窗口沿用旧画面移动。
-      expansionOffset.value = offset
-      await nextTick()
-      await waitForPaint()
-      if (request !== resizeRequest) return
-    }
-    const offset = await invoke<{ x: number; y: number } | null>(
-      'desko_hud_set_expanded', { expanded: next },
-    )
+    // 避免快速往返时，上一轮原生窗口更新晚于这一轮的预览或提交。
+    await nativeResize?.catch(() => {})
     if (request !== resizeRequest) return
     if (next) {
-      expansionOffset.value = offset
-      if (offset?.x || offset?.y) {
-        // 等 WebView 画完换位后的空帧，再开始展开。
-        await waitForPaint()
+      if (!renderedExpanded.value) {
+        const previewOffset = await invoke<HudOffset>('desko_hud_set_expanded', { expanded: true, preview: true })
         if (request !== resizeRequest) return
+        expansionOffset.value = previewOffset
+        await nextTick()
+        if (request !== resizeRequest) return
+        nativeResize = invoke<HudOffset>('desko_hud_set_expanded', { expanded: true })
+        const offset = await nativeResize
+        if (request !== resizeRequest) return
+        expansionOffset.value = offset
+        animatePanel.value = false
+        renderedExpanded.value = true
+        if (!reducedMotion.value) {
+          // 先画完整的胶囊起始帧，贴边时它仍在原来的屏幕位置。
+          await nextTick()
+          await waitForPaint()
+          if (request !== resizeRequest) return
+        }
       }
+      animatePanel.value = true
+      panelOpen.value = true
+    } else {
+      if (renderedExpanded.value && !reducedMotion.value && !dragging) {
+        await nextTick()
+        const animations = hud.value?.querySelector('.hud-shell')?.getAnimations?.() ?? []
+        await Promise.allSettled(animations.map(animation => animation.finished))
+      }
+      if (request !== resizeRequest) return
+      renderedExpanded.value = false
+      await nextTick()
+      if (request !== resizeRequest) return
+      nativeResize = invoke<HudOffset>('desko_hud_set_expanded', { expanded: false })
+      const offset = await nativeResize
+      if (request === resizeRequest) expansionOffset.value = offset
     }
-    renderedExpanded.value = next
   } catch {
     if (request !== resizeRequest) return
     expanded.value = !next
     renderedExpanded.value = !next
+    panelOpen.value = !next
   }
 }
 
@@ -310,11 +344,9 @@ function playPetMove(): void {
   void playMove(petMoves[Math.floor(Math.random() * petMoves.length)], takeGap())
 }
 
-function openHudSettings(): void {
-  void invoke('desko_hud_open_codex', { settings: true }).catch(() => {})
-}
-function hideFromHud(): void {
-  void emitTo('main', 'codex-hud:request-close').catch(() => {})
+function openHudSource(source: HudSource): void {
+  if (!pinned.value) setExpanded(false)
+  void invoke('desko_hud_open_codex', { source }).catch(() => {})
 }
 
 /** 右键打开原生设置入口。 */
@@ -340,9 +372,10 @@ function onSpritePointerEnter(): void {
 }
 
 function onRootPointerEnter(): void {
-  if (!expanded.value) return
+  if (!expanded.value && !renderedExpanded.value) return
   clearTimeout(hoverLeaveTimer)
   hovered = true
+  if (!expanded.value) void setExpanded(true)
 }
 
 function onRootPointerLeave(): void {
@@ -382,7 +415,7 @@ function onPointerDown(event: PointerEvent): void {
   armed = true
   stopScenes()
   const target = event.target as Element | null
-  pressedPanel = !!target?.closest?.('.tag')
+  pressedPanel = !!target?.closest?.('.tag') && !state.value?.comparison
   pressedPet = !!target?.closest?.('.hud-pet-action')
   pressX = event.clientX
   pressY = event.clientY
@@ -442,15 +475,17 @@ onMounted(async () => {
     await listen<CodexHudEventPayload>('codex-hud:state', (event) => {
       void applyPayload(event.payload)
     }),
-    await listen<{ x: number; y: number }>('codex-hud:drag-moved', ({ payload }) => {
+    await listen<{ x: number; y: number; offset?: HudOffset }>('codex-hud:drag-moved', ({ payload }) => {
+      const revision = ++positionRevision
+      expansionOffset.value = payload.offset ?? null
       markDragging()
       if (!revealed) return
       clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => {
-        void invoke('desko_hud_save_position', {
-          x: Math.round(payload.x),
-          y: Math.round(payload.y),
-        }).catch(() => {})
+      saveTimer = setTimeout(async () => {
+        const offset = await invoke<HudOffset>('desko_hud_save_position', {
+          x: Math.round(payload.x), y: Math.round(payload.y),
+        }).catch(() => null)
+        if (offset && revision === positionRevision) expansionOffset.value = offset
       }, 300)
     }),
   ]
@@ -459,6 +494,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   resizeRequest++
+  positionRevision++
   motionMedia.removeEventListener('change', onMotionPreferenceChange)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   clearTimeout(saveTimer)
@@ -474,15 +510,11 @@ onUnmounted(() => {
 
 <template>
   <div
+    ref="hud"
     class="hud"
-    :class="{
-      'hud-opening': opening,
-      'hud-repositioning': opening && (expansionOffset?.x || expansionOffset?.y),
-    }"
     :style="{
       '--hud-open-x': `${expansionOffset?.x ?? 0}px`,
       '--hud-open-y': `${expansionOffset?.y ?? 0}px`,
-      '--hud-heading-delay': expansionOffset?.y ? '95ms' : '45ms',
     }"
     role="group"
     :aria-label="ariaLabel"
@@ -498,6 +530,8 @@ onUnmounted(() => {
       v-if="state"
       :state="state"
       :expanded="renderedExpanded"
+      :panel-open="panelOpen"
+      :animate-panel="animatePanel"
       :pinned="pinned"
       :move="moveId"
       idle
@@ -505,8 +539,7 @@ onUnmounted(() => {
       @pointerenter="onSpritePointerEnter"
       @toggle="setExpanded(!expanded)"
       @pet="playPetMove"
-      @settings="openHudSettings"
-      @hide="hideFromHud"
+      @open="openHudSource"
     />
   </div>
 </template>
@@ -522,6 +555,4 @@ onUnmounted(() => {
   overflow: hidden;
   cursor: pointer;
 }
-.hud-opening :deep(.hud-character),
-.hud-repositioning :deep(.sprite) { visibility: hidden; }
 </style>

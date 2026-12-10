@@ -15,20 +15,26 @@ const error = ref('')
 const cancelButton = ref<HTMLButtonElement | null>(null)
 let previousFocus: HTMLElement | null = null
 let active = true
-let unlisten: (() => void) | null = null
+const unlisteners: (() => void)[] = []
+
+async function showPrompt() {
+  if (!active || show.value) return
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  error.value = ''
+  show.value = true
+  await nextTick()
+  if (active && show.value) cancelButton.value?.focus()
+}
 
 onMounted(async () => {
-  unlisten = await listen('tray-quit', async () => {
-    if (!active || show.value) return
-    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    error.value = ''
-    show.value = true
-    await nextTick()
-    if (active && show.value) cancelButton.value?.focus()
-  })
-  if (!active) unlisten()
+  const listeners = await Promise.all([
+    listen('tray-quit', showPrompt),
+    listen('installer-quit', () => { if (active) void confirm(true) }),
+  ])
+  if (active) unlisteners.push(...listeners)
+  else listeners.forEach(unlisten => unlisten())
 })
-onUnmounted(() => { active = false; unlisten?.() })
+onUnmounted(() => { active = false; unlisteners.forEach(unlisten => unlisten()) })
 
 function cancel() {
   if (busy.value) return
@@ -37,7 +43,7 @@ function cancel() {
 }
 useEscapeClose(cancel, () => show.value)
 
-async function confirm() {
+async function confirm(forInstaller = false) {
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -46,6 +52,7 @@ async function confirm() {
     await invoke('quit_app')
     show.value = false
   } catch (e) {
+    if (forInstaller) await showPrompt()
     error.value = '退出失败：' + (e instanceof Error ? e.message : String(e))
   } finally {
     busy.value = false
@@ -77,7 +84,7 @@ function trapFocus(event: KeyboardEvent) {
         </div>
         <footer class="dialog-footer">
           <button ref="cancelButton" class="btn-secondary" type="button" :disabled="busy" @click="cancel">取消</button>
-          <button class="btn-danger" type="button" :disabled="busy" @click="confirm">{{ busy ? '正在退出…' : '确认退出' }}</button>
+          <button class="btn-danger" type="button" :disabled="busy" @click="confirm()">{{ busy ? '正在退出…' : '确认退出' }}</button>
         </footer>
       </section>
     </div>

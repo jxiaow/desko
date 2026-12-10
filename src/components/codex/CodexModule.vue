@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { listen } from '../../services/events'
+import { accountInitials } from '../../utils/avatar'
 import { writeClipboardText } from '../../utils/clipboard'
 import { codexApi, type CodexAccount } from '../../services/api/codex'
 import { errText } from '../../services/api/backup'
@@ -36,7 +37,9 @@ import {
   trashSessions,
   usageBusy,
   usageRange,
-  usageReport,
+  scopedUsageReport as usageReport,
+  usageDirectory,
+  usageEnvironment,
   usageHistoryEmpty,
   usageError,
   usageReportRange,
@@ -108,7 +111,10 @@ const canShareUsage = computed(() => showUsageShare.value && usageUpdatedAt.valu
 function shareUsage() {
   if (!canShareUsage.value) return
   const updatedAt = usageUpdatedAt.value!
-  poster.value = usagePosterData(usageReport.value!, usageReportRange.value, updatedAt, getUsageWeekBuckets(updatedAt))
+  const snapshot = usagePosterData(usageReport.value!, usageReportRange.value, updatedAt, getUsageWeekBuckets(updatedAt))
+  const folder = usageDirectory.value.split(/[\\/]+/).filter(Boolean).pop()
+  snapshot.period = [usageEnvironment.value, folder, snapshot.period].filter(Boolean).join(' · ')
+  poster.value = snapshot
 }
 watch(pageActive, active => { if (!active) poster.value = null })
 const locateSessionId = ref('')
@@ -271,10 +277,6 @@ watch(sessionTotalCount, (count, previous) => {
   if (count <= 1 && previous > count) sessionQuery.value = ''
 })
 
-const initial = (a: CodexAccount) => {
-  const words = a.email.split('@')[0].split(/[._+-]+/).filter(Boolean)
-  return (words.length > 1 ? words.slice(0, 2).map(word => word[0]).join('') : words[0]?.slice(0, 2) || '?').toUpperCase()
-}
 const picked = (id: string) => selected.value.has(id)
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -493,6 +495,22 @@ function exportJson(ids: string[]) {
   )
 }
 
+const quotaRefresh = ref<{ source: 'all' | 'selected' | 'account'; accountId?: string }>()
+
+async function refreshAccountQuotas(source: 'all' | 'selected' | 'account', ids: string[]) {
+  if (!ids.length || quotaRefresh.value || (source === 'account' && busyId.value)) return
+  quotaRefresh.value = { source, accountId: source === 'account' ? ids[0] : undefined }
+  try {
+    const request = source === 'account'
+      ? runOn(ids[0], () => codexApi.refreshQuota(ids[0]), '配额已刷新')
+      : refreshQuotas(ids)
+    // 让即时响应也有一段可见反馈，刷新请求本身立即发出。
+    await Promise.all([request, new Promise<void>(resolve => setTimeout(resolve, 360))])
+  } finally {
+    quotaRefresh.value = undefined
+  }
+}
+
 /** 详情刷新分两条路：OAuth 走订阅接口拿档位与到期，API Key 账号后端会直接拒订阅，只走 profile */
 const refreshDetail = (a: CodexAccount) =>
   a.auth_mode === 'apikey' ? codexApi.refreshProfile(a.id) : codexApi.refreshSubscription(a.id)
@@ -658,8 +676,11 @@ watchEffect(() => {
           <button class="btn-secondary bar-btn cx-compact-action" :disabled="!visibleAccounts.length && !isBatchMode" type="button" :title="isBatchMode ? '退出选择' : '选择'" :aria-label="isBatchMode ? '退出选择' : '选择'" @click="togglePick">
             <span class="cx-action-label">{{ isBatchMode ? '完成' : '选择' }}</span>
           </button>
-          <button class="btn-secondary bar-btn cx-compact-action" :disabled="!accounts.length || accountsBusy" type="button" title="刷新配额" aria-label="刷新配额" @click="refreshQuotas(accounts.map((a) => a.id))">
-            <span class="cx-action-label">刷新配额</span>
+          <button class="btn-secondary bar-btn cx-compact-action" type="button"
+            :disabled="!accounts.length || accountsBusy || !!quotaRefresh" :aria-busy="quotaRefresh?.source === 'all'"
+            @click="refreshAccountQuotas('all', accounts.map(a => a.id))">
+            <span class="quota-refresh-icon"><AppIcon name="refresh" :size="13" /></span>
+            <span class="cx-action-label">{{ quotaRefresh?.source === 'all' ? '正在刷新' : '刷新配额' }}</span>
           </button>
           <CreateAction class="add-btn" label="添加账号" :disabled="!loaded" @click="openAddAuth" />
         </div>
@@ -896,7 +917,7 @@ watchEffect(() => {
                 <button v-if="isBatchMode" class="pick-box" :class="{ on: picked(a.id) }" type="button" :aria-label="`选择 ${a.account_name || a.email}`" :aria-pressed="picked(a.id)" @click.stop="toggleSelect(a.id)">
                   <AppIcon v-if="picked(a.id)" name="check" :size="12" />
                 </button>
-                <span v-else class="grid-slot acc-ico avatar" :class="{ on: a.id === currentId }">{{ initial(a) }}</span>
+                <span v-else class="grid-slot acc-ico avatar" :class="{ on: a.id === currentId }">{{ accountInitials(a.email) }}</span>
               </div>
               <div class="acc-row-copy">
                 <div class="acc-l1">
@@ -932,8 +953,13 @@ watchEffect(() => {
               >
                 {{ a.id === currentId ? '重用' : '切换' }}
               </button>
-              <button class="ib acc-more" type="button" title="更多操作" aria-label="更多操作" @click.stop="openMenu($event.currentTarget as HTMLElement, a)">
-                <AppIcon name="dots" :size="15" />
+              <button class="ib acc-more" type="button" :disabled="quotaRefresh?.accountId === a.id"
+                :aria-busy="quotaRefresh?.accountId === a.id"
+                :title="quotaRefresh?.accountId === a.id ? '正在刷新' : '更多操作'"
+                :aria-label="quotaRefresh?.accountId === a.id ? '正在刷新' : '更多操作'"
+                @click.stop="openMenu($event.currentTarget as HTMLElement, a)">
+                <AppIcon v-if="quotaRefresh?.accountId === a.id" class="quota-refresh-icon" name="refresh" :size="15" />
+                <AppIcon v-else name="dots" :size="15" />
               </button>
             </span>
           </div>
@@ -941,7 +967,7 @@ watchEffect(() => {
       </template>
 
       <PopoverMenu v-if="view === 'accounts' && menuAccount" :anchor="menuAnchor" :width="184" panel-class="codex-account-menu" @close="closeMenu">
-        <button class="pop-item" type="button" @click="runOn(menuAccount!.id, () => codexApi.refreshQuota(menuAccount!.id), '配额已刷新'); closeMenu()">
+        <button class="pop-item" type="button" :disabled="!!quotaRefresh || !!busyId" @click="refreshAccountQuotas('account', [menuAccount!.id]); closeMenu()">
           <AppIcon name="refresh" :size="14" />刷新配额
         </button>
         <button class="pop-item" type="button" @click="runOn(menuAccount!.id, () => refreshDetail(menuAccount!), '信息已刷新'); closeMenu()">
@@ -992,8 +1018,9 @@ watchEffect(() => {
           <button class="dock-btn" type="button" @click="selected = new Set([...selected, ...visibleAccountIds])">
             <AppIcon name="checkall" :size="12" />{{ accountFiltersActive ? '全选筛选结果' : '全选' }}
           </button>
-          <button class="dock-btn" type="button" @click="refreshQuotas(Array.from(selected))">
-            <AppIcon name="refresh" :size="12" />刷新配额
+          <button class="dock-btn" type="button" :disabled="!!quotaRefresh" :aria-busy="quotaRefresh?.source === 'selected'"
+            @click="refreshAccountQuotas('selected', Array.from(selected))">
+            <AppIcon class="quota-refresh-icon" name="refresh" :size="12" />{{ quotaRefresh?.source === 'selected' ? '正在刷新' : '刷新配额' }}
           </button>
           <button class="dock-btn" type="button" @click="exportJson(Array.from(selected))">
             <AppIcon name="download" :size="12" />导出所选 JSON
@@ -1026,63 +1053,24 @@ watchEffect(() => {
   </div>
 </template>
 
+<style scoped src="../shared/account-workspace.css"></style>
+
 <style scoped>
 .badge.wsl { display: inline-flex; align-items: center; gap: 4px; line-height: 1; color: var(--text-secondary); border: 0; background: var(--fill); }
+.quota-refresh-icon { display: inline-flex; flex: 0 0 auto; }
+[aria-busy="true"] > .quota-refresh-icon { animation: quota-refresh-turn 650ms linear infinite; }
+@keyframes quota-refresh-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  [aria-busy="true"] > .quota-refresh-icon { animation: none; }
+}
 .switch-row-status { color: var(--text-muted); font-size: var(--text-xs); }
 .pop-note { padding: 8px; margin: 4px 0 0; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
 .pop-item:disabled { opacity: 1; color: var(--text-muted); cursor: default; }
 
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: normal; }
-
-.account-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
-.account-filters.cx-quick-bar { justify-content: space-between; margin: 0 0 14px; gap: 6px; }
-.cx-quick-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.cx-pill {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 24px; padding: 0 9px; border: 1px solid transparent; border-radius: var(--radius-sm);
-  background: var(--chip-bg); color: var(--text-2);
-  font: inherit; font-size: var(--text-xs); font-weight: 400; cursor: pointer;
-  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
-}
-.cx-pill:hover { color: var(--text); background: var(--hover-chrome); }
-.cx-pill.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
-.cx-pill-num { font-variant-numeric: tabular-nums; opacity: 0.78; font-weight: 400; }
-.cx-filter-count { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
-.cx-quick-sort { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.cx-quick-sort svg { flex: none; }
-:global(.codex-account-filters-menu) { max-height: calc(100dvh - 16px); overflow-y: auto; }
-.cx-sort-option { justify-content: space-between; }
-.cx-sort-option[aria-checked="true"] { color: var(--accent); }
-.cx-sort-option span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cx-sort-option svg { flex: none; }
-.cx-filter-menu-heading { padding: 4px 8px; font-size: 11px; color: var(--text-3); }
 .account-summary { flex-basis: 100%; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-muted); }
-.filter-reset { margin-left: 4px; border: none; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--text-xs); }
 .account-filters :deep(.opt-trigger) { min-width: 100px; max-width: 160px; background: var(--bg-canvas-input); border: none; border-radius: var(--radius-ib); }
 .account-filters :deep(.opt-value) { min-width: 0; white-space: nowrap; }
-.cx-tabs.seg { display: inline-flex; margin-inline-end: 6px; pointer-events: auto; }
-.cx-tabs .cx-tab {
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-2);
-  font: var(--text-xs) var(--font-ui);
-  cursor: pointer;
-}
-.cx-tabs .cx-tab:hover { color: var(--text); background: var(--hover-bg); }
-.cx-tabs .cx-tab.active { background: var(--surface-2); color: var(--text); box-shadow: var(--rim); font-weight: var(--weight-semibold); }
-.cx-band-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-inline-start: auto; min-width: 0; }
-#workspace-page-toolbar > .cx-band-controls { flex: 1 1 auto; }
-:global(#workspace-page-toolbar:has(> .cx-header-tabs) > .workspace-page-identity) { margin-inline-end: 10px; }
-:global(#workspace-page-toolbar:has(> .cx-header-tabs) .workspace-page-count) { display: none; }
-#workspace-page-toolbar .cx-band-controls .search-box { flex: 1 1 150px; width: auto; min-width: 116px; max-width: 220px; height: var(--workspace-button-height, 28px); margin: 0; }
-#workspace-page-toolbar .cx-band-controls > .acc-search-box { flex: 0 1 184px; max-width: 184px; border-radius: var(--radius-sm); background: var(--input-bg); }
 .session-search-group { display: flex; flex: 1 1 180px; justify-content: flex-end; min-width: 140px; max-width: 280px; }
-.cx-band-controls .page-actions { gap: 6px; margin: 0; }
-.cx-band-controls :is(.bar-btn, .create-action) { height: var(--workspace-button-height, 28px); min-height: var(--workspace-button-height, 28px); padding-inline: 10px; font-size: var(--text-xs); }
-.cx-band-controls .bar-btn > svg { display: none; }
 .cx-band-controls .session-search-mode {
   display: inline-flex;
   align-items: center;
@@ -1104,20 +1092,6 @@ watchEffect(() => {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: var(--accent);
 }
-.cx-tabs, .cx-tab, .cx-band-controls :is(.bar-btn, .create-action, .chip), .cx-pill, .acc-badges > span, .acc-acts > button {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-:global(.codex-account-menu) { max-height: calc(100dvh - 16px); overflow-y: auto; }
-@media (max-width: 760px) {
-    :global(.app-root.web-runtime #workspace-page-toolbar:has(> .cx-header-tabs)) { padding-block: 1px 3px; }
-  :global(.app-root.web-runtime #workspace-page-toolbar > .cx-header-tabs) { margin-inline-start: auto; margin-inline-end: 0; }
-  #workspace-page-toolbar > .cx-band-controls { justify-content: flex-end; }
-  #workspace-page-toolbar .cx-band-controls:has(.acc-search-box) { justify-content: flex-start; }
-  #workspace-page-toolbar .cx-band-controls :is(.search-box, .bar-btn, .create-action) { height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
-  #workspace-page-toolbar .cx-band-controls > .acc-search-box { flex: 1 1 150px; min-width: 150px; max-width: none; border-radius: var(--radius-md); }
-}
-
 /* 切号进度：只在切的那几秒出现，一行字，不遮罩整页 */
 .switch-line {
   display: flex;
@@ -1126,213 +1100,6 @@ watchEffect(() => {
   margin: 8px 0 0;
   font-size: var(--text-xs);
   color: var(--accent);
-}
-
-/* 表头和每条账号使用同一组列宽。 */
-.codex-content > .rcard-list { margin-top: 0; }
-.cx-account-list {
-  --account-columns: minmax(0, 1.75fr) minmax(0, 1fr) repeat(2, minmax(0, .85fr)) 112px;
-  display: block;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--rim);
-}
-.cx-account-head, .cx-account-list .acc-row {
-  display: grid;
-  grid-template-columns: var(--account-columns);
-  align-items: center;
-  column-gap: 12px;
-  padding-inline: 16px;
-}
-.cx-account-head {
-  min-height: 34px;
-  background: var(--head-bg);
-  border-radius: 9px 9px 0 0;
-  color: var(--text-3);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-.cx-account-head > :last-child { text-align: right; }
-.codex-content .cx-account-list .acc-row {
-  min-height: 48px;
-  padding-block: 7px;
-  margin: 0;
-  border: 0;
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  cursor: pointer;
-  transition: background-color 120ms var(--ease-out);
-}
-.cx-account-list .acc-row:last-child { border-radius: 0 0 9px 9px; }
-.codex-content .cx-account-list .acc-row:hover { background: var(--hover-bg); }
-.codex-content .cx-account-list .acc-row.is-previewed { background: var(--selected-bg); }
-.codex-content .cx-account-list .acc-row.picked { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
-.cx-account-list .acc-acts :is(.action-btn, .acc-more) {
-  min-height: 24px;
-  height: 24px;
-  padding-inline: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-secondary);
-}
-.cx-account-list .acc-acts .acc-more {
-  width: 24px;
-  padding: 0;
-}
-.cx-account-list .acc-acts :is(.action-btn, .acc-more):hover {
-  border-color: var(--border-hi);
-  color: var(--text);
-}
-.rcard.acc-sk { min-height: 54px; }
-.acc-row-mark { align-self: center; }
-.acc-ico { width: 30px; height: 30px; border-radius: 8px; background: var(--chip-bg); border: 1px solid var(--border); line-height: 1; }
-.pick-box {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--border-hi, var(--border));
-  border-radius: 5px;
-  background: transparent;
-  color: var(--accent-on);
-  cursor: pointer;
-}
-.pick-box.on { background: var(--accent); border-color: var(--accent); }
-.acc-main { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0; }
-.acc-row-copy, .acc-plan, .acc-quota { min-width: 0; }
-.cx-account-list .acc-quota { grid-column: 3 / span 2; }
-.acc-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.acc-subscription-time {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font: var(--text-xs) var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.acc-subscription-time.expiring { color: var(--warn); }
-.acc-subscription-time.expired { color: var(--danger); }
-.acc-preview { display: inline; padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; text-align: left; }
-.acc-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-.cx-account-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-bottom: 14px;
-  padding: 16px 20px 14px;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--rim);
-  background: var(--hero-bg);
-}
-.hero-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 148px; align-items: center; gap: 20px; }
-.hero-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; padding-top: 10px; border-top: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-3); }
-.hero-meta > span { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
-.hero-meta b { color: var(--text-2); font-weight: 500; overflow-wrap: anywhere; }
-.hero-meta .hero-updated { margin-inline-start: auto; }
-.cx-hero-identity, .cx-hero-quota { min-width: 0; }
-.cx-hero-tag { max-width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; font-size: var(--text-xs); }
-.acc-plan :deep(.tier), .cx-hero-description :deep(.tier) { height: 20px; padding: 0 8px; font-size: var(--text-xs); letter-spacing: 0; white-space: nowrap; flex-shrink: 0; }
-.cx-hero-quota { border: 0; padding: 0; }
-.cx-hero-quota :deep(.quota-windows) { grid-template-columns: minmax(0, 1fr); gap: 9px; }
-.cx-hero-quota :deep(.q) { gap: 4px; }
-.cx-hero-quota :deep(.q-bar) { height: 5px; }
-.cx-hero-quota :deep(.q-num) { font-family: var(--font-mono); font-size: var(--text-xs); }
-.cx-hero-quota :deep(.q-meta) { font-size: var(--text-xs); }
-.cx-hero-status { flex-wrap: wrap; display: inline-flex; align-items: center; gap: 6px; margin-bottom: 5px; color: var(--ok); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
-.cx-hero-status.low, .cx-hero-reading.low { color: var(--danger); }
-.cx-hero-status.mid, .cx-hero-reading.mid { color: var(--warn); }
-.cx-hero-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-.cx-hero-identity h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.cx-hero-description { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 4px; color: var(--text-2); font-size: var(--text-xs); }
-.cx-hero-note { overflow-wrap: anywhere; }
-.cx-hero-reading { display: grid; gap: 6px; justify-items: end; color: var(--ok); white-space: nowrap; }
-.cx-hero-reading .mono { color: var(--text-1); font-size: var(--text-2xl); font-weight: 700; line-height: 1; }
-.cx-trend-label { max-width: 148px; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--text-3); }
-.cx-quota-trend { display: block; width: 148px; height: 34px; }
-.cx-hero-reading small { color: var(--text-2); font-size: 13px; }
-@media (max-width: 830px) {
-  .hero-top { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-}
-@media (max-width: 760px) {
-  .cx-quick-pills { gap: 4px; }
-  .cx-pill { padding-inline: 6px; border-radius: 5px; }
-  .cx-account-hero { padding: 14px; gap: 12px; }
-  :global(.app-root.web-runtime .cx-account-head) { display: none; }
-  :global(.app-root.web-runtime .codex-content .cx-account-list .acc-row) {
-    position: relative;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'identity identity' 'quota quota' 'plan actions';
-    gap: 7px 6px;
-    padding: 12px 14px;
-  }
-  :global(.app-root.web-runtime .cx-account-list .acc-main) { grid-area: identity; padding-inline-end: 48px; }
-  :global(.app-root.web-runtime .cx-account-list .acc-quota) { grid-area: quota; }
-  :global(.app-root.web-runtime .cx-account-list .acc-plan) { grid-area: plan; flex-direction: row; align-items: center; gap: 6px; }
-  :global(.app-root.web-runtime .cx-account-list .acc-acts) { grid-area: actions; }
-  :global(.app-root.web-runtime .cx-account-list .acc-row)::before {
-    content: '';
-    grid-column: 1 / -1;
-    grid-row: 3;
-    border-top: 1px solid var(--border);
-    align-self: start;
-  }
-  :global(.app-root.web-runtime .cx-account-list :is(.acc-acts, .acc-plan)) { padding-top: 6px; }
-  :global(.app-root.web-runtime .cx-account-list .acc-acts :is(.action-btn, .acc-more)) { height: 26px; }
-}
-
-/* 行内保留身份与状态，较长的档案信息随预览切换。 */
-.acc-l1 { display: flex; align-items: center; gap: 4px 6px; min-width: 0; }
-@media (max-width: 760px) {
-  :global(.app-root.web-runtime .acc-main .acc-row-copy) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 5px; }
-  :global(.app-root.web-runtime .acc-main .acc-l1) { display: contents; }
-  :global(.app-root.web-runtime .acc-main .acc-l1 .mail) { flex: 0 1 100%; }
-  :global(.app-root.web-runtime .acc-main .acc-email) { order: 1; min-width: 0; margin: 0; }
-  :global(.app-root.web-runtime .acc-main .acc-badges) { order: 2; }
-  :global(.app-root.web-runtime .acc-main .acc-badges > .badge) {
-    height: auto; padding: 0; border: 0; background: none; color: var(--text-3); font-weight: 400;
-  }
-  :global(.app-root.web-runtime .acc-main .acc-row-copy:has(.acc-email) .acc-badges:not(:empty))::before { content: '·'; color: var(--text-3); }
-}
-.acc-l1 .mail {
-  min-width: 0; max-width: 100%;
-  font-size: 13px; font-weight: 500; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.acc-badges { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; }
-.acc-badges .reauth { background: var(--danger-bg); color: var(--danger); }
-.acc-badges:empty { display: none; }
-.acc-badges > .badge { height: 18px; padding-inline: 6px; font-size: 10px; }
-.acc-email {
-  margin: 2px 0 0;
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 行尾动作：与头像、身份区同居中轴线；更多按钮与 action-btn 共用 --workspace-button-height 严格等高 */
-.acc-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; align-self: center; }
-.acc-acts .action-btn,
-.acc-acts .acc-more {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-}
-.acc-acts .acc-more {
-  width: 24px;
-  height: 24px;
-  padding: 0;
 }
 
 /* 作业进行中那一条：读的是计数不是动作，所以吃 accent 而不是 danger（删除已经发生了） */

@@ -16,7 +16,7 @@ impl WebVault {
             generation: desktop.data_epoch.load(Ordering::SeqCst),
             state: AppState {
                 db: desktop.db.clone(), data_epoch: desktop.data_epoch.clone(),
-                master_key: Mutex::new(Some(key)), unlock_attempts: Mutex::new(Default::default()),
+                master_key: Mutex::new(Some(key)), idle_lock: Default::default(), unlock_attempts: Mutex::new(Default::default()),
                 lock_epoch: Default::default(), backup_key: Mutex::new(None), backup_busy: AtomicBool::new(false),
                 fileshare: Default::default(), tunnel: Default::default(), note_keys: Mutex::new(Default::default()),
                 note_key: Mutex::new(None), note_drafts: Mutex::new(Default::default()),

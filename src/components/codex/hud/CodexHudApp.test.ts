@@ -4,6 +4,7 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import CodexHudApp from './CodexHudApp.vue'
 import {
+  compareHudReadings,
   HUD_DOZE_EVERY,
   HUD_DOZE_GAP_MS,
   HUD_FIRST_SCENE_MS,
@@ -233,8 +234,8 @@ describe('挂件展开手势', () => {
     let finishResize!: (offset: { x: number; y: number }) => void
     invokeMock.mockResolvedValueOnce({ x: 132, y: 82 })
     invokeMock.mockImplementationOnce(() => {
-      expect(wrapper?.get('.hud').classes()).toContain('hud-opening')
-      expect(wrapper?.get('.hud').classes()).toContain('hud-repositioning')
+      expect(wrapper?.find('.hud-mini').exists()).toBe(true)
+      expect(wrapper?.find('.hud-shell').exists()).toBe(false)
       expect(hudStyle.getPropertyValue('--hud-open-x')).toBe('132px')
       expect(hudStyle.getPropertyValue('--hud-open-y')).toBe('82px')
       return new Promise<{ x: number; y: number }>((resolve) => { finishResize = resolve })
@@ -251,23 +252,48 @@ describe('挂件展开手势', () => {
     await advance(100)
     expect(expandedCalls()).toEqual([true])
     expect(wrapper.find('.tag').exists()).toBe(true)
-    expect(wrapper.get('.hud').classes()).not.toContain('hud-opening')
-    expect(wrapper.get('.hud').classes()).not.toContain('hud-repositioning')
+    expect(spriteClasses()).toContain('panel-open')
     expect(hudStyle.getPropertyValue('--hud-open-x')).toBe('132px')
     expect(hudStyle.getPropertyValue('--hud-open-y')).toBe('82px')
   })
 
-  it('读数按钮切换形态，底栏打开设置和隐藏挂件，点击角色触发动作', async () => {
+  it('收起动画播完才缩小窗口，动画中移回可重新展开', async () => {
+    wrapper = await mountApp()
+    enterCharacter(wrapper)
+    await advance(160)
+    let finishCollapse!: () => void
+    Object.defineProperty(wrapper.get('.hud-shell').element, 'getAnimations', {
+      value: () => [{ finished: new Promise<void>(resolve => { finishCollapse = resolve }) }],
+    })
+    leaveWindow(wrapper)
+    await advance(80)
+    expect(spriteClasses()).not.toContain('panel-open')
+    expect(wrapper.find('.tag').exists()).toBe(true)
+    expect(expandedCalls()).toEqual([true])
+
+    await wrapper.get('.hud').trigger('pointerenter')
+    finishCollapse()
+    await advance(0)
+    expect(spriteClasses()).toContain('panel-open')
+    expect(expandedCalls()).toEqual([true])
+
+    leaveWindow(wrapper)
+    await advance(80)
+    expect(expandedCalls()).toEqual([true])
+    finishCollapse()
+    await advance(0)
+    expect(expandedCalls()).toEqual([true, false])
+    expect(wrapper.find('.tag').exists()).toBe(false)
+  })
+
+  it('读数按钮切换形态，展开面板只显示读数，点击角色触发动作', async () => {
     wrapper = await mountApp()
     await wrapper.get('.hud-toggle').trigger('click')
     await advance(0)
     expect(expandedCalls()).toEqual([true])
     expect(wrapper.get('.hud-toggle').attributes('aria-label')).toBe('收起额度挂件')
-    const [settings, hide] = wrapper.findAll('.hud-footer button')
-    await settings.trigger('click')
-    expect(invoke).toHaveBeenCalledWith('desko_hud_open_codex', { settings: true })
-    await hide.trigger('click')
-    expect(emitTo).toHaveBeenCalledWith('main', 'codex-hud:request-close')
+    expect(wrapper.find('.tag').exists()).toBe(true)
+    expect(wrapper.find('.hud-panel-content button').exists()).toBe(false)
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.9)
     press(wrapper, '.hud-pet-action')
     release(wrapper, '.hud-pet-action')
@@ -275,6 +301,7 @@ describe('挂件展开手势', () => {
     expect(moveClass()).toBe('mv-spin')
     random.mockRestore()
     await wrapper.get('.hud-toggle').trigger('click')
+    await advance(0)
     expect(expandedCalls()).toEqual([true, false])
   })
 
@@ -308,14 +335,15 @@ describe('挂件展开手势', () => {
     expect(expandedCalls()).toEqual([true])
   })
 
-  it('锁定后快照照常显示额度与今日成本，不再提示解锁后更新', async () => {
+  it('锁定后仍显示额度与今日成本，读屏同时读出锁定和数值', async () => {
     wrapper = await mountRevealed()
-    push({ state, reveal: false, pinned: true })
+    push({ state: { ...state, locked: true }, reveal: false, pinned: true })
     await advance(0)
     expect(wrapper.get('.hud-row1').text()).toContain('68%')
     expect(wrapper.get('.hud-row3').text()).toContain('≈$12.34')
     expect(wrapper.text()).not.toContain('解锁后更新')
-    expect(wrapper.attributes('aria-label')).not.toContain('应用已锁定')
+    expect(wrapper.attributes('aria-label')).toContain('应用已锁定')
+    expect(wrapper.attributes('aria-label')).toContain('68%')
   })
 
   it('点面板打开 Codex 并收起未固定的面板', async () => {
@@ -326,10 +354,29 @@ describe('挂件展开手势', () => {
     release(wrapper, '.sprite')
     press(wrapper, '.tag')
     release(wrapper, '.tag')
+    await advance(0)
     expect(expandedCalls()).toEqual([true, false])
     expect(invoke).toHaveBeenCalledWith('desko_hud_open_codex')
     leaveWindow(wrapper)
     expect(expandedCalls()).toEqual([true, false])
+  })
+
+  it('双源紧凑态显示两个读数，展开后两张卡片各自打开对应账号页', async () => {
+    wrapper = await mountApp()
+    push({ state: compareHudReadings(state, {
+      ...state, source: 'antigravity', primary: { label: '5h', percentage: 53 }, today: { tokens: 4321, costUsd: null },
+    }), reveal: false })
+    await advance(0)
+    expect(wrapper.get('.hud-comparison-compact').text()).toContain('Codex68%')
+    expect(wrapper.get('.hud-comparison-compact').text()).toContain('AGY53%')
+    enterCharacter(wrapper)
+    await advance(160)
+    await wrapper.get('button[aria-label="打开 AGY 账号页"]').trigger('click')
+    expect(invoke).toHaveBeenCalledWith('desko_hud_open_codex', { source: 'antigravity' })
+    enterCharacter(wrapper)
+    await advance(160)
+    await wrapper.get('button[aria-label="打开 Codex 账号页"]').trigger('click')
+    expect(invoke).toHaveBeenCalledWith('desko_hud_open_codex', { source: 'codex' })
   })
 
   it('按下即拖不会展开，拖定后仍在角色上则补一次展开', async () => {

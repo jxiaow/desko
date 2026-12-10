@@ -96,15 +96,16 @@ pub fn profiles_rename(app: AppHandle, id: String, name: String) -> Result<(), A
 #[tauri::command]
 pub fn profiles_delete(app: AppHandle, id: String) -> Result<(), AppError> {
     let root = app_root(&app)?;
-    profile_service::delete(&root, &id).map_err(AppError::Profile)
+    profile_service::delete(&root, &id, crate::services::antigravity::runtime::clean_quota_homes)
+        .map_err(AppError::Profile)
 }
 
-/// 写 active 后重启进程换根。restart() 语义是 spawn+exit，调用即分叉不再返回。
-/// restart() 走 cleanup_before_exit 路径、不派发 RunEvent::Exit，退出钩子里的
-/// sidecar 收尾不会执行 —— 必须在这里手动停，否则旧档案的 fileshare 会在
-/// 新档案启动后继续对外服务数秒（看门狗周期），违背档案隔离。
+/// 写 active 后重启进程换根。重启前停止旧档案的 sidecar，覆盖 Tauri
+/// 无法派发退出事件而直接重启的路径。
 #[tauri::command]
-pub fn profiles_switch(app: AppHandle, id: String) -> Result<(), AppError> {
+pub async fn profiles_switch(app: AppHandle, id: String) -> Result<(), AppError> {
+    // Let a quota query remove its plaintext temporary home before the process exits.
+    let _agy_operation = super::antigravity::OPERATION.lock().await;
     let root = app_root(&app)?;
     profile_service::switch(&root, &id).map_err(AppError::Profile)?;
     super::fileshare::stop_for_exit(&app);

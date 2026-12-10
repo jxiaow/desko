@@ -29,7 +29,7 @@ const MAX_TEXT_FORM_BYTES: u64 = 3 * messages::MAX_TEXT_BYTES as u64 + b"content
 const MAX_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SESSION_TTL_COOKIE_SECS: u64 = 7 * 24 * 3600;
 /// 中文界面字体：与主窗口同一份 HarmonyOS Sans SC 子集，随页面内嵌供出
-const APP_FONT: &[u8] = include_bytes!("../../../public/fonts/harmonyos-sans-sc.woff2");
+const APP_FONT: &[u8] = include_bytes!("../../../public/fonts/harmonyos-sans-sc-regular.woff2");
 
 /// 服务运行期共享状态：请求线程与 Tauri 命令共用一份。
 pub struct RuntimeState {

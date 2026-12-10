@@ -9,6 +9,8 @@ mod paths;
 mod services;
 mod backup;
 mod session_lock;
+#[cfg(windows)]
+mod installer_shutdown;
 mod webdav;
 mod web_access;
 
@@ -50,6 +52,7 @@ pub struct AppState {
     /// Shared data/key generation; desktop screen locks leave Web sessions intact.
     pub data_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub master_key: Mutex<Option<Vec<u8>>>,
+    idle_lock: Mutex<commands::auth::IdleLock>,
     pub unlock_attempts: Mutex<services::auth_service::UnlockThrottle>,
     /// 锁定请求的代次：前端完成锁定或重新解锁后取消旧请求的超时兜底。
     pub lock_epoch: std::sync::atomic::AtomicU64,
@@ -135,6 +138,7 @@ fn main() {
             // 不带病启动。
             std::env::remove_var("COCKPIT_TOOLS_TEST_DATA_DIR");
             std::env::remove_var("COCKPIT_TEST_DATA_DIR");
+            services::antigravity::runtime::clean_startup_quota_homes(&app_root.join("profiles"));
             let codex_dir = paths::profile_root().join("codex");
             std::fs::create_dir_all(&codex_dir).expect("failed to create codex data dir");
             std::env::set_var("COCKPIT_TOOLS_DATA_DIR", &codex_dir);
@@ -162,6 +166,7 @@ fn main() {
                 db: std::sync::Arc::new(Mutex::new(db)),
                 data_epoch: Default::default(),
                 master_key: Mutex::new(None),
+                idle_lock: Default::default(),
                 unlock_attempts: Mutex::new(services::auth_service::UnlockThrottle::default()),
                 lock_epoch: std::sync::atomic::AtomicU64::new(0),
                 backup_key: Mutex::new(None),
@@ -203,7 +208,7 @@ fn main() {
             // Setup tray menu
             let show_item = MenuItem::with_id(app, "show", "显示", true, None::<&str>)?;
             let lock_item = MenuItem::with_id(app, "lock", "锁定", true, None::<&str>)?;
-            // 首帧与前端一致：Codex 已添加且没有主动隐藏时默认显示挂件。
+            // 首帧与前端一致：有可用的额度来源且没有主动隐藏时显示挂件。
             let hud_wanted = {
                 let state = app.state::<AppState>();
                 state
@@ -211,7 +216,8 @@ fn main() {
                     .lock()
                     .ok()
                     .map(|db| {
-                        db.get_meta("codex_enabled").ok().flatten().as_deref() == Some("true")
+                        (db.get_meta("codex_enabled").ok().flatten().as_deref() == Some("true")
+                            || db.get_meta("antigravity_enabled").ok().flatten().as_deref() == Some("true"))
                             && db.get_meta("codex_hud_enabled").ok().flatten().as_deref() != Some("false")
                     })
                     .unwrap_or(false)
@@ -264,6 +270,8 @@ fn main() {
 
             // 系统锁屏联动：收到会话锁屏广播时按设置把应用一并锁定
             session_lock::spawn(app.handle().clone());
+            #[cfg(windows)]
+            installer_shutdown::listen(app.handle().clone());
 
             // 局域网文件传输：开机不自启服务，起听只从模块页按钮来
 
@@ -305,6 +313,8 @@ fn main() {
             commands::auth::setup_master_password,
             commands::auth::unlock,
             commands::auth::lock,
+            commands::auth::lock_for_idle,
+            commands::auth::resume_idle_lock,
             commands::auth::change_master_password,
             commands::entries::list_entries,
             commands::entries::list_entries_with_paths,
@@ -417,6 +427,7 @@ fn main() {
             commands::profiles::profiles_rename,
             commands::profiles::profiles_delete,
             commands::profiles::profiles_switch,
+            commands::antigravity::antigravity_action,
             commands::settings::get_setting,
             commands::settings::set_setting,
             // ── 桌面额度挂件（窗口控制，不受 codex 授权闸门约束）──
@@ -544,6 +555,7 @@ pub(crate) fn test_state() -> AppState {
         db: std::sync::Arc::new(Mutex::new(Database::new(":memory:").unwrap())),
         data_epoch: Default::default(),
         master_key: Mutex::new(None),
+        idle_lock: Default::default(),
         unlock_attempts: Mutex::new(services::auth_service::UnlockThrottle::default()),
         lock_epoch: std::sync::atomic::AtomicU64::new(0),
         backup_key: Mutex::new(None),

@@ -11,17 +11,20 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::AppState;
+use crate::{services::antigravity as agy, AppState};
 
 const HUD_LABEL: &str = "codex-hud";
 const MAIN_LABEL: &str = "main";
 const HUD_URL: &str = "hud.html";
-const HUD_WIDTH: f64 = 140.0;
-const HUD_EXPANDED_WIDTH: f64 = 272.0;
-const HUD_HEIGHT: f64 = 66.0;
-const HUD_EXPANDED_HEIGHT: f64 = 148.0;
+// Match the sprite dimensions plus the HUD webview's 4 px padding on each side.
+const HUD_WIDTH: f64 = 156.0;
+const HUD_EXPANDED_WIDTH: f64 = 324.0;
+const HUD_HEIGHT: f64 = 70.0;
+const HUD_EXPANDED_HEIGHT: f64 = 156.0;
 const HUD_MARGIN: i32 = 24;
 const POSITION_KEY: &str = "codex_hud_position";
+const ALWAYS_ON_TOP_KEY: &str = "codex_hud_always_on_top";
+const MENU_TOGGLE_TOP: &str = "hud-toggle-top";
 const MENU_SETTINGS: &str = "hud-settings";
 const MENU_HIDE: &str = "hud-hide";
 
@@ -37,7 +40,14 @@ pub struct HudPlacement(Mutex<HudWindowPlacement>);
 #[derive(Default)]
 struct HudWindowPlacement {
     position: Option<PhysicalPosition<i32>>,
+    #[cfg(not(windows))]
     compact_origin: Option<PhysicalPosition<i32>>,
+    #[cfg(windows)]
+    compact_offset: (i32, i32),
+    #[cfg(windows)]
+    expanded: bool,
+    #[cfg(windows)]
+    region_scale: Option<f64>,
 }
 
 fn read_saved_position(state: &AppState) -> Option<PhysicalPosition<i32>> {
@@ -45,6 +55,74 @@ fn read_saved_position(state: &AppState) -> Option<PhysicalPosition<i32>> {
     let raw = db.get_meta(POSITION_KEY).ok().flatten()?;
     let position: HudPosition = serde_json::from_str(&raw).ok()?;
     Some(PhysicalPosition::new(position.x, position.y))
+}
+
+fn hud_is_always_on_top<R: Runtime>(window: &tauri::Window<R>) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_EXSTYLE, WS_EX_TOPMOST};
+
+        let hwnd = HWND(window.hwnd().map_err(|err| err.to_string())?.0);
+        let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        Ok(style & WS_EX_TOPMOST.0 != 0)
+    }
+    #[cfg(not(windows))]
+    window.is_always_on_top().map_err(|err| err.to_string())
+}
+
+fn apply_hud_always_on_top<R: Runtime>(
+    window: &tauri::Window<R>,
+    enabled: bool,
+) -> Result<(), String> {
+    window.set_always_on_top(enabled).map_err(|err| err.to_string())?;
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+
+        // Tao 在状态位没有变化时会跳过层级更新，也不会返回 SetWindowPos 的错误。
+        let hwnd = HWND(window.hwnd().map_err(|err| err.to_string())?.0);
+        let insert_after = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(insert_after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )
+        }
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn toggle_hud_always_on_top<R: Runtime>(window: &tauri::Window<R>) -> Result<(), String> {
+    let previous = hud_is_always_on_top(window)?;
+    let enabled = !previous;
+    if let Err(err) = apply_hud_always_on_top(window, enabled) {
+        let _ = apply_hud_always_on_top(window, previous);
+        return Err(err);
+    }
+
+    let state = window.state::<AppState>();
+    let saved = state
+        .db
+        .lock()
+        .map_err(|err| err.to_string())
+        .and_then(|db| {
+            db.set_meta(ALWAYS_ON_TOP_KEY, if enabled { "true" } else { "false" })
+                .map_err(|err| err.to_string())
+        });
+    if saved.is_err() {
+        let _ = apply_hud_always_on_top(window, previous);
+    }
+    saved
 }
 
 fn clamp_to_monitor(
@@ -70,18 +148,17 @@ fn place_hud_window<R: Runtime>(
     window: &WebviewWindow<R>,
     saved: Option<PhysicalPosition<i32>>,
 ) -> Result<(), String> {
-    if let Some(saved) = saved {
-        if let Some(monitor) = app
-            .monitor_from_point(saved.x as f64, saved.y as f64)
-            .map_err(|err| err.to_string())?
-        {
-            return window
-                .set_position(clamp_to_monitor(saved, monitor.work_area(), compact_size(monitor.scale_factor())))
-                .map_err(|err| err.to_string());
-        }
-    }
-
-    let Some(monitor) = app.primary_monitor().map_err(|err| err.to_string())? else {
+    let saved_monitor = saved
+        .map(|point| app.monitor_from_point(f64::from(point.x), f64::from(point.y)))
+        .transpose()
+        .map_err(|err| err.to_string())?
+        .flatten();
+    let (monitor, saved) = if let Some(monitor) = saved_monitor {
+        (Some(monitor), saved)
+    } else {
+        (app.primary_monitor().map_err(|err| err.to_string())?, None)
+    };
+    let Some(monitor) = monitor else {
         return Ok(());
     };
     let work_area = monitor.work_area();
@@ -98,14 +175,121 @@ fn place_hud_window<R: Runtime>(
         - size.height as i32
         - margin;
 
-    window
-        .set_position(PhysicalPosition::new(
-            x.max(work_area.position.x),
-            y.max(work_area.position.y),
-        ))
-        .map_err(|err| err.to_string())
+    let anchor = clamp_to_monitor(saved.unwrap_or(PhysicalPosition::new(x, y)), work_area, size);
+    #[cfg(windows)]
+    return place_fixed_hud(window, anchor, work_area, monitor.scale_factor()).map(|_| ());
+    #[cfg(not(windows))]
+    window.set_position(anchor).map_err(|err| err.to_string())
 }
 
+#[cfg(windows)]
+fn set_hud_region<R: Runtime>(
+    window: &WebviewWindow<R>,
+    compact: Option<(i32, i32)>,
+    scale: f64,
+) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+
+    let hwnd = HWND(window.hwnd().map_err(|err| err.to_string())?.0);
+    let region = compact.map(|(x, y)| {
+        let size = compact_size(scale);
+        unsafe { CreateRectRgn(x, y, x + size.width as i32, y + size.height as i32) }
+    });
+    if region.is_some_and(|region| region.is_invalid()) {
+        return Err("无法创建挂件区域".to_owned());
+    }
+    if unsafe { SetWindowRgn(hwnd, region, true) } != 0 {
+        // The window owns the region after a successful call.
+        return Ok(());
+    }
+    if let Some(region) = region {
+        unsafe {
+            let _ = DeleteObject(region.into());
+        }
+    }
+    Err("无法设置挂件区域".to_owned())
+}
+
+#[cfg(windows)]
+fn place_fixed_hud<R: Runtime>(
+    window: &WebviewWindow<R>,
+    anchor: PhysicalPosition<i32>,
+    work_area: &tauri::PhysicalRect<i32, u32>,
+    scale: f64,
+) -> Result<HudExpansionOffset, String> {
+    let (position, offset) = fixed_hud_geometry(anchor, work_area, scale);
+    let state = window.state::<HudPlacement>();
+    let (moved, region_changed) = {
+        let mut placement = state.0.lock().map_err(|err| err.to_string())?;
+        let moved = placement.position != Some(position);
+        let region_changed = placement.compact_offset != offset || placement.region_scale != Some(scale);
+        placement.position = Some(position);
+        placement.compact_offset = offset;
+        (moved, region_changed)
+    };
+    if moved {
+        // Move only when placing the window or re-anchoring after a drag.
+        // Resizing the transparent WebView2 surface during hover drops a frame.
+        window.set_position(position).map_err(|err| err.to_string())?;
+    }
+    if region_changed {
+        set_hud_region(window, Some(offset), scale)?;
+        state.0.lock().map_err(|err| err.to_string())?.region_scale = Some(scale);
+    }
+    Ok(HudExpansionOffset::from_physical(offset, scale))
+}
+
+#[cfg(windows)]
+fn fixed_hud_geometry(
+    anchor: PhysicalPosition<i32>,
+    work_area: &tauri::PhysicalRect<i32, u32>,
+    scale: f64,
+) -> (PhysicalPosition<i32>, (i32, i32)) {
+    let size = tauri::LogicalSize::new(HUD_EXPANDED_WIDTH, HUD_EXPANDED_HEIGHT).to_physical(scale);
+    let position = clamp_to_monitor(anchor, work_area, size);
+    (position, (anchor.x - position.x, anchor.y - position.y))
+}
+
+#[cfg(windows)]
+fn on_hud_moved(window: &WebviewWindow<impl Runtime>) -> Result<(), String> {
+    let position = window.outer_position().map_err(|err| err.to_string())?;
+    let monitor = window.current_monitor().map_err(|err| err.to_string())?;
+    let scale = window.scale_factor().map_err(|err| err.to_string())?;
+    let state = window.state::<HudPlacement>();
+    let (target, anchor, offset) = {
+        let mut placement = state.0.lock().map_err(|err| err.to_string())?;
+        if placement.position == Some(position) {
+            return Ok(());
+        }
+        if placement.expanded {
+            placement.compact_offset = (0, 0);
+        }
+        let (x, y) = placement.compact_offset;
+        let anchor = PhysicalPosition::new(position.x + x, position.y + y);
+        let anchor = if let Some(monitor) = monitor {
+            let size = if placement.expanded {
+                tauri::LogicalSize::new(HUD_EXPANDED_WIDTH, HUD_EXPANDED_HEIGHT).to_physical(scale)
+            } else {
+                compact_size(scale)
+            };
+            clamp_to_monitor(anchor, monitor.work_area(), size)
+        } else {
+            anchor
+        };
+        let target = PhysicalPosition::new(anchor.x - x, anchor.y - y);
+        placement.position = Some(target);
+        (target, anchor, HudExpansionOffset::from_physical((x, y), scale))
+    };
+    if target != position {
+        window.set_position(target).map_err(|err| err.to_string())?;
+    }
+    window.emit_to(HUD_LABEL, "codex-hud:drag-moved", serde_json::json!({
+        "x": anchor.x, "y": anchor.y, "offset": offset,
+    })).map_err(|err| err.to_string())
+}
+
+#[cfg(not(windows))]
 fn on_hud_moved(window: &WebviewWindow<impl Runtime>) -> Result<(), String> {
     let position = window.outer_position().map_err(|err| err.to_string())?;
     let state = window.state::<HudPlacement>();
@@ -160,10 +344,15 @@ fn suppress_default_context_menu<R: Runtime>(window: &WebviewWindow<R>) {
 fn create_hud_window<R: Runtime>(
     app: &AppHandle<R>,
     saved: Option<PhysicalPosition<i32>>,
+    always_on_top: bool,
 ) -> Result<(), String> {
+    #[cfg(windows)]
+    let initial_size = (HUD_EXPANDED_WIDTH, HUD_EXPANDED_HEIGHT);
+    #[cfg(not(windows))]
+    let initial_size = (HUD_WIDTH, HUD_HEIGHT);
     let builder = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App(HUD_URL.into()))
-        .title("Codex 额度")
-        .inner_size(HUD_WIDTH, HUD_HEIGHT)
+        .title("桌面额度挂件")
+        .inner_size(initial_size.0, initial_size.1)
         .transparent(true)
         .decorations(false)
         .shadow(false)
@@ -171,23 +360,37 @@ fn create_hud_window<R: Runtime>(
         .maximizable(false)
         .minimizable(false)
         .skip_taskbar(true)
-        .always_on_top(true)
+        .always_on_top(always_on_top)
         .visible(false)
         .focused(false);
     #[cfg(windows)]
-    let builder = builder.no_redirection_bitmap(true);
+    let builder = {
+        let builder = builder.no_redirection_bitmap(true);
+        // WebView2 windows sharing a user data directory need matching browser arguments.
+        match app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == MAIN_LABEL)
+            .and_then(|window| window.additional_browser_args.as_deref())
+        {
+            Some(args) => builder.additional_browser_args(args),
+            None => builder,
+        }
+    };
 
     let window = builder
         .build()
         .map_err(|err| format!("无法创建挂件窗口：{err}"))?;
 
+    *window.state::<HudPlacement>().0.lock().map_err(|err| err.to_string())? =
+        HudWindowPlacement::default();
+
     if let Err(err) = place_hud_window(app, &window, saved) {
         let _ = window.destroy();
         return Err(err);
     }
-
-    *window.state::<HudPlacement>().0.lock().map_err(|err| err.to_string())? =
-        HudWindowPlacement::default();
 
     let app_for_close = app.clone();
     let window_for_close = window.clone();
@@ -199,11 +402,20 @@ fn create_hud_window<R: Runtime>(
         WindowEvent::Moved(_) => {
             let _ = on_hud_moved(&window_for_close);
         }
+        #[cfg(windows)]
+        WindowEvent::ScaleFactorChanged { .. } => {
+            let _ = fixed_hud_expanded(&window_for_close, None, false);
+        }
         _ => {}
     });
 
     let app_for_menu = app.clone();
-    window.on_menu_event(move |_window, event| match event.id().as_ref() {
+    window.on_menu_event(move |window, event| match event.id().as_ref() {
+        MENU_TOGGLE_TOP => {
+            if let Err(err) = toggle_hud_always_on_top(window) {
+                eprintln!("[codex-hud] 切换窗口置顶失败：{err}");
+            }
+        }
         MENU_SETTINGS => {
             if let Some(main) = app_for_menu.get_webview_window(MAIN_LABEL) {
                 let _ = main.show();
@@ -229,10 +441,16 @@ pub async fn desko_hud_show(
     }
 
     let saved = read_saved_position(&state);
+    let always_on_top = state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| db.get_meta(ALWAYS_ON_TOP_KEY).ok().flatten())
+        .as_deref() != Some("false");
     let app_for_main = app.clone();
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
-        let _ = tx.send(create_hud_window(&app_for_main, saved));
+        let _ = tx.send(create_hud_window(&app_for_main, saved, always_on_top));
     })
     .map_err(|err| err.to_string())?;
 
@@ -248,13 +466,22 @@ pub fn desko_hud_reveal(
     let Some(window) = app.get_webview_window(HUD_LABEL) else {
         return Err("挂件窗口不存在".into());
     };
+    #[cfg(windows)]
+    fixed_hud_expanded(&window, Some(false), false)?;
+    #[cfg(not(windows))]
     window
         .set_size(tauri::LogicalSize::new(HUD_WIDTH, HUD_HEIGHT))
         .map_err(|err| err.to_string())?;
     // 建窗那一刻 webview 还没就绪，亮相时才有 controller 可改
     #[cfg(windows)]
     suppress_default_context_menu(&window);
-    window.show().map_err(|err| err.to_string())
+    window.show().map_err(|err| err.to_string())?;
+    #[cfg(windows)]
+    {
+        let always_on_top = window.is_always_on_top().map_err(|err| err.to_string())?;
+        apply_hud_always_on_top(&window.as_ref().window(), always_on_top)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -287,7 +514,11 @@ pub fn desko_hud_set_tray(app: AppHandle, checked: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn desko_hud_open_codex(app: AppHandle, settings: Option<bool>) -> Result<(), String> {
+pub fn desko_hud_open_codex(
+    app: AppHandle,
+    settings: Option<bool>,
+    source: Option<String>,
+) -> Result<(), String> {
     let Some(window) = app.get_webview_window(MAIN_LABEL) else {
         return Err("主窗口不可用".into());
     };
@@ -299,7 +530,8 @@ pub fn desko_hud_open_codex(app: AppHandle, settings: Option<bool>) -> Result<()
     } else {
         "codex-hud:open"
     };
-    app.emit_to(MAIN_LABEL, event, ())
+    let source = source.filter(|name| matches!(name.as_str(), "codex" | "antigravity"));
+    app.emit_to(MAIN_LABEL, event, source)
         .map_err(|err| err.to_string())
 }
 
@@ -307,6 +539,36 @@ pub fn desko_hud_open_codex(app: AppHandle, settings: Option<bool>) -> Result<()
 pub struct HudExpansionOffset {
     x: f64,
     y: f64,
+}
+
+#[cfg(windows)]
+impl HudExpansionOffset {
+    fn from_physical((x, y): (i32, i32), scale: f64) -> Self {
+        Self { x: f64::from(x) / scale, y: f64::from(y) / scale }
+    }
+}
+
+#[cfg(windows)]
+fn fixed_hud_expanded<R: Runtime>(
+    window: &WebviewWindow<R>,
+    expanded: Option<bool>,
+    preview: bool,
+) -> Result<HudExpansionOffset, String> {
+    let scale = window.scale_factor().map_err(|err| err.to_string())?;
+    let state = window.state::<HudPlacement>();
+    let (offset, expanded, changed) = {
+        let placement = state.0.lock().map_err(|err| err.to_string())?;
+        let expanded = expanded.unwrap_or(placement.expanded);
+        let changed = placement.expanded != expanded || placement.region_scale != Some(scale);
+        (placement.compact_offset, expanded, changed)
+    };
+    if !preview && changed {
+        set_hud_region(window, (!expanded).then_some(offset), scale)?;
+        let mut placement = state.0.lock().map_err(|err| err.to_string())?;
+        placement.expanded = expanded;
+        placement.region_scale = Some(scale);
+    }
+    Ok(HudExpansionOffset::from_physical(offset, scale))
 }
 
 #[tauri::command]
@@ -318,6 +580,18 @@ pub fn desko_hud_set_expanded(
     let Some(window) = app.get_webview_window(HUD_LABEL) else {
         return Ok(None);
     };
+    #[cfg(windows)]
+    return fixed_hud_expanded(&window, Some(expanded), preview.unwrap_or(false)).map(Some);
+    #[cfg(not(windows))]
+    resize_hud_window(&window, expanded, preview.unwrap_or(false))
+}
+
+#[cfg(not(windows))]
+fn resize_hud_window<R: Runtime>(
+    window: &WebviewWindow<R>,
+    expanded: bool,
+    preview: bool,
+) -> Result<Option<HudExpansionOffset>, String> {
     let size = if expanded {
         tauri::LogicalSize::new(HUD_EXPANDED_WIDTH, HUD_EXPANDED_HEIGHT)
     } else {
@@ -338,7 +612,7 @@ pub fn desko_hud_set_expanded(
             x: (f64::from(position.x) - f64::from(target.x)) / scale,
             y: (f64::from(position.y) - f64::from(target.y)) / scale,
         });
-        if preview.unwrap_or(false) {
+        if preview {
             return Ok(offset);
         }
         placement.compact_origin = (expanded && target != desired).then_some(desired);
@@ -346,33 +620,9 @@ pub fn desko_hud_set_expanded(
         placement.position = Some(target);
         (target, offset)
     };
-    #[cfg(windows)]
-    {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
-
-        // 无边框窗口的外部尺寸和客户区尺寸相同。位置和尺寸一起更新，避免产生中间帧。
-        let size = size.to_physical::<i32>(scale);
-        let hwnd = HWND(window.hwnd().map_err(|err| err.to_string())?.0);
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                None,
-                target.x,
-                target.y,
-                size.width,
-                size.height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            )
-        }
-        .map_err(|err| err.to_string())?;
-    }
-    #[cfg(not(windows))]
-    {
-        window.set_size(size).map_err(|err| err.to_string())?;
-        if target != position {
-            window.set_position(target).map_err(|err| err.to_string())?;
-        }
+    window.set_size(size).map_err(|err| err.to_string())?;
+    if target != position {
+        window.set_position(target).map_err(|err| err.to_string())?;
     }
     Ok(offset)
 }
@@ -383,18 +633,35 @@ pub fn desko_hud_save_position(
     state: tauri::State<'_, AppState>,
     x: i32,
     y: i32,
-) -> Result<(), String> {
-    if app
-        .monitor_from_point(x as f64, y as f64)
+) -> Result<Option<HudExpansionOffset>, String> {
+    let Some(monitor) = app
+        .monitor_from_point(f64::from(x), f64::from(y))
         .map_err(|err| err.to_string())?
-        .is_none()
-    {
-        return Ok(());
-    }
+    else {
+        return Ok(None);
+    };
     let raw = serde_json::to_string(&HudPosition { x, y })
         .map_err(|err| err.to_string())?;
-    let db = state.db.lock().map_err(|_| "读取挂件位置失败".to_string())?;
-    db.set_meta(POSITION_KEY, &raw).map_err(|err| err.to_string())
+    state.db.lock().map_err(|_| "读取挂件位置失败".to_string())?
+        .set_meta(POSITION_KEY, &raw).map_err(|err| err.to_string())?;
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window(HUD_LABEL) {
+        let anchor = PhysicalPosition::new(x, y);
+        let placement = window.state::<HudPlacement>();
+        let reanchor = {
+            let placement = placement.0.lock().map_err(|err| err.to_string())?;
+            let (offset_x, offset_y) = placement.compact_offset;
+            !placement.expanded && placement.position.is_some_and(|position| {
+                anchor == PhysicalPosition::new(position.x + offset_x, position.y + offset_y)
+            })
+        };
+        if reanchor {
+            return place_fixed_hud(&window, anchor, monitor.work_area(), monitor.scale_factor()).map(Some);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = monitor;
+    Ok(None)
 }
 
 /// 在光标处弹出挂件自己的右键菜单。
@@ -404,26 +671,62 @@ pub async fn desko_hud_context_menu(app: AppHandle) -> Result<(), String> {
     let Some(window) = app.get_webview_window(HUD_LABEL) else {
         return Err("挂件窗口不存在".into());
     };
+    let always_on_top = hud_is_always_on_top(&window.as_ref().window())?;
+    let top_label = if always_on_top { "取消置顶" } else { "始终置顶" };
+    let toggle_top = MenuItem::with_id(&window, MENU_TOGGLE_TOP, top_label, true, None::<&str>)
+        .map_err(|err| err.to_string())?;
     let settings = MenuItem::with_id(&window, MENU_SETTINGS, "挂件设置…", true, None::<&str>)
         .map_err(|err| err.to_string())?;
     let hide = MenuItem::with_id(&window, MENU_HIDE, "隐藏挂件", true, None::<&str>)
         .map_err(|err| err.to_string())?;
-    let menu = Menu::with_items(&window, &[&settings, &hide]).map_err(|err| err.to_string())?;
+    let menu = Menu::with_items(&window, &[&toggle_top, &settings, &hide])
+        .map_err(|err| err.to_string())?;
     window.popup_menu(&menu).map_err(|err| err.to_string())
 }
 
-/// 锁屏时挂件仍要更新，但主窗口拿不到 master key。这里只放行渲染需要的聚合值：
-/// 账号详情本来就由机器本地密钥加密，后端不需要口令也能读。
-fn authorize_locked_hud<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> Result<(), String> {
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum HudLockedSource {
+    Codex,
+    Antigravity,
+}
+
+fn authorize_locked_hud<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    source: HudLockedSource,
+) -> Result<(), String> {
     if app.get_webview_window(HUD_LABEL).is_none() {
         return Err("挂件窗口不存在".into());
     }
-    let db = state.db.lock().map_err(|_| "读取挂件设置失败".to_string())?;
-    if db.get_meta("codex_enabled").ok().flatten().as_deref() != Some("true") {
-        return Err("Codex 模块未启用".into());
-    }
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| "读取挂件设置失败".to_string())?;
     if db.get_meta("codex_hud_enabled").ok().flatten().as_deref() == Some("false") {
         return Err("桌面挂件已关闭".into());
+    }
+    let selected = db.get_meta("hud_source").map_err(|e| e.user_message())?;
+    let codex = db
+        .get_meta("codex_enabled")
+        .map_err(|e| e.user_message())?
+        .as_deref()
+        == Some("true");
+    let agy = db
+        .get_meta("antigravity_enabled")
+        .map_err(|e| e.user_message())?
+        .as_deref()
+        == Some("true");
+    let allowed = match (selected.as_deref(), source) {
+        (Some("both"), HudLockedSource::Codex) => codex,
+        (Some("both"), HudLockedSource::Antigravity) => agy,
+        (Some("antigravity"), HudLockedSource::Codex) => codex && !agy,
+        (Some("antigravity"), HudLockedSource::Antigravity) => agy,
+        (_, HudLockedSource::Codex) => codex,
+        (_, HudLockedSource::Antigravity) => agy && !codex,
+    };
+    if !allowed {
+        return Err("当前挂件未启用此来源".into());
     }
     Ok(())
 }
@@ -458,11 +761,21 @@ fn sanitize_locked_account(account: &CodexAccount) -> HudLockedAccount {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HudLockedPayload {
     account: Option<HudLockedAccount>,
+    agy_quota: Option<HudLockedAgyQuota>,
     today: Option<HudLockedToday>,
+    quota_failed: bool,
+    usage_failed: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct HudLockedAgyQuota {
+    hourly: Option<f64>,
+    weekly: Option<f64>,
+    model: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -485,39 +798,193 @@ pub struct HudLockedToday {
     cost_usd: Option<f64>,
 }
 
-/// 锁屏挂件的一轮刷新：当前账号额度 + 本机今日用量。
-/// 不跑自动切号、不更新托盘、不发预警；锁屏只负责把数摆出来。
-#[tauri::command]
-pub async fn desko_hud_refresh_locked(
-    app: AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<HudLockedPayload, String> {
-    authorize_locked_hud(&app, state.inner())?;
-
+fn query_locked_codex_usage() -> Result<HudLockedToday, String> {
     let now = Local::now();
     let day_start = local_day_start(now).unwrap_or_else(|| now.timestamp().saturating_sub(86_400));
     let day_end = now.timestamp().saturating_add(1);
-    let usage = tauri::async_runtime::spawn_blocking(move || {
-        codex_session_manager::query_session_usage(Some(day_start), Some(day_end))
-    });
+    codex_session_manager::query_session_usage(Some(day_start), Some(day_end)).map(locked_today)
+}
 
+async fn refresh_locked_codex_quota() -> Result<Option<HudLockedAccount>, String> {
     let Some(account) = codex_account::get_current_account() else {
-        let today = usage.await.ok().and_then(|result| result.ok()).map(locked_today);
-        return Ok(HudLockedPayload { account: None, today });
+        return Ok(None);
     };
-    let account_id = account.id.clone();
-    codex_quota::refresh_quotas_for_account_ids_in_background(
-        std::slice::from_ref(&account_id),
+    let result = codex_quota::refresh_quotas_for_account_ids_in_background(
+        std::slice::from_ref(&account.id),
         true,
     )
     .await?;
-    let latest = codex_account::load_account(&account_id).unwrap_or(account);
-    let today = usage.await.ok().and_then(|result| result.ok()).map(locked_today);
+    let Some((_, quota)) = result.into_iter().next() else {
+        return Ok(None);
+    };
+    let mut reading = sanitize_locked_account(&account);
+    reading.quota = Some(quota?);
+    reading.quota_error = None;
+    reading.usage_updated_at = Some(Local::now().timestamp());
+    Ok(Some(reading))
+}
 
-    Ok(HudLockedPayload {
-        account: Some(sanitize_locked_account(&latest)),
-        today,
+fn query_locked_agy_usage() -> Result<HudLockedToday, String> {
+    let report = agy::history::today_usage()?;
+    if report["discoveryFailed"] == true
+        || report["failedSources"]
+            .as_array()
+            .is_some_and(|sources| !sources.is_empty())
+    {
+        return Err("AGY 今日用量读取不完整".into());
+    }
+    let sources = report["sources"]
+        .as_object()
+        .ok_or("AGY 今日用量格式无效")?;
+    let tokens = sources
+        .values()
+        .filter_map(|value| value.as_u64())
+        .fold(0_u64, u64::saturating_add);
+    Ok(HudLockedToday {
+        tokens,
+        cost_usd: None,
     })
+}
+
+fn agy_quota_reading(quota: &serde_json::Value) -> HudLockedAgyQuota {
+    let mut reading = HudLockedAgyQuota::default();
+    for group in quota["groups"].as_array().into_iter().flatten() {
+        for bucket in group["buckets"].as_array().into_iter().flatten() {
+            let Some(value) = bucket["remaining"]
+                .as_f64()
+                .filter(|value| (0.0..=1.0).contains(value))
+            else {
+                continue;
+            };
+            let slot = match bucket["window"].as_str() {
+                Some("5h") => &mut reading.hourly,
+                Some("weekly") => &mut reading.weekly,
+                None | Some("") => &mut reading.model,
+                _ => continue,
+            };
+            *slot = Some(slot.map_or(value, |previous| previous.min(value)));
+        }
+    }
+    reading
+}
+
+type AgyTarget = agy::runtime::Target;
+
+fn signed_in_agy(
+    preferred_distro: Option<&str>,
+) -> Result<Option<(AgyTarget, serde_json::Value)>, String> {
+    let credential = |target: &AgyTarget| {
+        target
+            .status_for_display(true)
+            .map(|mut status| status["credential"].take())
+    };
+    if let Some(distro) = preferred_distro {
+        let target = if distro.is_empty() {
+            AgyTarget::Windows
+        } else {
+            if !agy::runtime::running_targets()?
+                .iter()
+                .any(|running| running == distro)
+            {
+                return Err("当前 AGY 所在的 WSL 发行版未运行".into());
+            }
+            AgyTarget::Wsl {
+                distro: distro.to_owned(),
+            }
+        };
+        let value = credential(&target)?;
+        return Ok((!value.is_null()).then_some((target, value)));
+    }
+    let target = AgyTarget::Windows;
+    let mut failure = match credential(&target) {
+        Ok(value) if !value.is_null() => return Ok(Some((target, value))),
+        Ok(_) => None,
+        Err(error) => Some(error),
+    };
+    for distro in agy::runtime::running_targets()? {
+        let target = AgyTarget::Wsl { distro };
+        match credential(&target) {
+            Ok(value) if !value.is_null() => return Ok(Some((target, value))),
+            Ok(_) => {}
+            Err(error) => failure = Some(error),
+        }
+    }
+    failure.map_or(Ok(None), Err)
+}
+
+/// 查询已经登录的 AGY CLI。Desko 账号库和 CLI 的当前登录均保持原样。
+async fn refresh_locked_agy_quota(
+    preferred_distro: Option<String>,
+) -> Result<Option<HudLockedAgyQuota>, String> {
+    use sha2::{Digest, Sha256};
+    let active =
+        tauri::async_runtime::spawn_blocking(move || signed_in_agy(preferred_distro.as_deref()))
+            .await
+            .map_err(|_| "AGY 刷新中断")??;
+    let Some((target, credential)) = active else {
+        return Ok(None);
+    };
+    let mut credential = agy::oauth::identify(credential).await?;
+    let email = agy::email(&credential).ok_or("无法确认 AGY 登录")?;
+    credential["id_token_email"] = serde_json::json!(email);
+    let digest = Sha256::digest(email.to_ascii_lowercase().as_bytes());
+    let id = uuid::Uuid::from_slice(&digest[..16])
+        .map_err(|_| "无法初始化 AGY 额度查询")?
+        .to_string();
+    let query_email = email.clone();
+    let query_credential = credential.clone();
+    let quota = tauri::async_runtime::spawn_blocking(move || {
+        let result = target.quota_for_credential(&id, &query_email, &query_credential)?;
+        agy::quota(&result["usage"])
+    })
+    .await
+    .map_err(|_| "AGY 刷新中断")?;
+    let quota = match quota {
+        Ok(quota) => quota,
+        Err(_) => agy::legacy_quota::refresh(&email, &credential).await?.0,
+    };
+    Ok(Some(agy_quota_reading(&quota)))
+}
+
+/// 本地用量和联网额度分开读取，网络请求不会阻塞用量刷新。
+#[tauri::command]
+pub async fn desko_hud_refresh_locked(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    source: HudLockedSource,
+    refresh_quota: bool,
+    agy_distro: Option<String>,
+) -> Result<HudLockedPayload, String> {
+    if window.label() != MAIN_LABEL {
+        return Err("请由主窗口刷新挂件".into());
+    }
+    authorize_locked_hud(&app, state.inner(), source)?;
+    let mut payload = HudLockedPayload::default();
+    if refresh_quota {
+        match source {
+            HudLockedSource::Codex => match refresh_locked_codex_quota().await {
+                Ok(account) => payload.account = account,
+                Err(_) => payload.quota_failed = true,
+            },
+            HudLockedSource::Antigravity => match refresh_locked_agy_quota(agy_distro).await {
+                Ok(quota) => payload.agy_quota = quota,
+                Err(_) => payload.quota_failed = true,
+            },
+        }
+    } else {
+        let usage = tauri::async_runtime::spawn_blocking(move || match source {
+            HudLockedSource::Codex => query_locked_codex_usage(),
+            HudLockedSource::Antigravity => query_locked_agy_usage(),
+        })
+        .await;
+        match usage {
+            Ok(Ok(today)) => payload.today = Some(today),
+            _ => payload.usage_failed = true,
+        }
+    }
+    authorize_locked_hud(&app, state.inner(), source)?;
+    Ok(payload)
 }
 
 #[cfg(test)]
@@ -536,11 +1003,19 @@ mod tests {
             .to_physical(1.5);
 
         let compact_position = clamp_to_monitor(edge, &work_area, compact);
-        assert_eq!(compact_position, PhysicalPosition::new(-210, 941));
+        assert_eq!(compact_position, PhysicalPosition::new(-234, 935));
         assert_eq!(
             clamp_to_monitor(compact_position, &work_area, expanded),
-            PhysicalPosition::new(-408, 818)
+            PhysicalPosition::new(-486, 806)
         );
+        #[cfg(windows)]
+        {
+            let (surface, offset) = fixed_hud_geometry(compact_position, &work_area, 1.5);
+            assert_eq!(surface, PhysicalPosition::new(-486, 806));
+            assert_eq!(offset, (252, 129));
+            assert_eq!(offset.0 + compact.width as i32, expanded.width as i32);
+            assert_eq!(offset.1 + compact.height as i32, expanded.height as i32);
+        }
     }
 
     #[test]
@@ -557,6 +1032,7 @@ mod tests {
                 tokens: 1234,
                 cost_usd: Some(0.25),
             }),
+            ..HudLockedPayload::default()
         };
         let json = serde_json::to_value(payload).expect("serialize hud payload");
         let account = json["account"].as_object().expect("account object");
@@ -580,6 +1056,29 @@ mod tests {
         assert_eq!(account["auth_mode"], "oauth");
         assert_eq!(json["today"]["tokens"], 1234);
         assert_eq!(json["today"]["costUsd"], 0.25);
+    }
+
+    #[test]
+    fn locked_agy_payload_only_exposes_current_remaining_fractions() {
+        let quota = serde_json::json!({
+            "groups": [{
+                "name": "Example",
+                "buckets": [
+                    {"window": "5h", "remaining": 0.65, "name": "First model"},
+                    {"window": "5h", "remaining": 0.25, "name": "Second model"},
+                    {"window": "weekly", "remaining": 0.7},
+                    {"window": "weekly", "remaining": -0.1},
+                    {"window": null, "remaining": 0.4}
+                ]
+            }],
+            "credential": {"email": "private@example.test"}
+        });
+        let payload = HudLockedPayload {
+            agy_quota: Some(agy_quota_reading(&quota)),
+            ..HudLockedPayload::default()
+        };
+        let json = serde_json::to_value(payload).expect("serialize HUD readings");
+        assert_eq!(json["agyQuota"], serde_json::json!({"hourly": 0.25, "weekly": 0.7, "model": 0.4}));
     }
 
     #[test]

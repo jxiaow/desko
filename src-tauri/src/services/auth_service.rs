@@ -127,12 +127,13 @@ pub fn change_master_password_prepared<T>(
         rewrapped = serde_json::to_string(&sealed_new).map_err(|e| AppError::Crypto(e.to_string()))?;
         extra_meta.push((crate::services::backup_service::META_KEY, rewrapped));
     }
-    if let Some(json) = db.get_meta(crate::services::cloud_service::META_CFG)?.filter(|s| !s.is_empty()) {
+    for key in [crate::services::cloud_service::META_CFG, crate::services::antigravity::ACCOUNTS_KEY] {
+        let Some(json) = db.get_meta(key)?.filter(|s| !s.is_empty()) else { continue };
         let sealed: EncryptedData = serde_json::from_str(&json)
             .map_err(|e| AppError::Crypto(e.to_string()))?;
         let plain = decrypt_password(&sealed, old_key)?;
         let next = encrypt_password(&plain, &new_key)?;
-        extra_meta.push((crate::services::cloud_service::META_CFG,
+        extra_meta.push((key,
             serde_json::to_string(&next).map_err(|e| AppError::Crypto(e.to_string()))?));
     }
     // 小记域密钥的主密钥封条跟着换封；解不开（历史坏数据）就留旧的，不拦改密

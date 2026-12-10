@@ -5,8 +5,9 @@ import { useAuthStore } from '../../stores/auth'
 import AppIcon from '../shared/AppIcon.vue'
 
 const emit = defineEmits<{ unlockComplete: [] }>()
-const { unlock } = useAuthStore()
+const auth = useAuthStore()
 const webRuntime = isWebRuntime()
+const idleLocked = computed(() => !webRuntime && auth.appState === 'idle-locked')
 
 const unlockPwd = ref('')
 const unlockErr = ref('')
@@ -96,7 +97,8 @@ const doUnlock = async () => {
   unlocking.value = true
   unlockErr.value = ''
   try {
-    await unlock(unlockPwd.value, onUnlockSuccess)
+    if (idleLocked.value) await auth.resumeIdleLock(onUnlockSuccess)
+    else await auth.unlock(unlockPwd.value, onUnlockSuccess)
   } catch (e: any) {
     const message = String(e?.message ?? e)
     unlockErr.value = message === '密码错误' ? '主密码错误，请重试' : message
@@ -144,7 +146,7 @@ onUnmounted(() => {
       </button>
 
       <form class="lock-form" :aria-busy="unlocking" @submit.prevent="doUnlock">
-        <div class="auth-password-field">
+        <div v-if="!idleLocked" class="auth-password-field">
           <input
             v-model="unlockPwd"
             class="unlock-input"
@@ -165,8 +167,8 @@ onUnmounted(() => {
             <AppIcon :name="revealed ? 'eyeOff' : 'eye'" />
           </button>
         </div>
-        <button class="unlock-btn auth-submit" type="submit" :aria-label="webRuntime ? '登录' : '解锁'" :disabled="unlocking">
-          {{ unlocking ? (webRuntime ? '正在登录…' : '正在解锁…') : (webRuntime ? '登录' : '解锁案头 Desko') }}
+        <button class="unlock-btn auth-submit" type="submit" :aria-label="webRuntime ? '登录' : idleLocked ? '继续使用' : '解锁'" :disabled="unlocking">
+          {{ unlocking ? (webRuntime ? '正在登录…' : '正在解锁…') : (webRuntime ? '登录' : idleLocked ? '继续使用' : '解锁案头 Desko') }}
         </button>
         <div class="unlock-error-slot auth-error-slot" aria-live="polite"><span id="unlock-error" class="unlock-error">{{ unlockErr }}</span></div>
       </form>

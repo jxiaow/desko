@@ -34,7 +34,7 @@ describe('module state', () => {
     vi.clearAllMocks()
   })
 
-  it('读不到设置就没有入口：八块一律默认关', async () => {
+  it('读不到设置就没有入口：所有模块默认关闭', async () => {
     const { loadModuleFlags, moduleFlags } = await loadState()
     mockInvoke.mockRejectedValue(new Error('db down'))
     await loadModuleFlags()

@@ -24,29 +24,4 @@ const methods = [
   </div>
 </template>
 
-<style scoped>
-.auth-tabs {
-  display: flex;
-  flex-shrink: 0;
-  gap: clamp(8px, 3vw, 18px);
-  padding-inline: 20px;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-}
-.auth-tabs button {
-  height: 36px;
-  padding: 0;
-  flex-shrink: 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.auth-tabs [aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
-.auth-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.auth-tabs button:disabled { opacity: .55; cursor: wait; }
-</style>
+<style scoped src="../shared/account-auth-tabs.css"></style>

@@ -649,7 +649,7 @@ export interface E2EBridge {
 
 const DEFAULT_MASTER_PASSWORD = 'e2e-master-123'
 // 与 src-tauri/src/commands/settings.rs 的 ALLOWED_KEYS 保持一致
-const SETTINGS_ALLOWED_KEYS = ['auto_lock_timeout', 'lock_on_close', 'lock_on_system_lock', 'theme', 'accent', 'background_atmosphere', 'window_material', 'note_paste_cleanup', 'sidebar_collapsed', 'workspace_directory_open', 'workspace_directory_pinned', 'auto_backup_interval', 'auto_backup_realtime', 'keep_remote', 'terminal', 'notes_enabled', 'entries_enabled', 'files_enabled', 'mfa_enabled', 'fileshare_enabled', 'tunnel_enabled', 'codex_enabled', 'bypass_enabled', 'codex_quota_auto_refresh_minutes', 'codex_quota_alert_threshold', 'codex_hud_enabled', 'codex_hud_skin', 'codex_hud_ambient', 'codex_hud_pinned']
+const SETTINGS_ALLOWED_KEYS = ['auto_lock_timeout', 'idle_lock_passwordless', 'lock_on_close', 'lock_on_system_lock', 'theme', 'accent', 'background_atmosphere', 'window_material', 'note_paste_cleanup', 'sidebar_collapsed', 'workspace_directory_open', 'workspace_directory_pinned', 'auto_backup_interval', 'auto_backup_realtime', 'keep_remote', 'terminal', 'notes_enabled', 'entries_enabled', 'files_enabled', 'mfa_enabled', 'fileshare_enabled', 'tunnel_enabled', 'codex_enabled', 'antigravity_enabled', 'antigravity_quota_settings', 'bypass_enabled', 'codex_quota_auto_refresh_minutes', 'codex_quota_alert_threshold', 'codex_hud_enabled', 'codex_hud_skin', 'codex_hud_ambient', 'codex_hud_pinned', 'hud_source']
 
 /** 与 Rust 端 backup::LOCAL_FLOOR 对齐：传上云的包本地只留这么几份兜底 */
 const LOCAL_FLOOR = 3
@@ -751,6 +751,7 @@ class MockBackend {
   /** 全库一把小记口令：空串表示还没设过；noteOpen 对齐 AppState.note_key */
   private notePass = ''
   private noteOpen = false
+  private canResumeIdleLock = false
   private noteDrafts = new Map<string, { title: string; content_html: string; category?: string | null }>()
   private webAccess = { running: false, lan: false, port: 8420, urls: [] as string[] }
   private notesUpdateFailCount = 0
@@ -768,6 +769,7 @@ class MockBackend {
     // 域口令跟着 state 一起重建：config 给了口令才算设过，noteOpen 才顺带解开
     this.noteUnlocked.clear()
     this.noteDrafts.clear()
+    this.canResumeIdleLock = false
     this.notesUpdateFailCount = config.notesUpdateFailCount ?? 0
     this.notePass = config.notePassphrase ?? ''
     this.noteOpen = !!config.noteOpen && !!this.notePass
@@ -1156,6 +1158,7 @@ class MockBackend {
       },
       queueDialog: (value: unknown) => this.dialogQueue.push(value),
       emitEvent: (event: string, payload?: unknown) => {
+        if (event === 'tray-lock') this.canResumeIdleLock = false
         if (event === 'tray-lock' && (payload as { resetDrafts?: boolean } | undefined)?.resetDrafts) {
           this.noteDrafts.clear()
           this.noteUnlocked.clear()
@@ -1998,14 +2001,30 @@ class MockBackend {
         throw ERR_WRONG_PASSWORD
       }
       this.state.unlocked = true
+      this.canResumeIdleLock = false
       this.state.unlockAttempts = 0
       this.state.unlockBlockedUntil = 0
     },
 
     lock: () => {
+      this.canResumeIdleLock = false
       this.state.unlocked = false
       this.noteUnlocked.clear()
       this.noteOpen = false
+    },
+
+    lock_for_idle: () => {
+      if (!this.state.unlocked || this.state.settings.idle_lock_passwordless !== 'true') return false
+      this.commands.lock({})
+      this.canResumeIdleLock = true
+      return true
+    },
+
+    resume_idle_lock: () => {
+      if (!this.canResumeIdleLock) return false
+      this.canResumeIdleLock = false
+      this.state.unlocked = true
+      return true
     },
 
     change_master_password: ({ oldPassword, newPassword }) => {
@@ -3381,8 +3400,8 @@ class MockBackend {
           updatedAt: s.updatedAt,
           locationCount: 1,
           locations: [s.wsl
-            ? { instanceId: 'wsl-demo', instanceName: 'WSL', running: false, wsl: true }
-            : { instanceId: '__default__', instanceName: '默认实例', running: false }],
+            ? { instanceId: 'wsl-demo', instanceName: 'WSL', environment: 'WSL · Ubuntu', running: false, wsl: true }
+            : { instanceId: '__default__', instanceName: '默认实例', environment: '本机', running: false }],
           sessionKind: s.sessionKind,
         }))
     },
@@ -3407,7 +3426,7 @@ class MockBackend {
 
     /** 用量图：按会话更新时间落进本地日，模型与轮次取种子值；移出官方目录的会话当天随之减账 */
     codex_query_session_usage: ({ fromTimestamp, toTimestamp, windows }) => {
-      const query = (fromTimestamp: number | null | undefined) => {
+      const query = (fromTimestamp: number | null | undefined, sessions = this.state.codex.sessions) => {
         if (this.state.codex.usageFail) throw 'token 用量统计失败（e2e）'
         const from = Number(fromTimestamp ?? 0) || 0
         const to = Number(toTimestamp ?? 0) || Math.floor(Date.now() / 1000)
@@ -3449,7 +3468,7 @@ class MockBackend {
         const byHour = new Map<number, Bucket>()
         const byModel = new Map<string, Bucket>()
         const modelSessions: Record<string, (Bucket & { cwd: string; lastUsedAt: number; wsl?: boolean })[]> = {}
-        const inWindow = this.state.codex.sessions.filter((s) => s.updatedAt >= from && s.updatedAt < to)
+        const inWindow = sessions.filter((s) => s.updatedAt >= from && s.updatedAt < to)
         for (const s of inWindow) {
           const dk = dayKey(s.updatedAt)
           const midnight = new Date(s.updatedAt * 1000)
@@ -3487,7 +3506,7 @@ class MockBackend {
             { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 0, requestCount: 0, estimatedCostUsd: 0 as number | null },
           ),
           sessionCount: inWindow.length,
-          fileCount: this.state.codex.sessions.length,
+          fileCount: sessions.length,
         }
         const days = [...byDay.values()].sort((a, b) => a.key.localeCompare(b.key))
         const models = [...byModel.values()].sort(
@@ -3504,12 +3523,36 @@ class MockBackend {
           scanMillis: this.state.codex.usageScanMillis,
         }
       }
-      const report = query(fromTimestamp)
+      const environmentGroups = new Map<string, CodexSessionSeed[]>()
+      for (const session of this.state.codex.sessions) {
+        const label = session.wsl ? 'WSL · Ubuntu' : '本机'
+        const group = environmentGroups.get(label) ?? []
+        group.push(session)
+        environmentGroups.set(label, group)
+      }
+      const queryEnvironments = (start: number | null | undefined) => ({
+        ...query(start),
+        byEnvironment: Object.fromEntries([...environmentGroups].map(([label, sessions]) => {
+          const directories = new Map<string, CodexSessionSeed[]>()
+          for (const session of sessions) {
+            const path = session.cwd.trim()
+            if (!path) continue
+            const group = directories.get(path) ?? []
+            group.push(session)
+            directories.set(path, group)
+          }
+          return [label, {
+            ...query(start, sessions),
+            byDirectory: Object.fromEntries([...directories].map(([path, group]) => [path, query(start, group)])),
+          }]
+        })),
+      })
+      const report = queryEnvironments(fromTimestamp)
       if (!windows) return report
       return { ...report, windows: Object.fromEntries(
         Object.entries(windows as Record<string, number | null>)
           .filter(([, from]) => from !== (fromTimestamp ?? null))
-          .map(([key, from]) => [key, query(from)]),
+          .map(([key, from]) => [key, queryEnvironments(from)]),
       ) }
     },
 

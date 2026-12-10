@@ -19,8 +19,10 @@ beforeEach(() => {
 })
 afterEach(() => wrapper?.unmount())
 
-async function open() {
-  vi.mocked(listen).mock.calls[0][1]({ event: 'tray-quit', id: 1, payload: null })
+async function open(event = 'tray-quit') {
+  const listener = vi.mocked(listen).mock.calls.find(([name]) => name === event)?.[1]
+  if (!listener) throw new Error(`No listener for ${event}`)
+  listener({ event, id: 1, payload: null })
   await flushPromises()
 }
 
@@ -79,12 +81,34 @@ it('退出命令失败后恢复按钮，允许取消', async () => {
   expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
 })
 
-it('卸载发生在监听注册完成前，也会释放监听', async () => {
-  let registered!: (value: () => void) => void
-  vi.mocked(listen).mockImplementation(() => new Promise(resolve => { registered = resolve }))
+it('安装器请求会保存草稿并退出，无需在应用中重复确认', async () => {
+  let saved!: () => void
+  flushSave.mockImplementation(() => new Promise<void>(resolve => { saved = resolve }))
+  wrapper = mount(QuitDialog)
+  await flushPromises()
+  await open('installer-quit')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  expect(invoke).not.toHaveBeenCalled()
+  saved()
+  await flushPromises()
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('quit_app')
+})
+
+it('安装时保存失败会显示错误并保持程序运行', async () => {
+  flushSave.mockRejectedValueOnce(new Error('无法写入小记'))
+  wrapper = mount(QuitDialog)
+  await flushPromises()
+  await open('installer-quit')
+  expect(wrapper.get('[role="alert"]').text()).toContain('无法写入小记')
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+it('卸载发生在监听注册完成前，也会释放两个监听', async () => {
+  const registrations: Array<(value: () => void) => void> = []
+  vi.mocked(listen).mockImplementation(() => new Promise(resolve => registrations.push(resolve)))
   wrapper = mount(QuitDialog)
   wrapper.unmount()
-  registered(off)
+  registrations.forEach(registered => registered(off))
   await flushPromises()
-  expect(off).toHaveBeenCalledTimes(1)
+  expect(off).toHaveBeenCalledTimes(2)
 })

@@ -23,6 +23,8 @@ import {
   suspendCodexHudData,
   setCodexHudOpenHandler,
 } from './services/codexHud'
+import { agyAccountsViewRequest } from './services/api/antigravity'
+import type { HudSource } from './utils/codexHud'
 import type { SettingsTabId } from './modules/registry'
 import TitleBar from './components/layout/TitleBar.vue'
 import Sidebar from './components/layout/Sidebar.vue'
@@ -92,8 +94,9 @@ let lockInFlight: Promise<void> | null = null
 let lockGeneration = 0
 let lockIsForced = false
 let lockResetsDrafts = false
-const finishLock = async (resetDrafts: boolean) => {
-  // 挂件保留最近一次额度；账号与会话仍随应用锁定清除。
+let lockAllowsResume = false
+const finishLock = async (resetDrafts: boolean, allowResume: boolean, generation: number) => {
+  // 主窗口清除账号与会话，挂件切换到专用的实时聚合读取。
   suspendCodexHudData()
   showWebModules.value = false
   showSettings.value = false
@@ -104,7 +107,13 @@ const finishLock = async (resetDrafts: boolean) => {
   const webLogout = isWebRuntime() ? authApi.lock() : null
   if (webLogout) stopModuleSync()
   if (webLogout) appState.value = 'locked'
-  else await lock()
+  else if (allowResume) {
+    const suspended = await authApi.lockForIdle()
+    if (generation !== lockGeneration) return
+    if (suspended) appState.value = 'idle-locked'
+    else await lock()
+  } else await lock()
+  if (generation !== lockGeneration) return
   clearSensitiveState()
   if (webLogout || resetDrafts) {
     useEntriesStore().entries = []
@@ -122,10 +131,13 @@ const finishLock = async (resetDrafts: boolean) => {
 const doLock = (request: LockRequest = {}): Promise<void> => {
   const { resetDrafts = false } = request
   const forced = request.forced === true || resetDrafts
-  if (lockInFlight && (!resetDrafts || lockResetsDrafts) && (!forced || lockIsForced)) return lockInFlight
+  const allowResume = request.allowResume === true && !resetDrafts && !isWebRuntime()
+  if (lockInFlight && (allowResume
+    || !lockAllowsResume && (!resetDrafts || lockResetsDrafts) && (!forced || lockIsForced))) return lockInFlight
   const generation = ++lockGeneration
   lockIsForced = forced
   lockResetsDrafts = resetDrafts
+  lockAllowsResume = allowResume
   const run = async () => {
     if (forced) {
       if (resetDrafts) {
@@ -138,16 +150,16 @@ const doLock = (request: LockRequest = {}): Promise<void> => {
           toastStore.showToast('强制锁定时草稿保留失败：' + (e.message ?? e), 'error')
         }
       }
-    } else {
+    } else if (appState.value !== 'idle-locked') {
       try { await flushModulesBeforeLock() } catch (e: any) {
         if (generation === lockGeneration) toastStore.showToast('锁定已取消：' + (e.message ?? e), 'error')
         return
       }
     }
-    if (generation === lockGeneration) await finishLock(resetDrafts)
+    if (generation === lockGeneration) await finishLock(resetDrafts, allowResume, generation)
   }
   const task = run().finally(() => {
-    if (generation === lockGeneration) { lockInFlight = null; lockIsForced = false; lockResetsDrafts = false }
+    if (generation === lockGeneration) lockInFlight = null
   })
   lockInFlight = task
   return task
@@ -155,14 +167,19 @@ const doLock = (request: LockRequest = {}): Promise<void> => {
 
 useAutoLock(doLock, evictExpiredPasswords)
 
-const openCodexFromHud = () => {
-  void router.push('/codex')
-  requestCodexAccountsView()
+const openAccountFromHud = (source: HudSource) => {
+  if (source === 'antigravity') {
+    agyAccountsViewRequest.value++
+    void router.push('/antigravity')
+  } else {
+    requestCodexAccountsView()
+    void router.push('/codex')
+  }
 }
 
 const bootModules = async () => {
   await bootEnabledModules()
-  setCodexHudOpenHandler(openCodexFromHud)
+  setCodexHudOpenHandler(openAccountFromHud)
   await activateCodexHudBridge()
 }
 const onWebSessionExpired = () => {
@@ -179,7 +196,7 @@ onMounted(async () => {
     })
   }
   await checkInitialized()
-  setCodexHudOpenHandler(openCodexFromHud)
+  setCodexHudOpenHandler(openAccountFromHud)
   if (appState.value === 'unlocked') {
     await bootModules()
   } else {
@@ -234,7 +251,7 @@ function onGlobalKey(e: KeyboardEvent) {
     />
 
     <SetupPage v-if="appState === 'setup'" @setup-complete="bootModules" />
-    <UnlockPage v-else-if="appState === 'locked'" @unlock-complete="bootModules" />
+    <UnlockPage v-else-if="appState === 'locked' || appState === 'idle-locked'" @unlock-complete="bootModules" />
 
     <template v-else>
       <TitleBar :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />

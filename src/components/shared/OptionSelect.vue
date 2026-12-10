@@ -1,7 +1,6 @@
 <script setup lang="ts">
-/* 设置页的选项下拉：触发钮沿用 .select 的 28px 控制轴一档，
-   菜单走 PopoverMenu，避开 WebView2 原生 select 的系统深色弹层。 */
-import { ref } from 'vue'
+/* 触发钮沿用 .select 的 28px 控件样式，菜单使用 PopoverMenu。 */
+import { nextTick, onDeactivated, ref, useId, watch } from 'vue'
 import PopoverMenu from './PopoverMenu.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -10,6 +9,7 @@ defineOptions({ inheritAttrs: false })
 export interface OptionItem {
   value: string | number
   label: string
+  title?: string
 }
 
 const props = defineProps<{
@@ -23,47 +23,86 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
 
-const anchor = ref<HTMLElement | null>(null)
+const anchor = ref<HTMLButtonElement | null>(null)
 const open = ref(false)
+const menuId = useId()
 
 const currentLabel = () =>
-  props.options.find((o) => o.value === props.modelValue)?.label ?? ''
+  props.options.find((option) => option.value === props.modelValue)?.label ?? ''
 
-const toggle = (e: MouseEvent) => {
-  if (open.value) {
-    open.value = false
+function menuItems() {
+  return Array.from(document.getElementById(menuId)?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+}
+
+function close(restoreFocus = false) {
+  if (restoreFocus || document.getElementById(menuId)?.contains(document.activeElement)) {
+    anchor.value?.focus({ preventScroll: true })
+  }
+  open.value = false
+}
+
+async function show(last = false) {
+  if (props.disabled) return
+  open.value = true
+  await nextTick()
+  const items = menuItems()
+  const selected = items.find(item => item.getAttribute('aria-checked') === 'true')
+  const target = selected ?? (last ? items[items.length - 1] : items[0])
+  target?.focus()
+}
+
+function navigate(event: KeyboardEvent) {
+  if (event.key === 'Tab') {
+    close(true)
     return
   }
-  anchor.value = e.currentTarget as HTMLElement
-  open.value = true
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const items = menuItems()
+  const index = items.findIndex(item => item === document.activeElement)
+  const last = items.length - 1
+  if (event.key === 'Home') items[0]?.focus()
+  else if (event.key === 'End') items[last]?.focus()
+  else if (event.key === 'ArrowDown') items[index === last ? 0 : index + 1]?.focus()
+  else items[index > 0 ? index - 1 : last]?.focus()
 }
 
-const pick = (v: string | number) => {
-  open.value = false
-  if (v !== props.modelValue) emit('update:modelValue', v)
+function pick(value: string | number) {
+  close(true)
+  if (value !== props.modelValue) emit('update:modelValue', value)
 }
+
+watch(() => props.disabled, disabled => { if (disabled) close() })
+onDeactivated(() => { open.value = false })
 </script>
 
 <template>
   <button
+    ref="anchor"
     v-bind="$attrs"
     type="button"
     class="select opt-trigger"
     :disabled="disabled"
+    aria-haspopup="menu"
+    :aria-controls="open ? menuId : undefined"
     :aria-expanded="open"
-    @click="toggle"
+    @click="open ? close() : show()"
+    @keydown.down.prevent="show()"
+    @keydown.up.prevent="show(true)"
   >
     <span class="opt-value">{{ currentLabel() }}</span>
-      <AppIcon class="opt-chev" :class="{ up: open }" name="chevDown" :size="12" />
+    <AppIcon class="opt-chev" :class="{ up: open }" name="chevDown" :size="12" />
   </button>
-  <PopoverMenu v-if="open && anchor" :anchor="anchor" :width="menuWidth" :match-width="matchWidth" modal align="start" @close="open = false">
+  <PopoverMenu v-if="open && anchor" :anchor="anchor" :width="menuWidth" :match-width="matchWidth" :max-height="320"
+    modal align="start" :panel-id="menuId" @keydown="navigate" @close="close()">
     <button
       v-for="o in options"
       :key="o.value"
       type="button"
       role="menuitemradio"
+      tabindex="-1"
       :aria-checked="o.value === modelValue"
-      :title="o.label"
+      :title="o.title || o.label"
       class="pop-item opt-item"
       :class="{ on: o.value === modelValue }"
       @click="pick(o.value)"

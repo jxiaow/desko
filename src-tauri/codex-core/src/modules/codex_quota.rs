@@ -1734,34 +1734,31 @@ async fn refresh_account_quota_once(
         return Ok(result.quota);
     }
 
-    // 检查 token 是否过期，如果过期则刷新
-    if crate::modules::codex_oauth::is_token_expired(&account.tokens.access_token) {
-        match refresh_account_tokens(&mut account, "Token 已过期").await {
-            Ok(()) => {
-                logger::log_info(&format!("账号 {} 的 Token 刷新成功", account.email));
-
-                sync_subscription_expiry_from_current_id_token(&mut account);
-                normalize_subscription_retry_state(&mut account);
-
-                codex_account::save_account(&account)?;
-            }
-            Err(e) => {
-                logger::log_error(&format!("账号 {} Token 刷新失败: {}", account.email, e));
-                let message = e;
-                if write_quota_error(&mut account, message.clone()) {
-                    if let Err(save_err) = codex_account::save_account(&account) {
-                        logger::log_warn(&format!("写入 Codex 配额错误失败: {}", save_err));
-                    }
-                }
-                return Err(message);
-            }
-        }
-    }
-
     let subscription_options = SubscriptionRefreshOptions {
         force: options.force_subscription_refresh,
     };
-    let result = match fetch_quota(&account).await {
+    let mut result = fetch_quota(&account).await;
+    if !account.is_web_session_auth() && result.as_ref().is_err_and(|error| {
+        error.starts_with("API 返回错误 401 Unauthorized [error_code:token_expired]")
+    }) {
+        match codex_account::recover_quota_bearer(&account).await {
+            Ok(current) if current.tokens.access_token != account.tokens.access_token
+                && !crate::modules::codex_oauth::is_token_expired(&current.tokens.access_token) =>
+            {
+                account = current;
+                result = fetch_quota(&account).await;
+            }
+            Ok(_) => {}
+            Err(error) if codex_account::is_refresh_ownership_deferred_error(&error) => {
+                return account.quota.ok_or_else(|| "暂未获取到最新额度，请稍后重试".into());
+            }
+            Err(error) => {
+                account = codex_account::load_account(account_id).unwrap_or(account);
+                result = Err(error);
+            }
+        }
+    }
+    let result = match result {
         Ok(result) => result,
         Err(e) => {
             // Retrying subscription through an unavailable local proxy only adds

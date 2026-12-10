@@ -6,9 +6,12 @@ import { errText } from '../../services/api/backup'
 import {
   loadSessionTokens,
   loadSessions,
+  matchesSessionEnvironment,
   moveSessionToTrash,
   moveSessionsToTrash,
   sessionDirectoryFilter,
+  sessionEnvironmentFilter,
+  sessionEnvironmentOptions,
   sessionOpenId,
   sessionQuery,
   sessionSearchMode,
@@ -24,6 +27,7 @@ import {
 import { useConfirmStore } from '../../stores/confirm'
 import { useToastStore } from '../../stores/toast'
 import AppIcon from '../shared/AppIcon.vue'
+import OptionSelect from '../shared/OptionSelect.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import CodexSessionDetail from './CodexSessionDetail.vue'
 import CodexUsageNotes from './CodexUsageNotes.vue'
@@ -77,7 +81,7 @@ function downloadSessionFile() {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-/** 返回页面保留目录筛选与选中会话；刷新不改变列表布局。 */
+/** 返回页面保留筛选与选中会话；刷新不改变列表布局。 */
 let locationReady = false
 let locationHandled = false
 async function locateRequestedSession() {
@@ -86,6 +90,7 @@ async function locateRequestedSession() {
   locationHandled = true
   const target = sessions.value.find(session => session.sessionId === id)
   if (target) {
+    if (!matchesSessionEnvironment(target, sessionEnvironmentFilter.value)) sessionEnvironmentFilter.value = ''
     sessionDirectoryFilter.value = null
     await nextTick()
     if (!active) return
@@ -103,6 +108,9 @@ async function locateRequestedSession() {
   emit('located')
 }
 onMounted(async () => {
+  void invoke<string>('get_setting', { key: 'codex_session_windows_temp_dir' })
+    .then(value => { if (active && typeof value === 'string') windowsTempRoot.value = value })
+    .catch(() => {})
   await loadSessions({ background: sessionsLoaded.value })
   locationReady = true
   void locateRequestedSession()
@@ -147,13 +155,34 @@ function addSum(acc: TokenSum, t: CodexSessionTokenStats): void {
   acc.cost = acc.cost != null && t.estimatedCostUsd != null ? acc.cost + t.estimatedCostUsd : null
 }
 
+const TEMP_DIRECTORY_GROUP = '[temporary]'
+const PROJECT_DIRECTORIES = '[projects]'
+const windowsTempRoot = ref('')
+function isTempDirectory(cwd: string): boolean {
+  const path = cwd.trim().replaceAll('\\', '/').replace(/^\/\/(?:wsl\.localhost|wsl\$)\/[^/]+/i, '')
+  if (/^[a-z]:\//i.test(path) || path.startsWith('//')) {
+    const normalized = path.toLowerCase().replace(/\/+$/, '')
+    const root = windowsTempRoot.value.replaceAll('\\', '/').toLowerCase().replace(/\/+$/, '')
+    if (root && (normalized === root || normalized.startsWith(root + '/'))) return true
+    return /^[a-z]:\/(?:users\/[^/]+\/appdata\/local|windows)\/temp(?:\/|$)/i.test(normalized)
+  }
+  return /^(?:\/private)?\/(?:var\/)?tmp(?:\/|$)/.test(path)
+}
+
+const environmentOptions = computed(() => [
+  { value: '', label: '全部环境' },
+  ...sessionEnvironmentOptions.value.map(value => ({ value, label: value })),
+])
+const environmentSessions = computed(() => sessions.value.filter(session =>
+  matchesSessionEnvironment(session, sessionEnvironmentFilter.value)))
+
 const groups = computed(() => {
   const byCwd = new Map<
     string,
     { key: string; name: string; cwd: string; items: CodexSessionRecord[]; recent: number }
   >()
-  for (const s of sessions.value) {
-    const key = s.cwd.trim() || '∅'
+  for (const s of environmentSessions.value) {
+    const key = isTempDirectory(s.cwd) ? TEMP_DIRECTORY_GROUP : s.cwd.trim() || '∅'
     let g = byCwd.get(key)
     if (!g) {
       g = { key, name: groupName(s), cwd: s.cwd.trim(), items: [], recent: 0 }
@@ -167,6 +196,7 @@ const groups = computed(() => {
 
 /** 分组标题优先官方项目名，缺失时回退目录末段——与官方客户端的侧栏同一读法 */
 function groupName(s: CodexSessionRecord): string {
+  if (isTempDirectory(s.cwd)) return '临时目录'
   const named = (s.projectName || '').trim()
   if (named) return named
   const seg = s.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
@@ -176,12 +206,16 @@ function groupName(s: CodexSessionRecord): string {
 const notesAnchor = ref<HTMLElement | null>(null)
 const directoryAnchor = ref<HTMLElement | null>(null)
 const directoryOptions = computed(() => {
-  const options = [{ value: '*', label: '全部目录', name: '全部', count: sessions.value.length }, ...groups.value.map(g => ({
-    value: g.key, name: g.name, count: g.items.length, label: `${g.name} — ${g.cwd || '未知目录'}`,
+  const options = [{ value: '*', label: '全部目录', name: '全部', count: environmentSessions.value.length }, ...groups.value.map(g => ({
+    value: g.key, name: g.name, count: g.items.length, label: g.key === TEMP_DIRECTORY_GROUP ? g.name : `${g.name} — ${g.cwd || '未知目录'}`,
   }))]
+  const temporary = groups.value.find(group => group.key === TEMP_DIRECTORY_GROUP)
+  if (temporary || sessionDirectoryFilter.value === PROJECT_DIRECTORIES) {
+    options.splice(1, 0, { value: PROJECT_DIRECTORIES, label: '排除临时目录', name: '排除临时目录', count: environmentSessions.value.length - (temporary?.items.length ?? 0) })
+  }
   const chosen = sessionDirectoryFilter.value
   if (chosen !== null && !options.some(option => option.value === chosen)) {
-    const name = chosen === '∅' ? '未知目录' : chosen
+    const name = chosen === TEMP_DIRECTORY_GROUP ? '临时目录' : chosen === '∅' ? '未知目录' : chosen
     options.push({ value: chosen, label: name, name, count: 0 })
   }
   return options
@@ -193,7 +227,8 @@ function pickDirectory(value: string) {
   setDirectory(value)
 }
 const scopedGroups = computed(() => sessionDirectoryFilter.value === null
-  ? groups.value : groups.value.filter(group => group.key === sessionDirectoryFilter.value))
+  ? groups.value : groups.value.filter(group => sessionDirectoryFilter.value === PROJECT_DIRECTORIES
+    ? group.key !== TEMP_DIRECTORY_GROUP : group.key === sessionDirectoryFilter.value))
 const visibleSessions = computed(() => scopedGroups.value.flatMap(group => group.items)
   .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)))
 const allSum = computed(() => {
@@ -237,7 +272,11 @@ watch(() => selected.value?.sessionId, id => {
 function setDirectory(value: string | number) {
   sessionDirectoryFilter.value = value === '*' ? null : String(value)
 }
-watch(sessionDirectoryFilter, () => {
+function setEnvironment(value: string | number) {
+  sessionEnvironmentFilter.value = String(value)
+  sessionDirectoryFilter.value = null
+}
+watch([sessionEnvironmentFilter, sessionDirectoryFilter], () => {
   renderedCount.value = SESSION_BATCH_SIZE
   sessionOpenId.value = ''
 })
@@ -261,17 +300,19 @@ watch(sessions, () => {
 function trashCurrentDirectory() {
   if (sessionDirectoryFilter.value !== null) void askTrashDirectory(sessionDirectoryFilter.value === '∅' ? '' : sessionDirectoryFilter.value)
 }
+const canTrashCurrentDirectory = computed(() => {
+  const directory = sessionDirectoryFilter.value
+  return directory !== null && directory !== TEMP_DIRECTORY_GROUP && directory !== PROJECT_DIRECTORIES
+    && (!sessionEnvironmentFilter.value || sessionEnvironmentFilter.value === '本机')
+})
 
 const kindLabel = (kind: string) => (kind === 'subagent' ? '子代理' : kind === 'external' ? '外部' : '')
 
-/** 没有标题时显示完整会话 ID，空间不足时由布局自动换行。 */
-const idAsTitle = (s: CodexSessionRecord) => {
-  const t = s.title.trim()
-  return !t || t === s.sessionId
+const titleText = (s: CodexSessionRecord) => {
+  const title = s.title.trim()
+  return !title || title === s.sessionId ? '未命名会话' : title
 }
-const titleText = (s: CodexSessionRecord) => (idAsTitle(s) ? s.sessionId : s.title.trim())
 const isWsl = (s: CodexSessionRecord) => s.locations?.some(location => location.wsl) ?? false
-const titleTip = (s: CodexSessionRecord) => (idAsTitle(s) ? s.sessionId : s.title.trim())
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -371,12 +412,14 @@ function askTrash(s: CodexSessionRecord) {
 }
 
 async function askTrashDirectory(cwd: string) {
+  const environment = sessionEnvironmentFilter.value
   await runOnSession('directory:' + cwd, async () => {
     try {
       // 搜索只影响展示；目录操作先读取完整列表，并在确认中明确数量和路径。
       const records = await codexApi.listSessions()
       if (!active) return
-      const ids = records.filter(s => s.cwd.trim() === cwd.trim() && !isWsl(s)).map(s => s.sessionId)
+      const ids = records.filter(s => s.cwd.trim() === cwd.trim() && !isWsl(s)
+        && matchesSessionEnvironment(s, environment)).map(s => s.sessionId)
       if (!ids.length) { toastStore.showToast('此目录没有可移入回收站的会话'); return }
       confirmStore.showConfirm('将目录会话移到回收站',
         `将「${cwd || '未知目录'}」下的 ${ids.length} 条会话移入回收站？包含搜索未显示的会话，可从回收站恢复。不会删除项目文件。`,
@@ -438,16 +481,16 @@ function onListKeydown(e: KeyboardEvent) {
 
 <template>
   <div ref="viewElement" class="sess-view" :aria-busy="sessionsBusy || tokensBusy">
-    <CodexLoadingSkeleton v-if="sessionsBusy && !groups.length && sessionDirectoryFilter === null" variant="sessions" />
+    <CodexLoadingSkeleton v-if="sessionsBusy && !sessions.length && !sessionEnvironmentFilter && sessionDirectoryFilter === null" variant="sessions" />
 
-    <div v-else-if="sessionsError && !groups.length && sessionDirectoryFilter === null" class="empty-state module-empty-state">
+    <div v-else-if="sessionsError && !sessions.length && !sessionEnvironmentFilter && sessionDirectoryFilter === null" class="empty-state module-empty-state">
       <div class="empty-icon"><AppIcon name="alert" :size="24" /></div>
       <h1 class="empty-title">读不到官方会话目录</h1>
       <div class="empty-desc" :title="sessionsError">{{ sessionsError }}</div>
       <button class="action-btn primary" type="button" @click="loadSessions()">重试</button>
     </div>
 
-    <div v-else-if="!groups.length && sessionDirectoryFilter === null" class="empty-state module-empty-state">
+    <div v-else-if="!sessions.length && !sessionEnvironmentFilter && sessionDirectoryFilter === null" class="empty-state module-empty-state">
       <div class="empty-icon"><AppIcon name="navCodex" :size="24" /></div>
       <h1 class="empty-title">
         {{ sessionQuery.trim() ? (sessionSearchMode === 'content' ? '没有正文匹配的会话' : '没有标题匹配的会话') : '官方 Codex 还没有会话记录' }}
@@ -466,34 +509,40 @@ function onListKeydown(e: KeyboardEvent) {
 
       <div class="sess-browser" :class="{ 'has-detail': !!selected }">
         <div class="sess-list-pane">
-          <div v-if="sessionsLoaded && (sessions.length || sessionDirectoryFilter !== null)" class="sess-directory-bar">
-            <button class="btn-secondary sess-directory-select" type="button" aria-label="目录筛选" aria-haspopup="menu"
-              :aria-expanded="!!directoryAnchor" :class="{ active: sessionDirectoryFilter !== null }" :title="chosenDirectory?.label"
-              @click="directoryAnchor = directoryAnchor ? null : $event.currentTarget as HTMLElement">
-              <span>目录：{{ chosenDirectory?.name }}</span><AppIcon name="chevDown" :size="11" />
-            </button>
-            <button v-if="sessionDirectoryFilter !== null" class="btn-secondary directory-menu-button danger" type="button" :disabled="!!busyId" @click="trashCurrentDirectory">清空此目录</button>
-            <PopoverMenu v-if="directoryAnchor" :anchor="directoryAnchor" :width="300" align="start" panel-class="sess-directory-popover" @close="directoryAnchor = null">
-              <button v-for="option in directoryOptions" :key="option.value" class="pop-item sess-directory-option" type="button"
-                role="menuitemradio" :aria-label="option.label" :title="option.label" :aria-checked="chosenDirectory?.value === option.value"
-                @click="pickDirectory(option.value)">
-                <span>{{ option.label }}</span><small aria-hidden="true">{{ chosenDirectory?.value === option.value ? '✓ ' : '' }}{{ option.count }}</small>
+          <div v-if="sessionsLoaded || sessionEnvironmentFilter || sessionDirectoryFilter !== null" class="sess-filters">
+            <OptionSelect :model-value="sessionEnvironmentFilter" :options="environmentOptions" aria-label="会话环境"
+              :title="sessionEnvironmentFilter || '全部环境'"
+              :menu-width="200" @update:model-value="setEnvironment" />
+            <div class="sess-directory-bar">
+              <button class="select sess-directory-select" type="button" aria-label="目录筛选" aria-haspopup="menu"
+                :aria-expanded="!!directoryAnchor" :class="{ active: sessionDirectoryFilter !== null }" :title="chosenDirectory?.label"
+                @click="directoryAnchor = directoryAnchor ? null : $event.currentTarget as HTMLElement">
+                <span>目录：{{ chosenDirectory?.name }}</span><AppIcon name="chevDown" :size="11" />
               </button>
-            </PopoverMenu>
+              <button v-if="canTrashCurrentDirectory" class="btn-secondary directory-menu-button danger" type="button" :disabled="!!busyId" @click="trashCurrentDirectory">清空此目录</button>
+              <PopoverMenu v-if="directoryAnchor" :anchor="directoryAnchor" :width="300" :max-height="320" align="start" @close="directoryAnchor = null">
+                <button v-for="option in directoryOptions" :key="option.value" class="pop-item sess-directory-option" type="button"
+                  role="menuitemradio" :aria-label="option.label" :title="option.label" :aria-checked="chosenDirectory?.value === option.value"
+                  @click="pickDirectory(option.value)">
+                  <span>{{ option.label }}</span><small aria-hidden="true">{{ chosenDirectory?.value === option.value ? '✓ ' : '' }}{{ option.count }}</small>
+                </button>
+              </PopoverMenu>
+            </div>
           </div>
           <header class="sess-topbar" :title="sumReady ? sumText : undefined">
             <div class="sess-summary-strip">
               <div class="sess-summary-values">
-                <span>当前列表 {{ visibleSessions.length }} 条</span>
-                <span class="sess-dot" aria-hidden="true">·</span>
-                <span v-if="sumReady" class="hero-num" :title="`${num(allSum.total)} Token`">{{ compact(allSum.total) }} Token</span>
-                <span v-else class="hero-placeholder" aria-hidden="true"></span>
-                <template v-if="sumReady">
-                  <span class="sess-dot" aria-hidden="true">·</span>
+                <span class="sess-summary-group">
+                  <span>{{ visibleSessions.length }} 条会话</span>
+                  <span aria-hidden="true">·</span>
+                  <span v-if="sumReady" class="hero-num" :title="`${num(allSum.total)} Token`">{{ compact(allSum.total) }} Token</span>
+                  <span v-else class="hero-placeholder" aria-hidden="true"></span>
+                </span>
+                <span v-if="sumReady" class="sess-summary-group">
                   <span :title="formatUsageCostDetail(allSum.cost)">{{ formatUsageCost(allSum.cost) }}</span>
-                  <span class="sess-dot" aria-hidden="true">·</span>
+                  <span aria-hidden="true">·</span>
                   <span>{{ num(allSum.requests) }} 次请求</span>
-                </template>
+                </span>
                 <span v-if="tokensBusy" class="hero-pending" role="status">{{ sumReady ? '更新中…' : '读取中…' }}</span>
               </div>
               <button class="sess-info-btn" type="button" aria-label="统计说明" title="统计说明" :aria-expanded="!!notesAnchor" @click="notesAnchor = notesAnchor ? null : $event.currentTarget as HTMLElement">
@@ -507,22 +556,23 @@ function onListKeydown(e: KeyboardEvent) {
             </PopoverMenu>
           </header>
           <div class="sess-list" @keydown="onListKeydown">
-            <article v-for="s in renderedSessions" :key="s.sessionId" class="sess-item" :class="{ 'is-selected': selected?.sessionId === s.sessionId }">
-              <button class="sess-row" type="button"
-                :data-sid="s.sessionId" :aria-expanded="selected?.sessionId === s.sessionId" :aria-controls="`session-detail-${s.sessionId}`" :aria-label="`${titleTip(s)}${isWsl(s) ? '，WSL' : ''}，${selected?.sessionId === s.sessionId ? '收起详情' : '查看详情'}`" @click="selectSession(s)">
-                <span class="sess-main">
-                  <span class="sess-title" :class="{ mono: idAsTitle(s) }" :title="titleTip(s)">{{ titleText(s) }}</span>
-                  <span class="sess-meta">
-                    <span v-if="isWsl(s)" class="badge off sess-source">WSL</span>
-                    <span class="sess-project chip" :title="s.cwd || '未知目录'">{{ groupName(s) }}</span>
-                    <span v-if="whenText(s.updatedAt)" class="sess-dot" aria-hidden="true">·</span>
-                    <span v-if="whenText(s.updatedAt)" class="sess-time" :title="whenText(s.updatedAt)">{{ whenText(s.updatedAt) }}</span>
-                    <span v-if="s.sessionKind !== 'conversation'" class="badge off">{{ kindLabel(s.sessionKind) }}</span>
+            <article v-for="s in renderedSessions" :key="s.sessionId" class="sess-item session-list-entry" :class="{ 'is-selected': selected?.sessionId === s.sessionId }">
+              <button class="sess-row session-list-row" type="button"
+                :data-sid="s.sessionId" :aria-expanded="selected?.sessionId === s.sessionId" :aria-controls="`session-detail-${s.sessionId}`" :aria-label="`${titleText(s)}${isWsl(s) ? '，WSL' : ''}，${selected?.sessionId === s.sessionId ? '收起详情' : '查看详情'}`" @click="selectSession(s)">
+                <span class="sess-title session-list-title" :title="titleText(s)">{{ titleText(s) }}</span>
+                <span class="sess-meta session-list-meta">
+                  <span class="session-list-project" :title="s.cwd || '未知目录'">{{ groupName(s) }}</span>
+                  <span v-if="s.updatedAt" class="session-list-time">{{ whenText(s.updatedAt) }}</span>
+                  <span v-if="isWsl(s) || kindLabel(s.sessionKind)" class="session-list-tags">
+                    <span v-if="isWsl(s)" class="sess-source">WSL</span>
+                    <span v-if="kindLabel(s.sessionKind)" class="sess-kind">{{ kindLabel(s.sessionKind) }}</span>
                   </span>
+                  <span v-if="statsOf(s.sessionId)" class="session-list-token" :title="`${num(statsOf(s.sessionId)!.totalTokens)} Token · ${formatUsageCostDetail(statsOf(s.sessionId)!.estimatedCostUsd)}`">
+                    {{ compact(statsOf(s.sessionId)!.totalTokens) }} Token
+                  </span>
+                  <span v-else-if="!tokensRead(s.sessionId) && tokensBusy" class="row-placeholder session-list-token" aria-hidden="true"></span>
+                  <span v-else class="session-list-token" aria-label="暂无用量">—</span>
                 </span>
-                <span v-if="statsOf(s.sessionId)" class="sess-token" :title="`${num(statsOf(s.sessionId)!.totalTokens)} Token · ${formatUsageCostDetail(statsOf(s.sessionId)!.estimatedCostUsd)}`">{{ compact(statsOf(s.sessionId)!.totalTokens) }} · {{ formatUsageCost(statsOf(s.sessionId)!.estimatedCostUsd) }}</span>
-                <span v-else-if="!tokensRead(s.sessionId) && tokensBusy" class="row-placeholder" aria-hidden="true"></span>
-                <span v-else class="sess-token muted">—</span>
               </button>
               <div class="sess-row-quick" aria-label="快捷操作">
                 <button class="sess-quick-btn" type="button" title="复制会话 ID" aria-label="复制会话 ID"  :class="{ 'copy-confirmed': copied === `list:${s.sessionId}` }" @click.stop="copySessionValue(s.sessionId, '会话 ID')">
@@ -541,8 +591,9 @@ function onListKeydown(e: KeyboardEvent) {
               <button class="action-btn" type="button" @click="loadSessions()">重试</button>
             </div>
             <div v-else-if="!visibleSessions.length" class="rcard directory-empty">
-              <p>当前目录没有匹配的会话</p>
-              <button class="action-btn" type="button" @click="setDirectory('*')">查看全部目录</button>
+              <p>{{ sessionDirectoryFilter === null ? '当前环境没有匹配的会话' : '当前目录没有匹配的会话' }}</p>
+              <button v-if="sessionDirectoryFilter !== null" class="action-btn" type="button" @click="setDirectory('*')">查看全部目录</button>
+              <button v-else-if="sessionEnvironmentFilter" class="action-btn" type="button" @click="setEnvironment('')">查看全部环境</button>
               <button v-if="sessionQuery.trim() && !groups.length" class="action-btn" type="button" @click="sessionQuery = ''">清空会话搜索</button>
             </div>
           </div>
@@ -575,6 +626,7 @@ function onListKeydown(e: KeyboardEvent) {
   </div>
 </template>
 
+<style scoped src="../shared/session-list-row.css"></style>
 <style scoped>
 .sess-view { display: flex; flex: 1; min-height: 0; flex-direction: column; container: codex-sessions / inline-size; }
 .sess-view { font-family: var(--font-ui); letter-spacing: normal; }
@@ -589,15 +641,17 @@ function onListKeydown(e: KeyboardEvent) {
   min-height: 0;
   flex-direction: column;
 }
-.sess-topbar { min-height: 28px; padding: 2px 12px; border-bottom: 1px solid var(--border); }
-.sess-directory-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.sess-directory-select { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 24px; padding-inline: 8px; }
+.sess-topbar { min-height: 28px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
+.sess-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 136px)); align-items: start; gap: 6px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.sess-filters :deep(.opt-trigger), .sess-directory-select { width: 100%; min-width: 0; }
+.sess-directory-bar { display: grid; gap: 6px; min-width: 0; }
+.sess-directory-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; padding-inline: 10px; }
+.sess-directory-select svg { opacity: 0.55; }
 .sess-directory-select span, .sess-directory-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess-directory-option { justify-content: space-between; }
 .sess-directory-option[aria-checked="true"], .sess-directory-select.active { color: var(--text-brand); border-color: var(--accent-border); }
 .sess-directory-option small, .sess-directory-select svg { flex-shrink: 0; }
-:global(.sess-directory-popover) { max-height: calc(100dvh - 16px); overflow-y: auto; }
-.directory-menu-button { height: 22px; padding-inline: 7px; white-space: nowrap; flex-shrink: 0; color: var(--danger); }
+.directory-menu-button { justify-self: end; height: 22px; padding-inline: 7px; white-space: nowrap; color: var(--danger); }
 .sess-quick-btn.copy-confirmed { width: auto; white-space: nowrap; padding-inline: 4px; }
 .sess-load-more { display: block; margin: 12px auto; }
 .sess-summary-strip {
@@ -609,8 +663,9 @@ function onListKeydown(e: KeyboardEvent) {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-.sess-summary-values { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sess-summary-values > span + span { margin-inline-start: 4px; }
+.sess-summary-values { display: flex; flex: 1; flex-wrap: wrap; gap: 1px 9px; min-width: 0; }
+.sess-summary-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sess-summary-group > span { white-space: nowrap; }
 .sess-info-btn { flex-shrink: 0; }
 .hero-num {
   font-weight: 500;
@@ -665,7 +720,7 @@ function onListKeydown(e: KeyboardEvent) {
 @media (min-width: 761px) {
   @container codex-sessions (min-width: 500px) {
     .sess-browser {
-      grid-template-columns: 280px minmax(0, 1fr);
+      grid-template-columns: 300px minmax(0, 1fr);
       align-items: stretch;
       flex: 1;
       min-height: 0;
@@ -700,11 +755,11 @@ function onListKeydown(e: KeyboardEvent) {
 }
 @media (min-width: 761px) and (max-width: 900px) {
   @container codex-sessions (min-width: 500px) {
-    .sess-browser { grid-template-columns: 220px minmax(0, 1fr); }
+    .sess-browser { grid-template-columns: 236px minmax(0, 1fr); }
   }
 }
 @container codex-sessions (500px <= width < 700px) {
-  .sess-browser { grid-template-columns: 220px minmax(0, 1fr); }
+  .sess-browser { grid-template-columns: 236px minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   :global(.app-root.web-runtime .sess-browser.has-detail .sess-detail-pane) {
@@ -726,32 +781,15 @@ function onListKeydown(e: KeyboardEvent) {
   overflow-x: hidden;
   overflow-y: auto;
 }
-.sess-row { border: 0; background: transparent !important; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 8px; width: 100%; min-width: 0; min-height: 52px; margin: 0; padding: 7px 14px; text-align: left; color: var(--text); font: inherit; cursor: pointer; }
-.sess-row:focus-visible { outline: none; }
-.sess-item {
-  position: relative;
-  margin: 0;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background: transparent;
-  transition: background-color 140ms var(--ease-out, ease);
-}
-.sess-item + .sess-item {
-  border-top: 1px solid var(--border-subtle) !important;
-}
-.sess-item:hover {
-  background: var(--bg-hover, var(--hover));
-}
-.sess-item:hover .sess-token,
-.sess-item:focus-within .sess-token {
-  opacity: 0;
+.sess-row { background: transparent; }
+.sess-item:hover .session-list-tags,
+.sess-item:has(:focus-visible) .session-list-tags {
+  visibility: hidden;
 }
 .sess-row-quick {
   position: absolute;
-  top: 50%;
-  right: 14px;
-  transform: translateY(-50%);
+  inset-inline-start: 9px;
+  bottom: 0;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -760,7 +798,7 @@ function onListKeydown(e: KeyboardEvent) {
   transition: opacity 120ms ease;
 }
 .sess-item:hover .sess-row-quick,
-.sess-item:focus-within .sess-row-quick {
+.sess-item:has(:focus-visible) .sess-row-quick {
   opacity: 1;
   pointer-events: auto;
 }
@@ -785,38 +823,9 @@ function onListKeydown(e: KeyboardEvent) {
   background: var(--danger-soft);
   color: var(--danger);
 }
-.sess-item.is-selected {
-  background: var(--bg-sunken, var(--fill));
-}
-.sess-item.is-selected::before {
-  content: '';
-  position: absolute;
-  inset: 8px auto 8px 0;
-  width: 2.5px;
-  border-radius: 0 2px 2px 0;
-  background: var(--accent);
-}
-.sess-main { display: contents; }
-.sess-title { grid-column: 1 / -1; display: block; min-width: 0; font-size: 13px; line-height: 1.4; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sess-item.is-selected .sess-title { font-weight: 600; }
-.sess-title.mono { font-family: var(--font-mono); white-space: normal; overflow-wrap: anywhere; }
-.sess-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.sess-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-secondary); }
-.sess-dot { color: var(--text-faint); flex-shrink: 0; }
-.sess-source { flex-shrink: 0; }
-.sess-time { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-faint); }
-.sess-token { flex-shrink: 0; text-align: right; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
-.sess-item.is-selected .sess-token { color: var(--text); font-weight: 600; }
-.sess-token.muted { color: var(--text-faint); }
-
 .directory-empty { padding: 24px; font-size: var(--text-sm); color: var(--text-secondary); text-align: center; }
 .sess-list :deep(.skeleton-sessions-split) { grid-template-columns: minmax(0, 1fr); }
 .sess-list :deep(.skeleton-dir-bar),
 .sess-list :deep(.skeleton-strip),
 .sess-list :deep(.skeleton-sessions-detail) { display: none; }
-@media (max-width: 600px) {
-  .sess-row { padding: 10px 14px; gap: 6px; }
-  .sess-title { white-space: normal; overflow-wrap: anywhere; }
-  .sess-meta { flex-wrap: wrap; }
-}
 </style>
