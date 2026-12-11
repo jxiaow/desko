@@ -2140,6 +2140,11 @@ class MockBackend {
     stage_note_drafts: ({ drafts }) => {
       this.requireUnlocked()
       for (const draft of drafts) {
+        if (draft.id === '@composer') {
+          if (draft.input.content_html) this.noteDrafts.set(draft.id, structuredClone(draft.input))
+          else this.noteDrafts.delete(draft.id)
+          continue
+        }
         const note = this.findNote(draft.id)
         if (note.encrypted && !this.noteUnlocked.has(draft.id)) throw '小记未解锁'
         this.noteDrafts.set(draft.id, structuredClone(draft.input))
@@ -2148,12 +2153,13 @@ class MockBackend {
     recover_note_drafts: () => {
       this.requireUnlocked()
       return [...this.noteDrafts].filter(([id]) => {
+        if (id === "@composer") return true
         const note = this.state.notes.find((n) => n.id === id)
         return note && (!note.encrypted || this.noteUnlocked.has(id))
       }).map(([id, input]) => ({ id, input: structuredClone(input) }))
     },
 
-    create_note: ({ input }) => {
+    create_note: ({ input, fromComposer }) => {
       this.requireUnlocked()
       const now = Date.now()
       const note: NoteRecord = {
@@ -2171,6 +2177,7 @@ class MockBackend {
         archived_at: null,
       }
       this.state.notes.push(note)
+      if (fromComposer && this.noteDrafts.get('@composer')?.content_html === input.content_html) this.noteDrafts.delete('@composer')
       return { ...note }
     },
 

@@ -129,6 +129,13 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn note_write_transaction<T>(&self, write: impl FnOnce() -> Result<T, AppError>) -> Result<T, AppError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let result = write()?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     pub fn get_db_path(&self) -> String {
         self.conn.path().unwrap_or("").to_string()
     }

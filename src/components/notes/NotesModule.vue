@@ -47,7 +47,7 @@ const toastStore = useToastStore()
 const { copyRichToClipboard } = useClipboard()
 const {
   notes, notesLoading, notesLoadError, noteSearchKeyword, noteView, activeTags, hasActiveFilters,
-  noteRailCollapsed, noteRailPinned, noteDraftHtml: draftHtml,
+  noteRailCollapsed, noteRailPinned, noteDraftHtml: draftHtml, composerSaveState,
   isBatchMode, hasNoteSelection, selectedNoteIds, hiddenSelectedNotes, isMergingNotes, noteAttachments, noteSaveState, notePlains, noteKey,
   tagCounts, viewCounts, filteredNotes, archivedNotes, archiveSummary,
 } = storeToRefs(notesStore)
@@ -341,8 +341,8 @@ const railSummary = computed(() => {
 })
 
 /** 落库成功后清空书写面，光标回到顶部输入框 */
-const afterPublish = async () => {
-  draftHtml.value = ''
+const afterPublish = async (published: string) => {
+  if (draftHtml.value === published) draftHtml.value = ''
   fsTarget.value = null
   await nextTick()
   composerRef.value?.focus()
@@ -352,9 +352,10 @@ const publishDraft = async () => {
   if (draftPublishing.value) return
   draftPublishing.value = true
   try {
-    const note = await publishNote(draftHtml.value)
+    const html = draftHtml.value
+    const note = await publishNote(html, true)
     if (!note) return
-    await afterPublish()
+    await afterPublish(html)
     if (workspaceLayout) {
       if (isArchivedView.value) noteView.value = 'all'
       await showCanvas(note.id, 'view')
@@ -844,6 +845,7 @@ watchEffect(() => {
             ref="composerRef"
             :html="draftHtml"
             :empty="draftEmpty"
+            :save-state="composerSaveState"
             :save-image="saveImage"
             @update="draftHtml = $event"
             @publish="publishDraft"
@@ -854,7 +856,7 @@ watchEffect(() => {
           <div v-if="workspaceLayout && canvasTarget === 'new'" class="note-draft-row">
             <div><strong :title="draftPreview.title">{{ draftPreview.title }}</strong><span>草稿</span></div>
             <p v-if="draftPreview.summary || draftEmpty">{{ draftPreview.summary || '正在右侧编辑新内容…' }}</p>
-            <small>刚刚 · 未保存</small>
+            <small>{{ composerSaveState === 'saved' ? '草稿已暂存' : composerSaveState === 'saving' ? '正在暂存…' : '未发布' }}</small>
           </div>
 
           <div v-if="notesLoading && !notes.length" class="slip-stream">
@@ -980,7 +982,7 @@ watchEffect(() => {
       <NoteFullscreen v-else-if="!fsTarget" :key="`${shownCanvasTarget}:${canvasMode}`" ref="canvasRef" inline redesign :external-actions="canvasEditing" :publishing="draftPublishing"
         :note="canvasNote" :mode="canvasMode" :initial-html="canvasTarget === 'new' ? draftHtml : canvasNote?.content_html ?? ''"
         :save-image="saveImage" :attachments="canvasNote ? noteAttachments[canvasNote.id] ?? [] : []"
-        :save-state="canvasNote ? noteSaveState : ''"
+        :save-state="canvasNote ? noteSaveState : composerSaveState"
         @update="updateCanvas" @close="closeCanvas()" @back="closeCanvas(true)" @publish="publishDraft"
         @discard="draftHtml = ''; closeCanvas()" @edit="shownCanvasTarget && showCanvas(shownCanvasTarget, 'edit')"
         @fullscreen="shownCanvasTarget && openFullscreen(shownCanvasTarget, canvasMode, true)"
@@ -1099,7 +1101,7 @@ watchEffect(() => {
       :save-image="saveImage"
       :initial-html="fsTarget === 'new' ? draftHtml : fsNote?.content_html ?? ''"
       :attachments="fsNote ? noteAttachments[fsNote.id] ?? [] : []"
-      :save-state="fsNote ? noteSaveState : ''"
+      :save-state="fsNote ? noteSaveState : composerSaveState"
       @update="onFsUpdate"
       @close="closeFullscreen"
       @back="closeFullscreen"

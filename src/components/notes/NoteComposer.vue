@@ -3,10 +3,12 @@ import { ref } from 'vue'
 import NoteEditor from './NoteEditor.vue'
 import NoteToolbar from './NoteToolbar.vue'
 import type { SaveImage } from '../../services/attachmentSrc'
+import type { NoteSaveState } from '../../stores/notes'
 
 const props = defineProps<{
   html: string
   empty: boolean
+  saveState?: NoteSaveState
   saveImage?: SaveImage
 }>()
 
@@ -28,7 +30,7 @@ const insertFile = (src: string, name: string) => editorRef.value?.insertFile(sr
 
 defineExpose({ focus, insertImage, insertFile })
 
-/** 放弃草稿：清空正文（父层 draftHtml 随之落空）。本就没落库，无需回退。 */
+/** 放弃草稿时清空正文及其暂存。 */
 const discard = () => {
   emit('update', '')
   ;(document.activeElement as HTMLElement | null)?.blur()
@@ -59,7 +61,8 @@ const discard = () => {
         @primary="emit('publish')"
       >
         <template #hint>
-          <span class="composer-hint"><span class="kbd">/</span> 命令 · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span></span>
+          <span v-if="!props.empty && props.saveState" class="composer-hint">{{ props.saveState === 'saved' ? '草稿已暂存' : '正在暂存…' }}</span>
+          <span v-else class="composer-hint"><span class="kbd">/</span> 命令 · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span></span>
         </template>
       </NoteToolbar>
     </div>

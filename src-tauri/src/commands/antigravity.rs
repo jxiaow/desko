@@ -9,15 +9,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::Ordering,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 const ENABLED: &str = "antigravity_enabled";
 pub(super) static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static STATUS_SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static LOGIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static LOGIN_CANCELLED: AtomicBool = AtomicBool::new(false);
+static LOGIN_SESSION: std::sync::Mutex<Option<(u64, runtime::LoginSession)>> =
+    std::sync::Mutex::new(None);
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
@@ -42,8 +42,16 @@ pub enum Request {
         #[serde(default)]
         background: bool,
     },
-    Login {
-        id: Option<String>,
+    OpenLogin {
+        target: Target,
+    },
+    LoginStatus {
+        #[serde(rename = "loginId")]
+        login_id: String,
+    },
+    CancelLogin {
+        #[serde(rename = "loginId")]
+        login_id: String,
     },
     UpdateAccount {
         id: String,
@@ -51,9 +59,11 @@ pub enum Request {
         note: String,
         tags: Vec<String>,
     },
-    CancelLogin,
     ImportLocal {
         target: Target,
+        id: Option<String>,
+        #[serde(rename = "loginId")]
+        login_id: Option<String>,
     },
     ImportFile {
         path: String,
@@ -122,6 +132,27 @@ fn alive(state: &AppState, epoch: u64) -> Result<(), String> {
     vault(state, |_, _| check_epoch(state, epoch))
 }
 
+fn close_login(epoch: u64, id: &str) {
+    let Ok(mut login) = LOGIN_SESSION.lock() else { return };
+    if login.as_ref().is_some_and(|(owner, session)| *owner == epoch && session.id == id) {
+        let session = login.take();
+        drop(login);
+        drop(session);
+    }
+}
+
+fn with_login<T>(
+    epoch: u64,
+    id: &str,
+    action: impl FnOnce(&mut runtime::LoginSession) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut login = LOGIN_SESSION.lock().map_err(|_| "无法读取 AGY 登录状态")?;
+    let (_, session) = login.as_mut()
+        .filter(|(owner, session)| *owner == epoch && session.id == id)
+        .ok_or("本次 AGY 登录已结束，请重新打开登录")?;
+    action(session)
+}
+
 fn check_epoch(state: &AppState, epoch: u64) -> Result<(), String> {
     if state.lock_epoch.load(Ordering::Acquire) != epoch {
         return Err("Antigravity 操作已随 Desko 会话结束".into());
@@ -170,6 +201,18 @@ fn update(
         agy::save(db, key, &accounts)?;
         Ok(agy::public(&accounts))
     })
+}
+
+fn save_import(
+    state: &AppState,
+    run: impl FnOnce(&mut Vec<agy::Account>) -> Result<Vec<String>, String>,
+) -> Result<Value, String> {
+    let mut imported_ids = Vec::new();
+    let accounts = update(state, |accounts| {
+        imported_ids = run(accounts)?;
+        Ok(())
+    })?;
+    Ok(json!({"accounts": accounts, "importedIds": imported_ids}))
 }
 
 fn accounts(state: &AppState) -> Result<Vec<agy::Account>, String> {
@@ -222,82 +265,62 @@ async fn import_json(state: &AppState, epoch: u64, content: String) -> Result<Va
         return Err("一次可导入 1 到 100 个 AGY 账号".into());
     }
     let mut credentials = Vec::new();
-    for mut row in rows {
+    for (index, mut row) in rows.into_iter().enumerate() {
         alive(state, epoch)?;
+        let row_error = |error: &str| format!("第 {} 个账号：{error}", index + 1);
         let labels: Option<agy::AccountLabels> = row
             .as_object_mut()
             .and_then(|fields| fields.remove("desko_account"))
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|_| "导入文件中的账号备注格式无效")?;
+            .map_err(|_| row_error("账号备注格式无效"))?;
+        let metadata: agy::ImportMetadata = if labels.is_none() && row.get("email").is_some() {
+            serde_json::from_value(row.clone()).map_err(|_| row_error("账号邮箱、备注或标签格式无效"))?
+        } else {
+            Default::default()
+        };
+        if metadata.pending_oauth {
+            return Err(row_error("该账号仍待授权，请先在 AGY 中登录后导入"));
+        }
         let refresh = row
             .get("refresh_token")
             .or_else(|| row.get("refreshToken"))
             .and_then(Value::as_str);
         if row.get("token").is_none() {
             if let Some(refresh) = refresh {
+                if refresh.trim().is_empty() {
+                    return Err(row_error("缺少有效的刷新令牌"));
+                }
                 credentials.push((
-                    agy::oauth::import_refresh_token(refresh.trim()).await?,
+                    agy::oauth::import_token(
+                        refresh.trim(), metadata.email.as_deref(), row["oauth_client_id"].as_str(),
+                    )
+                        .await.map_err(|error| row_error(&error))?,
                     labels,
+                    metadata,
                 ));
                 continue;
             }
         }
-        credentials.extend(
-            agy::from_export(row)?
-                .into_iter()
-                .map(|credential| (credential, labels.clone())),
-        );
+        for credential in agy::from_export(row).map_err(|error| row_error(&error))? {
+            credentials.push((credential, labels.clone(), metadata.clone()));
+        }
     }
     alive(state, epoch)?;
-    update(state, |accounts| {
-        for (credential, labels) in credentials {
-            let email = agy::upsert(accounts, credential)?;
+    save_import(state, |accounts| {
+        check_epoch(state, epoch)?;
+        let mut imported = Vec::with_capacity(credentials.len());
+        for (credential, labels, metadata) in credentials {
+            let id = agy::upsert(accounts, credential)?;
+            let account = active(accounts, &id)?;
             if let Some(labels) = labels {
-                let account = accounts
-                    .iter_mut()
-                    .find(|account| account.email == email)
-                    .ok_or("找不到新导入的 AGY 账号")?;
                 labels.apply(account)?;
+            } else {
+                metadata.apply(account)?;
             }
+            imported.push(id);
         }
-        Ok(())
-    })
-}
-
-async fn login(
-    app: AppHandle,
-    state: &AppState,
-    epoch: u64,
-    id: Option<String>,
-) -> Result<Value, String> {
-    let expected = id
-        .as_deref()
-        .map(|id| {
-            let mut saved = accounts(state)?;
-            Ok::<_, String>(active(&mut saved, id)?.email.clone())
-        })
-        .transpose()?;
-    let _login = LOGIN
-        .try_lock()
-        .map_err(|_| "已有 Google OAuth 授权正在等待完成")?;
-    LOGIN_CANCELLED.store(false, Ordering::Release);
-    let credential = agy::oauth::login(move || {
-        !LOGIN_CANCELLED.load(Ordering::Acquire) && alive(&app.state::<AppState>(), epoch).is_ok()
-    })
-    .await?;
-    if LOGIN_CANCELLED.load(Ordering::Acquire) {
-        return Err("Google 授权已取消".into());
-    }
-    alive(state, epoch)?;
-    update(state, |accounts| {
-        if let (Some(id), Some(expected)) = (&id, &expected) {
-            if agy::email(&credential).as_deref() != Some(expected.as_str()) {
-                return Err(format!("请使用 {expected} 完成重新登录"));
-            }
-            active(accounts, id)?;
-        }
-        agy::upsert(accounts, credential).map(|_| ())
+        Ok(imported)
     })
 }
 
@@ -313,12 +336,7 @@ pub async fn antigravity_action(
     let state = app.state::<AppState>();
     let epoch = state.lock_epoch.load(Ordering::Acquire);
     alive(&state, epoch)?;
-    if matches!(request, Request::CancelLogin) {
-        LOGIN_CANCELLED.store(true, Ordering::Release);
-        return Ok(Value::Null);
-    }
     match request {
-        Request::Login { id } => return login(app.clone(), &state, epoch, id).await,
         Request::TodayUsage => {
             let usage = worker(agy::history::today_usage).await?;
             alive(&state, epoch)?;
@@ -378,16 +396,65 @@ pub async fn antigravity_action(
         } => update(&state, |accounts| {
             agy::AccountLabels { name, note, tags }.apply(active(accounts, &id)?)
         }),
-        Request::ImportLocal { target } => {
-            let credential = worker(move || target.status()).await?["credential"].clone();
+        Request::OpenLogin { target } => {
+            let session = worker(move || target.open_login()).await?;
+            alive(&state, epoch)?;
+            let id = session.id.clone();
+            worker(move || {
+                let replaced = LOGIN_SESSION.lock().map_err(|_| "无法保存 AGY 登录状态")?
+                    .replace((epoch, session));
+                drop(replaced);
+                Ok(())
+            }).await?;
+            let expires = id.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+                let _ = worker(move || {
+                    close_login(epoch, &expires);
+                    Ok(())
+                }).await;
+            });
+            Ok(json!({"loginId": id}))
+        }
+        Request::CancelLogin { login_id } => {
+            worker(move || {
+                close_login(epoch, &login_id);
+                Ok(())
+            }).await?;
+            Ok(Value::Null)
+        }
+        Request::LoginStatus { login_id } => {
+            let ready = worker(move || with_login(epoch, &login_id, runtime::LoginSession::ready)).await?;
+            Ok(json!({"ready": ready}))
+        }
+        Request::ImportLocal { target, id, login_id } => {
+            let pending = login_id.clone();
+            let credential = worker(move || {
+                let Some(pending) = pending else { return Ok(target.status()?["credential"].clone()) };
+                with_login(epoch, &pending, runtime::LoginSession::credential)
+            }).await?;
             if credential.is_null() {
                 return Err("选定环境内没有可导入的 AGY 登录".into());
             }
             let credential = agy::oauth::identify(credential).await?;
             alive(&state, epoch)?;
-            update(&state, |accounts| {
-                agy::upsert(accounts, credential).map(|_| ())
-            })
+            let result = save_import(&state, |accounts| {
+                check_epoch(&state, epoch)?;
+                if let Some(id) = id.as_deref() {
+                    let expected = &active(accounts, id)?.email;
+                    if agy::email(&credential).as_deref() != Some(expected.as_str()) {
+                        return Err(format!("请使用 {expected} 登录后重试"));
+                    }
+                }
+                Ok(vec![agy::upsert(accounts, credential)?])
+            })?;
+            if let Some(login_id) = login_id {
+                worker(move || {
+                    close_login(epoch, &login_id);
+                    Ok(())
+                }).await?;
+            }
+            Ok(result)
         }
         Request::ImportFile { path } => {
             let content = worker(move || agy::read_file(Path::new(&path)))
@@ -513,10 +580,8 @@ pub async fn antigravity_action(
             })
             .await
         }
-        Request::Login { .. }
-        | Request::List { .. }
+        Request::List { .. }
         | Request::Status { .. }
-        | Request::CancelLogin
         | Request::TodayUsage
         | Request::History { .. }
         | Request::Messages { .. }

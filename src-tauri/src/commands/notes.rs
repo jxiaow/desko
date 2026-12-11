@@ -14,28 +14,45 @@ pub fn list_notes(state: State<AppState>) -> Result<Vec<Note>, AppError> {
 }
 
 #[tauri::command]
-pub fn create_note(state: State<AppState>, input: CreateNoteInput) -> Result<Note, AppError> {
-    let _key = services::get_master_key(&state)?;
-    let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-    note_service::create_note(&db, input)
-}
-
-#[tauri::command]
-pub fn update_note(state: State<AppState>, id: String, input: UpdateNoteInput) -> Result<(), AppError> {
+pub fn create_note(state: State<AppState>, input: CreateNoteInput, from_composer: Option<bool>) -> Result<Note, AppError> {
     let master = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
     let key = master.as_ref().ok_or(AppError::NotUnlocked)?;
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-    if let Some(lock) = db.get_note_lock(&id)? {
+    if from_composer != Some(true) {
+        return note_service::create_note(&db, input);
+    }
+    let checkpoint = UpdateNoteInput { title: String::new(), content_html: input.content_html.clone(), category: None };
+    let mut drafts = state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?;
+    db.note_write_transaction(|| {
+        let note = note_service::create_note(&db, input)?;
+        drafts.saved(&db, services::note_draft_service::COMPOSER_ID, &checkpoint, key, None)?;
+        Ok(note)
+    })
+}
+
+#[tauri::command]
+pub fn update_note(state: State<AppState>, id: String, input: UpdateNoteInput, expected_revision: Option<i64>) -> Result<(), AppError> {
+    let master = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
+    let key = master.as_ref().ok_or(AppError::NotUnlocked)?;
+    let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
+    let note = db.get_note(&id)?.ok_or(AppError::EntryNotFound)?;
+    if expected_revision.is_some_and(|revision| revision != note.updated_at) {
+        return Err(AppError::NoteRevisionChanged);
+    }
+    let dek = if let Some(lock) = db.get_note_lock(&id)? {
         // 加密行：明文只进密文，正文与分类一个字节都不落；标题按新正文重新算
         let dek = crate::commands::note_lock::validated_dek(&state, &id, &lock)?;
         let enc = crate::crypto::encrypt_password(&input.content_html, &dek)?;
         let title = note_service::heading_title(&input.content_html);
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = chrono::Utc::now().timestamp_millis().max(note.updated_at.saturating_add(1));
         db.update_note_cipher(&id, &enc.ciphertext, &enc.iv, &title, now)?;
+        Some(dek)
     } else {
         note_service::update_note(&db, &id, input.clone())?;
-    }
-    state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?.saved(&id, &input, key)?;
+        None
+    };
+    state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?
+        .saved(&db, &id, &input, key, dek.as_deref())?;
     Ok(())
 }
 
@@ -56,7 +73,7 @@ pub fn delete_note(state: State<AppState>, id: String) -> Result<(), AppError> {
     let paths = db.attachment_paths_for_notes(std::slice::from_ref(&id))?;
     db.delete_note(&id)?;
     attachment_service::delete_unreferenced_files(&db, &paths)?;
-    state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?.remove(&id);
+    state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?.remove(&db, std::slice::from_ref(&id))?;
     crate::commands::note_lock::drop_dek(&state, &id);
     Ok(())
 }
@@ -70,8 +87,8 @@ pub fn batch_delete_notes(state: State<AppState>, ids: Vec<String>) -> Result<us
     attachment_service::delete_unreferenced_files(&db, &paths)?;
     for id in &ids {
         crate::commands::note_lock::drop_dek(&state, id);
-        state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?.remove(id);
     }
+    state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?.remove(&db, &ids)?;
     Ok(n)
 }
 

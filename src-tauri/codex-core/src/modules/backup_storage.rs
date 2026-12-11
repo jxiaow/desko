@@ -131,7 +131,7 @@ fn safe_component(value: &str) -> String {
 pub fn default_backup_root_dir() -> Result<PathBuf, String> {
     #[cfg(test)]
     {
-        // 现有单元测试会并行修改 COCKPIT_TOOLS_TEST_DATA_DIR。行为备份路径
+        // 现有单元测试会并行修改 DESKO_CODEX_TEST_DATA_DIR。行为备份路径
         // 在测试态使用独立目录，避免一个测试清理另一个测试正在写入的 SQLite
         // 快照；正式构建仍保持默认数据目录下的 backups 行为。
         return Ok(

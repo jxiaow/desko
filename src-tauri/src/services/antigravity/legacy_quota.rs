@@ -174,7 +174,8 @@ pub async fn refresh(email: &str, credential: &Value) -> Result<(Value, Option<V
             let refresh = credential["token"]["refresh_token"]
                 .as_str()
                 .ok_or("AGY 登录已失效，请重新授权账号")?;
-            let mut renewed = super::oauth::import_refresh_token(refresh).await?;
+            let mut renewed =
+                super::oauth::refresh_token(refresh, credential["oauth_client_id"].as_str()).await?;
             if super::email(&renewed).as_deref() != Some(email) {
                 return Err("Google 返回的账号与所选账号不符".into());
             }

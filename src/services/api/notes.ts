@@ -10,10 +10,10 @@ export const notesApi = {
     invoke('note_export_write', { path, format, files, noteIds }),
   listNotes: (): Promise<Note[]> =>
     invoke('list_notes'),
-  createNote: (input: CreateNoteInput): Promise<Note> =>
-    invoke('create_note', { input }),
-  updateNote: (id: string, input: UpdateNoteInput): Promise<void> =>
-    invoke('update_note', { id, input }),
+  createNote: (input: CreateNoteInput, fromComposer?: true): Promise<Note> =>
+    invoke('create_note', fromComposer ? { input, fromComposer } : { input }),
+  updateNote: (id: string, input: UpdateNoteInput, expectedRevision?: number): Promise<void> =>
+    invoke('update_note', { id, input, expectedRevision }),
   stageDrafts: (drafts: NoteDraft[]): Promise<void> =>
     invoke('stage_note_drafts', { drafts }),
   recoverDrafts: (): Promise<NoteDraft[]> =>
@@ -92,6 +92,7 @@ export interface NotePlain {
 }
 
 export interface NoteDraft {
+  base_revision?: number
   id: string
   input: UpdateNoteInput
 }

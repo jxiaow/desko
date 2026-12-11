@@ -62,6 +62,7 @@ test('Antigravity matches the Codex account layout and switches only the selecte
       const request = args.request
       const target = request.target?.kind === 'wsl' ? request.target.distro : 'windows'
       if (request.action === 'history') {
+        await (window as any).__agyHistoryGate
         const sessions = request.query ? [] : ++historyRequests > 1 ? records.slice(0, 2) : records
         return {
           sessions, usage: sessions.map(row => ({ ...row, at: row.updatedAt, model: row.project.endsWith('/tools') ? 'gemini-flash' : 'gemini-4-neon' })),
@@ -82,6 +83,15 @@ test('Antigravity matches the Codex account layout and switches only the selecte
         if (target === 'Stopped') (window as any).__agyProbedStopped = true
         return { version: '1.5.28', email: logins[target], signedIn: true }
       }
+      if (request.action === 'openLogin') {
+        (window as any).__agyLoginTarget = target
+        return { loginId: 'isolated-login' }
+      }
+      if (request.action === 'loginStatus') return { ready: Boolean((window as any).__agyLoginReady) }
+      if (request.action === 'importLocal') {
+        (window as any).__agyImportedLogin = { target, loginId: request.loginId }
+        return { accounts: structuredClone(accounts), importedIds: ['Ubuntu'] }
+      }
       if (request.action === 'switch') {
         if ('launch' in request) throw new Error('Switch must not request a launch')
         logins[target] = accounts.find(account => account.id === request.id)!.email
@@ -96,13 +106,22 @@ test('Antigravity matches the Codex account layout and switches only the selecte
       if (request.action === 'importJson') {
         const row = JSON.parse(request.content)
         accounts.push({ id: 'imported', email: row.email, deleted: false, quota: { updatedAt: 0, groups: [] } })
-        return accounts.map(account => ({ ...account }))
+        return { accounts: structuredClone(accounts), importedIds: ['imported'] }
       }
       if (request.action === 'quota') {
         await (window as any).__agyQuotaGate
         const account = accounts.find(account => account.id === request.id)!
         if (request.background) {
           account.quota.groups[0].buckets[0].remaining = 0.19
+          return structuredClone(accounts)
+        }
+        if ((window as any).__agyCaptureImportedQuota) {
+          ((window as any).__agyImportedQuotas ??= []).push({ id: request.id, target })
+          if (request.id === 'imported') {
+            account.quota = structuredClone(accounts[0].quota)
+            account.quota.groups[0].buckets[0].remaining = 0.75
+            account.quota.groups[1].buckets[0].remaining = 0.75
+          }
           return structuredClone(accounts)
         }
         if (++quotaAttempts === 2) throw new Error('AGY 与 Google 的连接中断')
@@ -145,6 +164,19 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   await page.getByRole('menuitem', { name: '刷新配额' }).click()
   await expect(rowAction).toHaveAttribute('aria-busy', 'true')
   await expect(rowAction.locator('.quota-refresh-icon')).toHaveCSS('animation-duration', '0.65s')
+  await expect(rowAction.locator('.quota-refresh-icon')).toHaveAttribute('data-icon', 'spinner')
+  const centerDrift = await rowAction.locator('.quota-refresh-icon').evaluate(icon => {
+    const animation = icon.getAnimations()[0]
+    animation.pause()
+    const centers = [0, 100, 200, 300, 400, 500, 600].map(time => {
+      animation.currentTime = time
+      const box = icon.getBoundingClientRect()
+      return [box.left + box.width / 2, box.top + box.height / 2]
+    })
+    animation.play()
+    return Math.max(...centers.map(([x, y]) => Math.hypot(x - centers[0][0], y - centers[0][1])))
+  })
+  expect(centerDrift).toBeLessThan(0.5)
   await expect(toolbarRefresh).toHaveAttribute('aria-busy', 'false')
   await expect(page.locator('.agy-page .switch-line')).toHaveCount(0)
   await expect(casey.getByText('0%', { exact: true })).toBeVisible()
@@ -254,15 +286,32 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   await page.getByRole('button', { name: '添加账号', exact: true }).click()
   const add = page.getByRole('dialog', { name: '添加 Antigravity 账号' })
   await expect(add).toHaveCSS('height', '360px')
-  await add.getByRole('tab', { name: '本机登录' }).click()
+  await expect(add.getByRole('tab', { name: '本机登录' })).toHaveAttribute('aria-selected', 'true')
   const runtime = add.getByRole('button', { name: '读取登录的环境' })
   await runtime.click()
   await page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', exact: true }).click()
   await expect(runtime).toHaveText('WSL · Ubuntu')
+  await add.getByRole('button', { name: '授权新账号' }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).__agyLoginTarget)).toBe('Ubuntu')
+  await expect(add.getByRole('status')).toHaveText('等待浏览器授权…')
+  expect(await page.evaluate(() => (window as any).__agyImportedLogin)).toBeUndefined()
+  await page.evaluate(() => {
+    const state = window as any
+    state.__agyCaptureImportedQuota = true
+    state.__agyLoginReady = true
+  })
+  await expect.poll(() => page.evaluate(() => (window as any).__agyImportedLogin)).toEqual({ target: 'Ubuntu', loginId: 'isolated-login' })
+  await expect(add).toBeHidden()
+  await expect.poll(() => page.evaluate(() => (window as any).__agyImportedQuotas)).toEqual([{ id: 'Ubuntu', target: 'Ubuntu' }])
+  await page.getByRole('button', { name: '添加账号', exact: true }).click()
   await add.getByRole('tab', { name: '导入凭据' }).click()
   await add.getByLabel('账号 JSON').fill('{"email":"extra@example.com"}')
   await add.getByRole('button', { name: '导入账号' }).click()
-  await expect(page.locator('article', { hasText: 'extra@example.com' })).toBeVisible()
+  await expect(page.locator('article', { hasText: 'extra@example.com' })).toContainText('75%')
+  await expect.poll(() => page.evaluate(() => (window as any).__agyImportedQuotas)).toEqual([
+    { id: 'Ubuntu', target: 'Ubuntu' }, { id: 'imported', target: 'windows' },
+  ])
+  await page.evaluate(() => { (window as any).__agyCaptureImportedQuota = false })
   await page.getByRole('textbox', { name: '搜索 AGY 账号' }).fill('example.com')
   await page.getByRole('button', { name: '选择', exact: true }).click()
   await page.getByRole('button', { name: '全选筛选结果' }).click()
@@ -282,7 +331,18 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   await page.getByRole('button', { name: '账号', exact: true }).click()
   await expect(page.locator('.agy-page .cx-account-list article')).toHaveCount(3)
 
+  await page.evaluate(() => {
+    const state = window as any
+    state.__agyHistoryGate = new Promise<void>(resolve => { state.__agyReleaseHistory = resolve })
+  })
   await page.getByRole('button', { name: '会话', exact: true }).click()
+  await expect(page.getByRole('status', { name: '正在读取会话' }).locator('.skeleton-project')).toHaveCount(3)
+  await page.getByRole('button', { name: '用量', exact: true }).click()
+  const usageSkeleton = page.getByRole('status', { name: '正在统计用量' })
+  await expect(usageSkeleton.locator('.skeleton-summary')).toBeVisible()
+  await expect(usageSkeleton.locator('.skeleton-chart')).toBeVisible()
+  await page.getByRole('button', { name: '会话', exact: true }).click()
+  await page.evaluate(() => (window as any).__agyReleaseHistory())
   const windowsSession = page.getByRole('button', { name: /Windows history/ })
   await expect(windowsSession).toBeVisible()
   await expect(windowsSession.locator('.session-list-title')).toHaveCSS('font-size', '13px')

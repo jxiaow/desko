@@ -28,7 +28,7 @@ pub fn update_note(db: &Database, id: &str, input: UpdateNoteInput) -> Result<()
     note.title = input.title;
     note.content_html = input.content_html;
     note.category = input.category;
-    note.updated_at = chrono::Utc::now().timestamp_millis();
+    note.updated_at = chrono::Utc::now().timestamp_millis().max(note.updated_at.saturating_add(1));
 
     db.update_note(&note)?;
     Ok(())

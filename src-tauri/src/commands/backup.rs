@@ -199,6 +199,11 @@ pub(crate) async fn restore_package_while_busy(
             &attachment_cache_path,
             &|text, pct| emit_progress(&handle, "restore", text, pct),
         )?;
+        {
+            let staged_db = staging_out.join("data.db");
+            let db = crate::db::Database::new(staged_db.to_str().ok_or_else(|| AppError::Backup("暂存数据库路径无效".into()))?)?;
+            crate::services::note_draft_service::DraftCache::default().clear(&db)?;
+        }
         emit_progress(&handle, "restore", "先备份当前数据", 70);
         std::fs::create_dir_all(&backups_out)?;
         let safety_path = backups_out.join(backup::unique_package_name(&backups_out, chrono::Utc::now().timestamp_millis())?);
@@ -233,7 +238,6 @@ pub(crate) async fn restore_package_while_busy(
         state.lock_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *state.backup_key.lock().map_err(|_| AppError::Database("lock error".into()))? = None;
         crate::commands::note_lock::close_domain(&state);
-        state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?.clear();
         Ok(())
     })?;
     // 库是备份当时的库：主密码若在那之后改过，内存里的主密钥就和库里封存的东西不再配对，

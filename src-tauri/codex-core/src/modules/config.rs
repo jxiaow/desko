@@ -2764,7 +2764,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let data_dir = make_temp_dir("config_startup_minimized_migrate");
-        std::env::set_var("COCKPIT_TOOLS_TEST_DATA_DIR", &data_dir);
+        std::env::set_var("DESKO_CODEX_TEST_DATA_DIR", &data_dir);
 
         let config_path = data_dir.join("config.json");
         fs::write(
@@ -2803,7 +2803,7 @@ mod tests {
         assert!(reloaded.startup_minimized);
         assert!(reloaded.startup_minimized_default_off_migrated);
 
-        std::env::remove_var("COCKPIT_TOOLS_TEST_DATA_DIR");
+        std::env::remove_var("DESKO_CODEX_TEST_DATA_DIR");
         fs::remove_dir_all(data_dir).expect("remove temp dir");
     }
 

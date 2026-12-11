@@ -302,7 +302,7 @@ pub(crate) fn try_acquire_profile_mutation_lease(
                     "pid={}\nprofile_dir={}\nprofile={}\nreason={}\ncreated_at={}\n",
                     std::process::id(),
                     profile_dir.display(),
-                    std::env::var("COCKPIT_TOOLS_PROFILE").unwrap_or_else(|_| "prod".to_string()),
+                    std::env::var("DESKO_CODEX_PROFILE").unwrap_or_else(|_| "prod".to_string()),
                     reason,
                     now_timestamp()
                 );

@@ -16,9 +16,9 @@ impl Store {
         let root =
             std::env::temp_dir().join(format!("desko-index-concurrency-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
-        let previous = std::env::var_os("COCKPIT_TOOLS_TEST_DATA_DIR");
+        let previous = std::env::var_os("DESKO_CODEX_TEST_DATA_DIR");
         let previous_codex_home = std::env::var_os("CODEX_HOME");
-        std::env::set_var("COCKPIT_TOOLS_TEST_DATA_DIR", &root);
+        std::env::set_var("DESKO_CODEX_TEST_DATA_DIR", &root);
         std::env::set_var("CODEX_HOME", root.join("official"));
         Self {
             root,
@@ -33,8 +33,8 @@ impl Drop for Store {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
         match &self.previous {
-            Some(value) => std::env::set_var("COCKPIT_TOOLS_TEST_DATA_DIR", value),
-            None => std::env::remove_var("COCKPIT_TOOLS_TEST_DATA_DIR"),
+            Some(value) => std::env::set_var("DESKO_CODEX_TEST_DATA_DIR", value),
+            None => std::env::remove_var("DESKO_CODEX_TEST_DATA_DIR"),
         }
         match &self.previous_codex_home {
             Some(value) => std::env::set_var("CODEX_HOME", value),

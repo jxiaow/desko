@@ -7,6 +7,7 @@ import { usagePosterData, type UsagePosterData } from '../../utils/codexUsagePos
 import AppIcon from '../shared/AppIcon.vue'
 import OptionSelect from '../shared/OptionSelect.vue'
 import CodexDailyUsageChart from '../codex/CodexDailyUsageChart.vue'
+import CodexLoadingSkeleton from '../codex/CodexLoadingSkeleton.vue'
 import CodexTodayUsageChart from '../codex/CodexTodayUsageChart.vue'
 import CodexUsageShareDialog from '../codex/CodexUsageShareDialog.vue'
 
@@ -119,11 +120,12 @@ function share() {
 
 <template>
   <div class="usg-view agy-usage" :aria-busy="pending">
-    <div v-if="!report" class="empty-state module-empty-state">
-      <div class="empty-icon"><AppIcon :name="failure ? 'alert' : 'clock'" :size="24" /></div>
-      <div class="empty-title">{{ failure ? '读不到用量' : '正在统计 AGY 用量…' }}</div>
-      <p v-if="failure" class="empty-desc">{{ failure }}</p>
-      <button v-if="failure" class="action-btn" type="button" @click="emit('retry')">重试</button>
+    <CodexLoadingSkeleton v-if="!report && !failure" variant="usage" />
+    <div v-else-if="!report" class="empty-state module-empty-state">
+      <div class="empty-icon"><AppIcon name="alert" :size="24" /></div>
+      <div class="empty-title">读不到用量</div>
+      <p class="empty-desc">{{ failure }}</p>
+      <button class="action-btn" type="button" @click="emit('retry')">重试</button>
     </div>
     <template v-else>
       <p v-if="failure || report.errors.length" class="agy-usage-note" role="alert">{{ failure || report.errors.join(' · ') }}</p>

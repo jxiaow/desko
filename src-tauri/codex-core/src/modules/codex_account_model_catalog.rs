@@ -2858,7 +2858,6 @@ fn rebuild_managed_catalog_from_existing(catalog_path: &Path) -> Result<(), Stri
 fn collect_managed_api_key_provider_ids() -> HashSet<String> {
     HashSet::from([
         CODEX_RUNTIME_MODEL_PROVIDER_ID.to_string(),
-        CODEX_COCKPIT_API_PROVIDER_ID.to_string(),
         CODEX_LEGACY_API_KEY_OPENAI_PROVIDER_ID.to_string(),
     ])
 }
@@ -2868,7 +2867,6 @@ fn is_managed_model_provider_id(provider_id: &str) -> bool {
         provider_id,
         CODEX_OPENAI_PROVIDER_ID
             | CODEX_RUNTIME_MODEL_PROVIDER_ID
-            | CODEX_COCKPIT_API_PROVIDER_ID
             | CODEX_LEGACY_API_KEY_OPENAI_PROVIDER_ID
     )
 }

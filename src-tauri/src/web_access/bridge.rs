@@ -200,8 +200,8 @@ impl Backend for AppBackend {
                         Ok(Value::Null)
                     }
                     "list_notes" => call!(notes::list_notes),
-                    "create_note" => call!(notes::create_note, "input"),
-                    "update_note" => call!(notes::update_note, "id", "input"),
+                    "create_note" => call!(notes::create_note, "input", "fromComposer"),
+                    "update_note" => call!(notes::update_note, "id", "input", "expectedRevision"),
                     "delete_note" => call!(notes::delete_note, "id"),
                     "batch_delete_notes" => call!(notes::batch_delete_notes, "ids"),
                     "toggle_pin_note" => call!(notes::toggle_pin_note, "id"),

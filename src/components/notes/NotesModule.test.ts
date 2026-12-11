@@ -189,7 +189,7 @@ describe('NotesModule', () => {
       title: '新小记 #灵感',
       content_html: '<p>新小记 #灵感</p>',
       category: '灵感',
-    })
+    }, true)
     expect(composer.props('html')).toBe('')
     expect(useNotesStore().noteDraftHtml).toBe('')
     expect(wrapper.findAll('.memo')).toHaveLength(1)

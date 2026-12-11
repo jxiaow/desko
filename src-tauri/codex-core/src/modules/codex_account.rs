@@ -35,14 +35,14 @@ mod tests {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 match &self.1 {
-                    Some(value) => std::env::set_var("COCKPIT_TOOLS_TEST_DATA_DIR", value),
-                    None => std::env::remove_var("COCKPIT_TOOLS_TEST_DATA_DIR"),
+                    Some(value) => std::env::set_var("DESKO_CODEX_TEST_DATA_DIR", value),
+                    None => std::env::remove_var("DESKO_CODEX_TEST_DATA_DIR"),
                 }
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
-        let _cleanup = Cleanup(root.clone(), std::env::var_os("COCKPIT_TOOLS_TEST_DATA_DIR"));
-        std::env::set_var("COCKPIT_TOOLS_TEST_DATA_DIR", &root);
+        let _cleanup = Cleanup(root.clone(), std::env::var_os("DESKO_CODEX_TEST_DATA_DIR"));
+        std::env::set_var("DESKO_CODEX_TEST_DATA_DIR", &root);
         let content = serde_json::json!({
             "version":"1.0", "detail_schema_version":2, "current_account_id":"retained",
             "accounts":[{"id":"retained","email":"synthetic@example.invalid","created_at":0,"last_used":0}]

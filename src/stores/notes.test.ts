@@ -286,6 +286,24 @@ describe('Notes Store', () => {
   })
 
   describe('saveNoteContent', () => {
+    it('stages an unpublished composer immediately and restores it in a fresh store', async () => {
+      const store = useNotesStore()
+      store.noteDraftHtml = '<p>还没发布</p>'
+      await flushPromises()
+      const staged = vi.mocked(notesApi.stageDrafts).mock.lastCall?.[0]
+      expect(staged).toEqual([{ id: '@composer', input: { title: '', content_html: '<p>还没发布</p>' } }])
+      expect(notesApi.createNote).not.toHaveBeenCalled()
+
+      setActivePinia(createPinia())
+      vi.mocked(notesApi.recoverDrafts).mockResolvedValue(staged!)
+      const reopened = useNotesStore()
+      await reopened.recoverDrafts()
+      expect(reopened.noteDraftHtml).toBe('<p>还没发布</p>')
+      reopened.noteDraftHtml = ''
+      await reopened.flushNoteSave()
+      expect(notesApi.stageDrafts).toHaveBeenLastCalledWith([{ id: '@composer', input: { title: '', content_html: '' } }])
+    })
+
     it('stages each latest edit before saving so a successful update cannot be followed by stale staging', async () => {
       const store = useNotesStore()
       store.notes = [mockNote()]

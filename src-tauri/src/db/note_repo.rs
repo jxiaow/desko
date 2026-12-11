@@ -139,7 +139,7 @@ impl Database {
     /// 保存明文和清除密文必须是同一个写入，失败时保留可恢复的密文。
     pub fn remove_note_lock_with_content(&self, id: &str, input: &super::UpdateNoteInput) -> Result<(), AppError> {
         self.conn.execute(
-            "UPDATE notes SET enc = 0, cipher = '', cipher_iv = '', wrap_pass = '', pass_salt = '', wrap_master = '', title=?2, content_html=?3, category=?4, updated_at=?5 WHERE id = ?1 AND enc=1",
+            "UPDATE notes SET enc = 0, cipher = '', cipher_iv = '', wrap_pass = '', pass_salt = '', wrap_master = '', title=?2, content_html=?3, category=?4, updated_at=MAX(?5, updated_at + 1) WHERE id = ?1 AND enc=1",
             params![id, input.title, input.content_html, input.category, chrono::Utc::now().timestamp_millis()],
         )?;
         Ok(())

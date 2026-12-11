@@ -1,34 +1,38 @@
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rand::{rngs::OsRng, RngCore};
-use sha2::{Digest, Sha256};
-use reqwest::{Client, Url};
+use reqwest::Client;
 use serde_json::{json, Value};
 use std::time::Duration;
-use uuid::Uuid;
 
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const USERINFO: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
-const SCOPES: &str = concat!(
-    "openid https://www.googleapis.com/auth/cloud-platform ",
-    "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile ",
-    "https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs ",
-    "https://www.googleapis.com/auth/aicode"
-);
-
 struct OAuthClient {
     id: String,
     secret: String,
 }
 
-fn oauth_client() -> Result<OAuthClient, String> {
-    const ERROR: &str =
-        "请设置 DESKO_AGY_OAUTH_CLIENT_ID 和 DESKO_AGY_OAUTH_CLIENT_SECRET 后重启 Desko";
-    let id = std::env::var("DESKO_AGY_OAUTH_CLIENT_ID").map_err(|_| ERROR)?;
-    let secret = std::env::var("DESKO_AGY_OAUTH_CLIENT_SECRET").map_err(|_| ERROR)?;
-    if id.trim().is_empty() || secret.trim().is_empty() {
-        return Err(ERROR.into());
+impl OAuthClient {
+    fn new(id: &str, secret: &str) -> Self {
+        Self { id: id.into(), secret: secret.into() }
     }
-    Ok(OAuthClient { id, secret })
+}
+
+fn select_client(saved_id: Option<&str>, configured_id: &str, configured_secret: &str) -> Result<OAuthClient, String> {
+    let configured_id = configured_id.trim();
+    let configured_secret = configured_secret.trim();
+    if configured_id.is_empty() || configured_secret.is_empty() {
+        return Err("请先在 AGY CLI 登录并导入当前登录，或配置签发此令牌的 OAuth 客户端".into());
+    }
+    if saved_id.is_some_and(|id| id != configured_id) {
+        return Err("此账号使用了其他 OAuth 客户端，请在 AGY CLI 中重新登录后导入".into());
+    }
+    Ok(OAuthClient::new(configured_id, configured_secret))
+}
+
+fn oauth_client(saved_id: Option<&str>) -> Result<OAuthClient, String> {
+    select_client(
+        saved_id,
+        &std::env::var("DESKO_AGY_OAUTH_CLIENT_ID").unwrap_or_default(),
+        &std::env::var("DESKO_AGY_OAUTH_CLIENT_SECRET").unwrap_or_default(),
+    )
 }
 
 fn client() -> Result<Client, String> {
@@ -87,130 +91,52 @@ async fn exchange(oauth: &OAuthClient, parameters: &[(&str, &str)]) -> Result<Va
         .map_err(|_| "Google OAuth 响应格式未知".into())
 }
 
-async fn from_oauth(response: Value, refresh: Option<&str>) -> Result<Value, String> {
+async fn from_oauth(response: Value, refresh: Option<&str>, client_id: &str) -> Result<Value, String> {
     let seconds = response["expires_in"]
         .as_i64()
         .unwrap_or_default()
         .clamp(0, 86400);
     let expiry = chrono::Utc::now() + chrono::Duration::seconds(seconds);
-    identify(json!({"auth_method": "consumer", "id_token": response["id_token"], "token": {
+    identify(json!({"auth_method": "consumer", "id_token": response["id_token"], "oauth_client_id": client_id, "token": {
         "access_token": response["access_token"], "refresh_token": response["refresh_token"].as_str().or(refresh),
         "expiry": expiry.to_rfc3339(), "expires_in": seconds,
         "token_type": response["token_type"].as_str().unwrap_or("Bearer")
     }})).await
 }
 
-pub async fn import_refresh_token(refresh: &str) -> Result<Value, String> {
+pub async fn refresh_token(refresh: &str, saved_id: Option<&str>) -> Result<Value, String> {
+    refresh_with_client(&oauth_client(saved_id)?, refresh).await
+}
+
+async fn refresh_with_client(oauth: &OAuthClient, refresh: &str) -> Result<Value, String> {
     let response = exchange(
-        &oauth_client()?,
+        oauth,
         &[("grant_type", "refresh_token"), ("refresh_token", refresh)],
     )
     .await?;
-    from_oauth(response, Some(refresh)).await
+    from_oauth(response, Some(refresh), &oauth.id).await
 }
 
-fn pkce_challenge(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+pub async fn import_token(refresh: &str, expected_email: Option<&str>, client_id: Option<&str>) -> Result<Value, String> {
+    let credential = refresh_token(refresh, client_id).await?;
+    if expected_email.map(str::trim).filter(|email| !email.is_empty()).is_some_and(|expected| {
+        !super::email(&credential).is_some_and(|email| email.eq_ignore_ascii_case(expected))
+    }) {
+        return Err("Google 返回的账号与导入文件中的邮箱不符".into());
+    }
+    Ok(credential)
 }
-
-pub async fn login(still_authorized: impl Fn() -> bool + Send + 'static) -> Result<Value, String> {
-    let oauth = oauth_client()?;
-    let client_id = oauth.id.clone();
-    let mut random = [0_u8; 32];
-    OsRng.try_fill_bytes(&mut random).map_err(|_| "无法生成 Google OAuth 校验码")?;
-    let verifier = URL_SAFE_NO_PAD.encode(random);
-    let challenge = pkce_challenge(&verifier);
-    let (code, redirect) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<(String, String), String> {
-            let server =
-                tiny_http::Server::http("127.0.0.1:0").map_err(|_| "无法监听本地授权回调")?;
-            let port = server
-                .server_addr()
-                .to_ip()
-                .ok_or("无法获取授权回调端口")?
-                .port();
-            let redirect = format!("http://127.0.0.1:{port}/oauth-callback");
-            let state = Uuid::new_v4().to_string();
-            let url = Url::parse_with_params(
-                "https://accounts.google.com/o/oauth2/v2/auth",
-                &[
-                    ("client_id", client_id.trim()),
-                    ("redirect_uri", &redirect),
-                    ("response_type", "code"),
-                    ("scope", SCOPES),
-                    ("access_type", "offline"),
-                    ("prompt", "consent"),
-                    ("include_granted_scopes", "true"),
-                    ("state", &state),
-                    ("code_challenge", &challenge),
-                    ("code_challenge_method", "S256"),
-                ],
-            )
-            .map_err(|_| "无法构造 Google 授权地址")?;
-            open::that(url.as_str()).map_err(|_| "无法打开默认浏览器")?;
-            let deadline = std::time::Instant::now() + Duration::from_secs(180);
-            while std::time::Instant::now() < deadline && still_authorized() {
-                let Some(request) = server
-                    .recv_timeout(Duration::from_millis(300))
-                    .map_err(|_| "读取 Google 授权回调失败")?
-                else {
-                    continue;
-                };
-                let callback =
-                    Url::parse(&format!("http://127.0.0.1:{port}{}", request.url())).ok();
-                let response = callback
-                    .filter(|url| url.path() == "/oauth-callback")
-                    .and_then(|url| {
-                        let params: std::collections::HashMap<_, _> =
-                            url.query_pairs().into_owned().collect();
-                        (params.get("state") == Some(&state)).then_some(params)
-                    });
-                if let Some(params) = response {
-                    let message = if params.contains_key("code") {
-                        "授权信息已收到，可以返回 Desko。"
-                    } else {
-                        "Google 授权未完成，可以返回 Desko。"
-                    };
-                    let header =
-                        tiny_http::Header::from_bytes("Content-Type", "text/plain; charset=utf-8")
-                            .unwrap();
-                    let _ = request
-                        .respond(tiny_http::Response::from_string(message).with_header(header));
-                    return params
-                        .get("code")
-                        .cloned()
-                        .map(|code| (code, redirect))
-                        .ok_or("Google 授权已取消".into());
-                }
-                let _ = request.respond(tiny_http::Response::empty(404));
-            }
-            Err("Google 授权已取消或已超时".into())
-        })
-        .await
-        .map_err(|_| "Google 授权任务中断")??;
-    let response = exchange(
-        &oauth,
-        &[
-            ("grant_type", "authorization_code"),
-            ("code", &code),
-            ("redirect_uri", &redirect),
-            ("code_verifier", &verifier),
-        ],
-    )
-    .await?;
-    from_oauth(response, None).await
-}
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn pkce_s256_matches_rfc_7636_vector() {
-        assert_eq!(
-            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-        );
+    fn token_exchange_requires_a_matching_configured_client() {
+        assert_eq!(select_client(None, "custom", "fixture").unwrap().id, "custom");
+        assert_eq!(select_client(Some("custom"), "custom", "fixture").unwrap().id, "custom");
+        assert!(select_client(Some("previous"), "custom", "fixture").is_err());
+        assert!(select_client(None, "", "").is_err());
+        assert!(select_client(None, "custom", "").is_err());
     }
 }

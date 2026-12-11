@@ -321,7 +321,7 @@ mod tests {
         *state.master_key.lock().unwrap() = Some(old.clone());
         let input = crate::db::UpdateNoteInput { title: "fixture".into(), content_html: "staged edit".into(), category: None };
         crate::services::note_draft_service::stage(&state, vec![crate::services::note_draft_service::NoteDraft {
-            id: note.id, input: input.clone(),
+            id: note.id, input: input.clone(), base_revision: None,
         }]).unwrap();
         clear_keys(&state).unwrap();
         assert!(!unlock_with_state(&state, password.into()).unwrap());

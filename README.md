@@ -58,9 +58,9 @@ Desko 把这些高频的小事放到一张「案头」上。打开它，记下�
 
 ## 在 Desko 管理 Antigravity CLI
 
-在「设置 → 模块」开启 Antigravity。可以通过 Google OAuth 添加账号，从 Windows 或 WSL 导入当前登录，或导入 Cockpit Tools 的账号 JSON。
+在「设置 → 模块」开启 Antigravity。可直接导入 Windows 或 WSL 的当前登录。添加另一个账号时，选择目标环境并点击「授权新账号」。在浏览器完成授权后，Desko 会从独立的临时凭据目录自动导入账号。也可以导入账号 JSON。
 
-使用 Desko 内的 Google 登录或刷新 OAuth 令牌时，请在启动 Desko 前设置用户环境变量 `DESKO_AGY_OAUTH_CLIENT_ID` 和 `DESKO_AGY_OAUTH_CLIENT_SECRET`。使用你管理的 Google 桌面 OAuth 客户端，刷新已有令牌时须使用签发该令牌的客户端。设置后重启 Desko。
+如果账号 JSON 只有刷新令牌，导入前需用用户环境变量 `DESKO_AGY_OAUTH_CLIENT_ID` 和 `DESKO_AGY_OAUTH_CLIENT_SECRET` 配置签发该令牌的 OAuth 客户端。导入会保留备注和标签，后续刷新使用原客户端。如果原授权已失效，可以先在目标 Windows 或 WSL 环境的 AGY CLI 中登录，再在 Desko 选择「本机登录」导入当前登录。
 
 - **账号**　行尾的「切换」用于 Windows，「更多操作 → 在 WSL 中使用」可选择发行版。切换前请退出目标环境里的 AGY 会话。支持重新登录、名称、备注、标签、搜索、批量刷新、JSON 导出和账号回收站。额度卡可展开查看各模型组配额。
 - **会话**　浏览 Windows 和 WSL 的本地 AGY 会话，可按项目目录和来源筛选、搜索标题或正文、查看消息和 Token、导出 JSONL、复制会话 ID 或恢复命令。

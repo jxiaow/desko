@@ -24,6 +24,10 @@ export interface AgyAccount {
   } | null
 }
 export interface AgyStatus { version: string; email: string | null; signedIn: boolean }
+export interface AgyImportResult {
+  accounts: AgyAccount[]
+  importedIds: string[]
+}
 export interface AgyInventory {
   accounts: AgyAccount[]
   targets: { distros: string[]; runningDistros: string[]; wslError?: string }

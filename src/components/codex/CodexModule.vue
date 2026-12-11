@@ -679,7 +679,7 @@ watchEffect(() => {
           <button class="btn-secondary bar-btn cx-compact-action" type="button"
             :disabled="!accounts.length || accountsBusy || !!quotaRefresh" :aria-busy="quotaRefresh?.source === 'all'"
             @click="refreshAccountQuotas('all', accounts.map(a => a.id))">
-            <span class="quota-refresh-icon"><AppIcon name="refresh" :size="13" /></span>
+            <span class="quota-refresh-icon"><AppIcon :name="quotaRefresh?.source === 'all' ? 'spinner' : 'refresh'" :size="13" /></span>
             <span class="cx-action-label">{{ quotaRefresh?.source === 'all' ? '正在刷新' : '刷新配额' }}</span>
           </button>
           <CreateAction class="add-btn" label="添加账号" :disabled="!loaded" @click="openAddAuth" />
@@ -958,7 +958,7 @@ watchEffect(() => {
                 :title="quotaRefresh?.accountId === a.id ? '正在刷新' : '更多操作'"
                 :aria-label="quotaRefresh?.accountId === a.id ? '正在刷新' : '更多操作'"
                 @click.stop="openMenu($event.currentTarget as HTMLElement, a)">
-                <AppIcon v-if="quotaRefresh?.accountId === a.id" class="quota-refresh-icon" name="refresh" :size="15" />
+                <AppIcon v-if="quotaRefresh?.accountId === a.id" class="quota-refresh-icon" name="spinner" :size="15" />
                 <AppIcon v-else name="dots" :size="15" />
               </button>
             </span>
@@ -1020,7 +1020,7 @@ watchEffect(() => {
           </button>
           <button class="dock-btn" type="button" :disabled="!!quotaRefresh" :aria-busy="quotaRefresh?.source === 'selected'"
             @click="refreshAccountQuotas('selected', Array.from(selected))">
-            <AppIcon class="quota-refresh-icon" name="refresh" :size="12" />{{ quotaRefresh?.source === 'selected' ? '正在刷新' : '刷新配额' }}
+            <AppIcon class="quota-refresh-icon" :name="quotaRefresh?.source === 'selected' ? 'spinner' : 'refresh'" :size="12" />{{ quotaRefresh?.source === 'selected' ? '正在刷新' : '刷新配额' }}
           </button>
           <button class="dock-btn" type="button" @click="exportJson(Array.from(selected))">
             <AppIcon name="download" :size="12" />导出所选 JSON

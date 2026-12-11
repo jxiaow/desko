@@ -63,6 +63,31 @@ impl AccountLabels {
     }
 }
 
+#[derive(Clone, Default, Deserialize)]
+pub struct ImportMetadata {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default, alias = "pendingOAuth")]
+    pub pending_oauth: bool,
+    #[serde(default, alias = "notes", alias = "remark", alias = "account_note", alias = "accountNote")]
+    note: Option<String>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+}
+
+impl ImportMetadata {
+    pub fn apply(self, account: &mut Account) -> Result<(), String> {
+        if self.note.is_none() && self.tags.is_none() {
+            return Ok(());
+        }
+        AccountLabels {
+            name: account.name.clone(),
+            note: self.note.unwrap_or_else(|| account.note.clone()),
+            tags: self.tags.unwrap_or_else(|| account.tags.clone()),
+        }.apply(account)
+    }
+}
+
 pub fn token(value: &Value) -> Result<&Value, String> {
     if value
         .get("auth_method")
@@ -149,11 +174,20 @@ pub fn upsert(accounts: &mut Vec<Account>, mut credential: Value) -> Result<Stri
     credential["auth_method"] = json!("consumer");
     if let Some(account) = accounts.iter_mut().find(|a| a.email == email) {
         preserve_project_id(&mut credential, &account.credential);
+        if credential["oauth_client_id"].is_null()
+            && credential["token"]["refresh_token"] == account.credential["token"]["refresh_token"]
+        {
+            if let Some(id) = account.credential["oauth_client_id"].as_str() {
+                credential["oauth_client_id"] = json!(id);
+            }
+        }
         account.credential = credential;
         account.deleted = false;
+        Ok(account.id.clone())
     } else {
+        let id = uuid::Uuid::new_v4().to_string();
         accounts.push(Account {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: id.clone(),
             email: email.clone(),
             credential,
             deleted: false,
@@ -162,8 +196,8 @@ pub fn upsert(accounts: &mut Vec<Account>, mut credential: Value) -> Result<Stri
             note: String::new(),
             tags: Vec::new(),
         });
+        Ok(id)
     }
-    Ok(email)
 }
 
 pub fn public(accounts: &[Account]) -> Value {
@@ -192,7 +226,7 @@ pub fn from_export(value: Value) -> Result<Vec<Value>, String> {
                 .map(|time| time.to_rfc3339());
             let token = credentials.get("token").ok_or("导入文件缺少账号凭据")?;
             credentials = json!({"auth_method": "consumer", "id_token_email": credentials["email"],
-                "id_token": token["id_token"], "token": {
+                "id_token": token["id_token"], "oauth_client_id": credentials["oauth_client_id"], "token": {
                     "access_token": token["access_token"], "refresh_token": token["refresh_token"],
                     "token_type": token["token_type"].as_str().unwrap_or("Bearer"), "expiry": expiry,
                     "expires_in": token["expires_in"], "project_id": token["project_id"]
@@ -224,6 +258,8 @@ pub fn export(account: &Account) -> Value {
         .map(|time| time.timestamp())
         .unwrap_or_default();
     json!({"id": account.id, "email": account.email, "refresh_token": token["refresh_token"],
+        "oauth_client_id": credential["oauth_client_id"],
+        "notes": account.note, "tags": account.tags,
         "desko_account": {"name": account.name, "note": account.note, "tags": account.tags}, "token": {
         "access_token": token["access_token"], "refresh_token": token["refresh_token"],
         "token_type": token["token_type"].as_str().unwrap_or("Bearer"), "expiry_timestamp": expiry,
@@ -286,7 +322,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cockpit_account_json_roundtrips_without_exposing_credentials_in_list() {
+    fn json_import_restores_notes_and_tags_without_replacing_the_saved_name() {
+        let mut accounts = Vec::new();
+        upsert(&mut accounts, json!({
+            "id_token_email": "example@example.com",
+            "token": {"access_token": "fixture", "refresh_token": "fixture"}
+        })).unwrap();
+        let account = &mut accounts[0];
+        account.name = "Saved name".into();
+        let metadata: ImportMetadata = serde_json::from_value(json!({
+            "email": "example@example.com",
+            "refresh_token": "fixture",
+            "notes": "Imported note",
+            "tags": ["work", "work"]
+        })).unwrap();
+        assert_eq!(metadata.email.as_deref(), Some("example@example.com"));
+        metadata.apply(account).unwrap();
+        assert_eq!(account.name, "Saved name");
+        assert_eq!(account.note, "Imported note");
+        assert_eq!(account.tags, ["work"]);
+        ImportMetadata::default().apply(account).unwrap();
+        assert_eq!(account.note, "Imported note");
+        assert_eq!(account.tags, ["work"]);
+    }
+
+    #[test]
+    fn account_json_roundtrips_without_exposing_credentials_in_list() {
         let row = json!({
             "email": "account@example.com",
             "token": {"access_token": "fake-access", "refresh_token": "fake-refresh", "expiry_timestamp": 1770000000, "project_id": "test-project"}
@@ -295,9 +356,13 @@ mod tests {
         for credential in from_export(row).unwrap() {
             upsert(&mut accounts, credential).unwrap();
         }
+        accounts[0].note = "Imported note".into();
+        accounts[0].tags = vec!["work".into()];
         let account = &accounts[0];
         assert_eq!(export(account)["token"]["expiry_timestamp"], 1770000000);
         assert_eq!(export(account)["token"]["refresh_token"], "fake-refresh");
+        assert_eq!(export(account)["notes"], "Imported note");
+        assert_eq!(export(account)["tags"], json!(["work"]));
         assert_eq!(from_export(export(account)).unwrap()[0]["token"]["project_id"], "test-project");
         assert!(public(&accounts)[0]["credential"].is_null());
         let db = Database::new(":memory:").unwrap();
@@ -320,8 +385,8 @@ mod tests {
         });
         let mut first = credential("first");
         first["token"]["project_id"] = json!("assigned-project");
-        upsert(&mut accounts, first).unwrap();
-        upsert(&mut accounts, credential("renewed")).unwrap();
+        let id = upsert(&mut accounts, first).unwrap();
+        assert_eq!(upsert(&mut accounts, credential("renewed")).unwrap(), id);
         assert_eq!(accounts[0].credential["token"]["refresh_token"], "renewed");
         assert_eq!(accounts[0].credential["token"]["project_id"], "assigned-project");
     }

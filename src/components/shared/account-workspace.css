@@ -49,7 +49,7 @@
 .cx-band-controls :is(.bar-btn, .create-action) { height: var(--workspace-button-height, 28px); min-height: var(--workspace-button-height, 28px); padding-inline: 10px; font-size: var(--text-xs); }
 .cx-band-controls .bar-btn > svg { display: none; }
 
-.quota-refresh-icon { display: inline-flex; flex: 0 0 auto; }
+.quota-refresh-icon { display: inline-flex; flex: 0 0 auto; transform-box: border-box; transform-origin: center; }
 [aria-busy="true"] > .quota-refresh-icon { animation: quota-refresh-turn 650ms linear infinite; }
 @keyframes quota-refresh-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {

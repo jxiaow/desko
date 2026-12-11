@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command},
     time::Duration,
 };
 #[cfg(windows)]
@@ -19,7 +19,7 @@ pub enum Target {
 }
 
 impl Target {
-    fn wsl_args(&self, action: &str) -> Result<Vec<OsString>, String> {
+    fn wsl_distro(&self) -> Result<&str, String> {
         let Self::Wsl { distro } = self else {
             return Err("请选择 WSL 发行版".into());
         };
@@ -30,6 +30,11 @@ impl Target {
         {
             return Err("WSL 发行版名称无效".into());
         }
+        Ok(distro)
+    }
+
+    fn wsl_args(&self, action: &str) -> Result<Vec<OsString>, String> {
+        let distro = self.wsl_distro()?;
         Ok([
             "--distribution",
             distro,
@@ -46,6 +51,52 @@ impl Target {
         .into_iter()
         .map(Into::into)
         .collect())
+    }
+
+    #[cfg(windows)]
+    pub fn open_login(&self) -> Result<LoginSession, String> {
+        use std::process::Stdio;
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let base = quota_root(&crate::paths::profile_root());
+        std::fs::create_dir_all(&base).map_err(|_| "无法创建 AGY 临时登录目录")?;
+        let path = base.join(&id);
+        std::fs::create_dir(&path).map_err(|_| "无法创建 AGY 临时登录目录")?;
+        let home = QuotaHome(path);
+        let mut command = match self {
+            Self::Windows => {
+                let mut command = background(&native_bin()?);
+                command.arg("login")
+                    .env("HOME", &home.0)
+                    .env("USERPROFILE", &home.0)
+                    .env("GEMINI_HOME", home.0.join(".gemini"))
+                    .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+                    .env_remove("AGY_CLI_NONINTERACTIVE_HEADLESS");
+                windows::apply_system_proxy(&mut command);
+                command
+            }
+            Self::Wsl { .. } => {
+                let mut command = background(Path::new("wsl.exe"));
+                command.args([
+                    "--distribution", self.wsl_distro()?, "--cd", "~", "--exec", "bash", "-lc",
+                    include_str!("wsl_login.sh"), "desko-agy",
+                ]).arg(&home.0);
+                command
+            }
+        };
+        for name in ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_ADC_AUTH"] {
+            command.env_remove(name);
+        }
+        let child = command.current_dir(&home.0)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "无法启动 AGY 浏览器授权")?;
+        Ok(LoginSession { id, child, home, browser_opened: false })
+    }
+
+    #[cfg(not(windows))]
+    pub fn open_login(&self) -> Result<LoginSession, String> {
+        Err("AGY 登录需要 Windows 桌面版 Desko".into())
     }
 
     fn wsl(&self, action: &str, input: Option<&Value>) -> Result<Value, String> {
@@ -389,6 +440,55 @@ impl Drop for QuotaHome {
             if error.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("无法清理 AGY 临时凭据：{error}");
             }
+        }
+    }
+}
+
+pub struct LoginSession {
+    pub id: String,
+    child: Child,
+    home: QuotaHome,
+    browser_opened: bool,
+}
+
+impl LoginSession {
+    pub fn ready(&mut self) -> Result<bool, String> {
+        match self.child.try_wait().map_err(|_| "无法读取 AGY 登录状态")? {
+            Some(status) if status.success() => return Ok(true),
+            Some(_) => return Err("AGY 授权未完成，请重新打开登录".into()),
+            None => {}
+        }
+        if !self.browser_opened {
+            if let Some(value) = super::read_file(&self.home.0.join("browser-url"))? {
+                let url = reqwest::Url::parse(value.trim()).map_err(|_| "无法解析 AGY 授权地址")?;
+                if url.scheme() != "https" || url.host_str() != Some("accounts.google.com")
+                    || !url.username().is_empty() || url.password().is_some()
+                    || url.port().is_some() || !url.path().starts_with("/o/oauth2/")
+                {
+                    return Err("AGY 返回了意外的授权地址".into());
+                }
+                open::that(url.as_str()).map_err(|_| "无法打开默认浏览器")?;
+                self.browser_opened = true;
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn credential(&mut self) -> Result<Value, String> {
+        if !self.ready()? {
+            return Err("请先在浏览器完成授权".into());
+        }
+        let path = self.home.0.join(".gemini").join(super::TOKEN_PATH);
+        let credential = super::read_file(&path)?.ok_or("AGY 未生成隔离登录凭据，请重新登录")?;
+        serde_json::from_str(&credential).map_err(|_| "AGY 登录凭据格式无效".into())
+    }
+}
+
+impl Drop for LoginSession {
+    fn drop(&mut self) {
+        if self.child.try_wait().is_ok_and(|status| status.is_none()) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 }

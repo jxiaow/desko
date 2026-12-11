@@ -24,6 +24,7 @@ export interface NoteGroup {
 const AUTOSAVE_DELAY = 600
 const SAVED_HINT_DELAY = 1500
 const RAIL_PIN_KEY = 'desko.notes.rail-pinned'
+const COMPOSER_DRAFT_ID = '@composer'
 
 function readRailPinned(): boolean {
   try { return localStorage.getItem(RAIL_PIN_KEY) === 'true' } catch { return false }
@@ -77,8 +78,9 @@ export const useNotesStore = defineStore('notes', () => {
   /** 上一次 fetchNotes 的失败原因；视图据此把"加载失败"和"还没有小记"分开 */
   const notesLoadError = ref<string | null>(null)
 
-  /** 未发布正文跟随当前会话，页面卸载后仍可继续写；发布或放弃时清空。 */
+  /** 未发布正文独立加密暂存，发布或放弃时清空。 */
   const noteDraftHtml = ref('')
+  const composerSaveState = ref<NoteSaveState>('')
 
   // 筛选状态
   const noteSearchKeyword = ref('')
@@ -114,10 +116,14 @@ export const useNotesStore = defineStore('notes', () => {
   // 按小记保存独立快照，共用防抖计时器；提交期间的新编辑也不会被覆盖。
   const pendingSaves = new Map<string, UpdateNoteInput>()
   const mustRestageIds = new Set<string>()
+  const recoveredRevisions = new Map<string, number>()
   let saveInFlight: Promise<void> | null = null
   // Staging and DB writes share one queue: an old save must not clear a newer staged draft.
   let persistenceTail: Promise<void> = Promise.resolve()
   let stageQueued = false
+  let pendingComposer: string | undefined
+  let composerRevision = 0
+  let reflectingComposer = false
   let clearPendingOnLock = true
   let noteEpoch = 0
   let fallbackKey: DraftCipherKey | null = null
@@ -195,22 +201,53 @@ export const useNotesStore = defineStore('notes', () => {
     return task
   }
 
-  const stagePendingDrafts = (): Promise<void> => enqueuePersistence(async () => {
-    const drafts: NoteDraft[] = [...pendingSaves].map(([id, input]) => ({ id, input }))
+  const stageComposer = async () => {
+    const epoch = noteEpoch
+    const composer = pendingComposer
+    if (composer === undefined) return
+    await api.stageDrafts([{ id: COMPOSER_DRAFT_ID, input: { title: '', content_html: composer } }])
+    if (epoch === noteEpoch && composer !== undefined && pendingComposer === composer) {
+      pendingComposer = undefined
+      composerSaveState.value = composer ? 'saved' : ''
+    }
+  }
+
+  const stageDraftSnapshot = async () => {
+    await stageComposer()
+    const drafts = [...pendingSaves].map(([id, input]) => {
+      const base_revision = recoveredRevisions.get(id)
+      return base_revision === undefined ? { id, input } : { id, input, base_revision }
+    })
     if (drafts.length) await api.stageDrafts(drafts)
-  })
+  }
+
+  const stagePendingDrafts = () => enqueuePersistence(stageDraftSnapshot)
 
   const scheduleDraftStage = () => {
     if (stageQueued) return
     stageQueued = true
     void enqueuePersistence(async () => {
       stageQueued = false
-      const drafts: NoteDraft[] = [...pendingSaves].map(([id, input]) => ({ id, input }))
-      if (drafts.length) await api.stageDrafts(drafts)
+      await stageDraftSnapshot()
     }).catch((e: any) => {
       toastStore.showToast('草稿暂存失败：' + (e.message ?? e), 'error')
     })
   }
+
+  const reflectComposer = (html: string) => {
+    reflectingComposer = true
+    noteDraftHtml.value = html
+    reflectingComposer = false
+    composerSaveState.value = html ? 'saved' : ''
+  }
+  watch(noteDraftHtml, rawHtml => {
+    if (reflectingComposer) return
+    composerRevision++
+    const html = normalizeAssetHtml(rawHtml)
+    pendingComposer = htmlToText(html).trim() || collectAttachmentNames(html).length ? html : ''
+    composerSaveState.value = pendingComposer ? 'saving' : ''
+    scheduleDraftStage()
+  }, { flush: 'sync' })
 
   const clearSaveTimer = () => {
     if (saveTimer) {
@@ -372,18 +409,28 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   /** 发布一条小记；正文既无文字也无图片时不做任何事，返回新记录供调用方接续操作 */
-  const publishNote = async (rawHtml: string): Promise<Note | null> => {
+  const publishNote = async (rawHtml: string, fromComposer = false): Promise<Note | null> => {
     // 编辑器给的是能直接显示的形态，落库前洗回相对写法
     const html = normalizeAssetHtml(rawHtml)
     const imageNames = collectAttachmentNames(html)
     if (!noteMeta(html).text.trim() && !imageNames.length) return null
     const category = noteMeta(html).tags[0]
     try {
-      const note = await api.createNote({
+      const input = {
         title: deriveTitleFromHtml(html),
         content_html: html,
         category,
-      })
+      }
+      let note: Note | undefined
+      if (fromComposer) {
+        await enqueuePersistence(async () => {
+          await stageComposer()
+          note = await api.createNote(input, true)
+        })
+      } else {
+        note = await api.createNote(input)
+      }
+      if (!note) return null
       // 正文引用的 staged 图片此刻才登记成附件，删小记才能连带清文件
       if (imageNames.length) {
         try {
@@ -426,7 +473,25 @@ export const useNotesStore = defineStore('notes', () => {
             if (epoch !== noteEpoch) return
             mustRestageIds.delete(id)
           }
-          await api.updateNote(id, input)
+          const revision = recoveredRevisions.get(id)
+          try {
+            if (revision === undefined) await api.updateNote(id, input)
+            else await api.updateNote(id, input, revision)
+          } catch (e: any) {
+            if (revision === undefined || !String(e.message ?? e).includes('暂存草稿没有覆盖已保存的内容')) throw e
+            if (pendingSaves.get(id) !== input) throw e
+            pendingSaves.delete(id)
+            recoveredRevisions.delete(id)
+            const latest = (await api.listNotes()).find(row => row.id === id)
+            if (epoch !== noteEpoch) return
+            if (latest && !pendingSaves.has(id)) {
+              if (latest.encrypted) delete notePlains.value[id]
+              notes.value = notes.value.map(row => row.id === id ? latest : row)
+            }
+            toastStore.showToast('笔记已在其他端更新，旧草稿保留在加密暂存中', 'info')
+            continue
+          }
+          recoveredRevisions.delete(id)
           if (epoch !== noteEpoch) return
           const names = collectAttachmentNames(input.content_html)
           const known = new Set((noteAttachments.value[id] ?? []).map(a => nameOf(a.file_path)))
@@ -490,6 +555,7 @@ export const useNotesStore = defineStore('notes', () => {
   /** 切换书写面或卸载前调用，避免防抖窗口内的最后一次编辑丢失 */
   const flushNoteSave = async () => {
     await commitSave()
+    if (pendingComposer !== undefined) await enqueuePersistence(stageComposer)
   }
 
   /** Lock may continue after a failed DB write only when the latest drafts are staged. */
@@ -531,11 +597,12 @@ export const useNotesStore = defineStore('notes', () => {
   /** Backend only returns drafts whose note key is currently unlocked. */
   const recoverDrafts = async (): Promise<void> => {
     const epoch = noteEpoch
+    const composerAtStart = composerRevision
     if (fallbackComposer && fallbackKey && !noteDraftHtml.value) {
       try {
         const plaintext = await openDraft(fallbackKey, fallbackComposer)
         if (epoch !== noteEpoch) return
-        noteDraftHtml.value = plaintext
+        if (composerAtStart === composerRevision) noteDraftHtml.value = plaintext
         fallbackComposer = null
       } catch {
         if (epoch !== noteEpoch) return
@@ -554,7 +621,13 @@ export const useNotesStore = defineStore('notes', () => {
     if (epoch !== noteEpoch) return
     const drafts = [...localDrafts, ...backendDrafts]
     let recovered = false
-    for (const { id, input } of drafts) {
+    for (const { id, input, base_revision } of drafts) {
+      if (id === COMPOSER_DRAFT_ID) {
+        if (composerAtStart === composerRevision && !noteDraftHtml.value && pendingComposer === undefined) {
+          reflectComposer(input.content_html)
+        }
+        continue
+      }
       if (pendingSaves.has(id)) {
         for (const sealed of fallbackDrafts) sealed.recovered.add(id)
         continue
@@ -562,6 +635,7 @@ export const useNotesStore = defineStore('notes', () => {
       const index = notes.value.findIndex(n => n.id === id)
       if (index < 0 || (notes.value[index].encrypted && notePlains.value[id] == null)) continue
       pendingSaves.set(id, input)
+      if (base_revision !== undefined) recoveredRevisions.set(id, base_revision)
       if (localIds.has(id)) mustRestageIds.add(id)
       notes.value[index] = {
         ...notes.value[index],
@@ -892,13 +966,15 @@ export const useNotesStore = defineStore('notes', () => {
     clearSaveTimer()
     if (clearPendingOnLock) pendingSaves.clear()
     mustRestageIds.clear()
+    recoveredRevisions.clear()
     clearPendingOnLock = true
     metaCache.clear()
     notesLoading.value = false
     notesLoadError.value = null
     noteKey.value = { ...noteKey.value, is_open: false }
     notePlains.value = {}
-    noteDraftHtml.value = ''
+    pendingComposer = undefined
+    reflectComposer('')
     notes.value = []
     noteAttachments.value = {}
   }
@@ -908,6 +984,7 @@ export const useNotesStore = defineStore('notes', () => {
     clearPendingOnLock = true
     pendingSaves.clear()
     mustRestageIds.clear()
+    recoveredRevisions.clear()
     fallbackDrafts.length = 0
     fallbackComposer = null
     fallbackKey = null
@@ -919,6 +996,7 @@ export const useNotesStore = defineStore('notes', () => {
   const dropUnsealedDrafts = () => {
     pendingSaves.clear()
     mustRestageIds.clear()
+    recoveredRevisions.clear()
     clearPendingOnLock = true
   }
 
@@ -1144,7 +1222,7 @@ export const useNotesStore = defineStore('notes', () => {
 
   return {
     notePasteCleanup, loadNotePasteCleanup, setNotePasteCleanup, isMergingNotes,
-    notes, notesLoading, notesLoadError, noteDraftHtml,
+    notes, notesLoading, notesLoadError, noteDraftHtml, composerSaveState,
     noteSearchKeyword, noteView, activeTags, hasActiveFilters,
     noteRailCollapsed, noteRailPinned,
     isBatchMode, hasNoteSelection, notePickMode, selectedNoteIds, hiddenSelectedNotes,

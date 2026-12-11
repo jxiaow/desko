@@ -27,11 +27,11 @@ pub fn resolve_data_dir() -> Result<PathBuf, String> {
 
 pub fn get_data_dir() -> Result<PathBuf, String> {
     // #816: tests can isolate storage via env without touching real user data.
-    // Prefer COCKPIT_TOOLS_TEST_DATA_DIR (community PR name); keep COCKPIT_TEST_DATA_DIR alias.
+    // Test data directories take precedence over the desktop profile directory.
     for key in [
-        "COCKPIT_TOOLS_TEST_DATA_DIR",
-        "COCKPIT_TEST_DATA_DIR",
-        "COCKPIT_TOOLS_DATA_DIR",
+        "DESKO_CODEX_TEST_DATA_DIR",
+        "DESKO_CODEX_LEGACY_TEST_DATA_DIR",
+        "DESKO_CODEX_DATA_DIR",
     ] {
         if let Ok(override_dir) = std::env::var(key) {
             let override_dir = override_dir.trim();

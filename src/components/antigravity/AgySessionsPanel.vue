@@ -6,6 +6,7 @@ import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
 import { formatTokenCount } from '../../utils/codexUsage'
 import { writeClipboardText } from '../../utils/clipboard'
+import CodexLoadingSkeleton from '../codex/CodexLoadingSkeleton.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import OptionSelect from '../shared/OptionSelect.vue'
 
@@ -144,11 +145,12 @@ async function exportTranscript(row: AgySession) {
 
 <template>
   <section class="sess-view agy-sessions" :aria-busy="pending || searching">
-    <div v-if="!report" class="empty-state module-empty-state">
-      <div class="empty-icon"><AppIcon :name="failure ? 'alert' : 'clock'" :size="24" /></div>
-      <div class="empty-title">{{ failure ? '读不到会话' : '正在读取 AGY 会话…' }}</div>
-      <p v-if="failure" class="empty-desc">{{ failure }}</p>
-      <button v-if="failure" class="action-btn" type="button" @click="emit('retry')">重试</button>
+    <CodexLoadingSkeleton v-if="!report && !failure" variant="sessions" />
+    <div v-else-if="!report" class="empty-state module-empty-state">
+      <div class="empty-icon"><AppIcon name="alert" :size="24" /></div>
+      <div class="empty-title">读不到会话</div>
+      <p class="empty-desc">{{ failure }}</p>
+      <button class="action-btn" type="button" @click="emit('retry')">重试</button>
     </div>
     <div v-else class="agy-session-browser" :class="{ 'has-detail': selected }">
       <div class="agy-list-pane">

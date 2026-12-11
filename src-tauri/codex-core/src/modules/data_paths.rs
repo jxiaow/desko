@@ -19,13 +19,13 @@ static COMPATIBILITY_TASKS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub fn is_dev_profile() -> bool {
-    std::env::var("COCKPIT_TOOLS_PROFILE")
+    std::env::var("DESKO_CODEX_PROFILE")
         .map(|value| value.trim().eq_ignore_ascii_case("dev"))
         .unwrap_or(false)
 }
 
 fn custom_data_dir() -> Option<PathBuf> {
-    std::env::var("COCKPIT_TOOLS_DATA_DIR")
+    std::env::var("DESKO_CODEX_DATA_DIR")
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())

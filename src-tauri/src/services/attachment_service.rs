@@ -307,7 +307,7 @@ pub fn bind_paths_in(db: &Database, note_id: &str, paths: &[String], dir: &Path)
 
 pub fn delete_attachment(db: &Database, id: &str) -> Result<(), AppError> {
     if let Some(stored) = db.delete_attachment(id)? {
-        let live = claimed_names(db)?;
+        let Some(live) = cleanup_claims(db)? else { return Ok(()) };
         if name_of(&stored).is_some_and(|name| live.contains(&name)) {
             return Ok(());
         }
@@ -329,7 +329,7 @@ pub fn delete_unreferenced_files(db: &Database, stored: &[String]) -> Result<(),
 }
 
 pub fn delete_unreferenced_files_in(db: &Database, dir: &Path, stored: &[String]) -> Result<(), AppError> {
-    let live = claimed_names(db)?;
+    let Some(live) = cleanup_claims(db)? else { return Ok(()) };
     let unclaimed: Vec<_> = stored.iter().filter(|path| name_of(path).is_some_and(|name| !live.contains(&name))).cloned().collect();
     delete_files_in(dir, &unclaimed);
     Ok(())
@@ -361,7 +361,7 @@ const GRACE: std::time::Duration = std::time::Duration::from_secs(600);
 /// 从正文里抠出被引用的附件文件名。规范形态是 `src="attachments/<名>"`；
 /// 历史数据里那批 `asset://…` / `http://asset.localhost/<整条绝对路径 encode>` 也照旧认，
 /// 直到启动归一（见 db 的 normalize_attachment_paths）把它们洗完为止。
-fn referenced_names(html: &str) -> Vec<String> {
+pub(super) fn referenced_names(html: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(i) = rest.find("src=\"") {
@@ -393,6 +393,14 @@ pub fn claimed_names(db: &Database) -> Result<std::collections::HashSet<String>,
     Ok(live)
 }
 
+fn cleanup_claims(db: &Database) -> Result<Option<std::collections::HashSet<String>>, AppError> {
+    // Legacy checkpoints have no attachment index, so their files cannot be classified as orphaned.
+    let Some(draft_names) = super::note_draft_service::attachment_claims(db)? else { return Ok(None) };
+    let mut live = claimed_names(db)?;
+    live.extend(draft_names);
+    Ok(Some(live))
+}
+
 /// 库里真认领、且确实躺在 dir 里的文件名（已排序去重）。导出迁移包按这份清单装附件本体，
 /// 不装整个目录 —— 目录里可能堆着几十 MB 没人引用的历史文件。
 pub fn export_names(db: &Database, dir: &Path) -> Result<Vec<String>, AppError> {
@@ -414,7 +422,7 @@ pub fn scan_in(db: &Database, dir: &Path, grace: std::time::Duration) -> Result<
     if !dir.exists() {
         return Ok(vec![]);
     }
-    let live = claimed_names(db)?;
+    let Some(live) = cleanup_claims(db)? else { return Ok(vec![]) };
 
     let now = std::time::SystemTime::now();
     let mut out: Vec<OrphanFile> = Vec::new();

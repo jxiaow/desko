@@ -335,7 +335,7 @@ pub(crate) fn note_key_change_with_state(state: &AppState, passphrase: String) -
 #[tauri::command]
 pub fn lock_note(state: State<AppState>, id: String) -> Result<(), AppError> {
     let master = state.master_key.lock().map_err(lock_err)?;
-    master.as_ref().ok_or(AppError::NotUnlocked)?;
+    let master_key = master.as_ref().ok_or(AppError::NotUnlocked)?;
     let ndk = get_note_key(&state)?;
     let db = state.db.lock().map_err(lock_err)?;
     let note = db.get_note(&id)?.ok_or(AppError::EntryNotFound)?;
@@ -349,8 +349,11 @@ pub fn lock_note(state: State<AppState>, id: String) -> Result<(), AppError> {
     let dek = crypto::random_bytes(crypto::KEY_LENGTH);
     let enc = crypto::encrypt_password(&note.content_html, &dek)?;
     let title = note_service::heading_title(&note.content_html);
-    let now = chrono::Utc::now().timestamp_millis();
-    db.set_note_lock(&id, &enc.ciphertext, &enc.iv, &seal(&dek, &ndk)?, &title, now)?;
+    let now = chrono::Utc::now().timestamp_millis().max(note.updated_at.saturating_add(1));
+    db.note_write_transaction(|| {
+        crate::services::note_draft_service::rewrap_note(&db, &id, master_key, &dek, true, note.updated_at, Some(now))?;
+        db.set_note_lock(&id, &enc.ciphertext, &enc.iv, &seal(&dek, &ndk)?, &title, now)
+    })?;
     drop(db);
     put_dek(&state, &id, dek)?; // 刚锁完让人继续看，重锁走 relock_note
     Ok(())
@@ -377,15 +380,20 @@ pub fn remove_note_lock(
     input: crate::db::UpdateNoteInput,
 ) -> Result<(), AppError> {
     let master = state.master_key.lock().map_err(lock_err)?;
-    let _key = master.as_ref().ok_or(AppError::NotUnlocked)?;
+    let key = master.as_ref().ok_or(AppError::NotUnlocked)?;
     let dek = get_dek(&state, &id)?;
     // 先验一把：DEK 必须真能解开当前密文，防止半路改坏
     {
         let db = state.db.lock().map_err(lock_err)?;
-        if let Some(lock) = db.get_note_lock(&id)? {
-            read_cipher(&lock, &dek)?;
-        }
-        db.remove_note_lock_with_content(&id, &input)?;
+        db.note_write_transaction(|| {
+            let note = db.get_note(&id)?.ok_or(AppError::EntryNotFound)?;
+            let Some(lock) = db.get_note_lock(&id)? else { return Ok(()) };
+            let previous = read_cipher(&lock, &dek)?;
+            db.remove_note_lock_with_content(&id, &input)?;
+            let next = db.get_note(&id)?.ok_or(AppError::EntryNotFound)?;
+            let revision = (previous == input.content_html).then_some(next.updated_at);
+            crate::services::note_draft_service::rewrap_note(&db, &id, &dek, key, false, note.updated_at, revision)
+        })?;
     }
     drop_dek(&state, &id);
     Ok(())
@@ -418,7 +426,7 @@ mod tests {
             title: "private note".into(),
             content_html: "<p>secret</p>".into(),
             category: None,
-        }).unwrap();
+        }, None).unwrap();
         lock_note(State::from_ref(&state), note.id.clone()).unwrap();
         relock_note(State::from_ref(&state), note.id.clone()).unwrap();
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { agyAction, agyAccountsRevision, agyAccountsViewRequest, agyTarget, agyQuotaSettings, agyQuotaWindows, loadAgyQuotaSettings, type AgyAccount, type AgyHistory, type AgyInventory, type AgyStatus, type AgyView } from '../services/api/antigravity'
+import { agyAction, agyAccountsRevision, agyAccountsViewRequest, agyTarget, agyQuotaSettings, agyQuotaWindows, loadAgyQuotaSettings, type AgyAccount, type AgyHistory, type AgyImportResult, type AgyInventory, type AgyStatus, type AgyView } from '../services/api/antigravity'
 import { errText } from '../services/api/backup'
 import { useToastStore } from '../stores/toast'
 import { usePageHeadStore } from '../stores/pageHead'
@@ -25,7 +25,7 @@ defineOptions({ name: 'antigravity' })
 
 type Filter = 'all' | 'attention' | 'low'
 type Action = 'export' | 'recycle' | 'delete'
-type Method = 'google' | 'local' | 'json'
+type Method = 'local' | 'json'
 type QuotaRefreshSource = 'all' | 'selected' | 'account'
 
 const accounts = ref<AgyAccount[]>([])
@@ -78,7 +78,8 @@ const editName = ref('')
 const editNote = ref('')
 const editTags = ref('')
 const dialogElement = ref<HTMLElement | null>(null)
-const method = ref<Method>('google')
+const method = ref<Method>('local')
+let authorization: AbortController | undefined
 const jsonInput = ref('')
 const switchRow = ref<AgyAccount>()
 const switchTarget = ref('')
@@ -278,7 +279,7 @@ function toggleMulti() {
   if (!multi.value) picked.value = []
 }
 
-function openAdd(initial: Method = 'google', account?: AgyAccount) {
+function openAdd(initial: Method = 'local', account?: AgyAccount) {
   reauth.value = account
   menu.value = undefined
   error.value = ''
@@ -322,33 +323,74 @@ function openSwitch(row: AgyAccount, inWsl = false) {
 }
 
 function closeModal() {
-  if (checking.value === '等待 Google 授权…') {
-    void agyAction('cancelLogin').catch(cause => { error.value = errText(cause) })
-    return
-  }
-  if (!checking.value) modal.value = undefined
+  if (checking.value && !authorization) return
+  authorization?.abort()
+  modal.value = undefined
 }
 
 async function addAccount(via: Method, file = false) {
-  let added = false
-  const success = await run(via === 'google' ? '等待 Google 授权…' : '正在导入账号…', async () => {
+  let importedIds: string[] | undefined
+  const distro = localTarget.value
+  const target = via === 'local' ? agyTarget(distro) : undefined
+  const success = await run('正在导入账号…', async () => {
     const path = file ? await open({ title: '导入 Antigravity 账号', multiple: false,
       filters: [{ name: 'JSON', extensions: ['json'] }] }) : null
     if (file && !path) return
-    accounts.value = via === 'google'
-      ? await agyAction<AgyAccount[]>('login', { id: reauth.value?.id })
-      : via === 'local'
-        ? await agyAction<AgyAccount[]>('importLocal', { target: agyTarget(localTarget.value) })
+    const result = via === 'local'
+      ? await agyAction<AgyImportResult>('importLocal', { target, id: reauth.value?.id })
         : path
-          ? await agyAction<AgyAccount[]>('importFile', { path })
-          : await agyAction<AgyAccount[]>('importJson', { content: jsonInput.value })
-    if (via === 'local') await readStatus(localTarget.value)
-    added = true
+          ? await agyAction<AgyImportResult>('importFile', { path })
+          : await agyAction<AgyImportResult>('importJson', { content: jsonInput.value })
+    accounts.value = result.accounts
+    importedIds = result.importedIds
+    if (via === 'local') await readStatus(distro)
   })
-  if (success && added) {
+  if (success && importedIds) {
     modal.value = undefined
     jsonInput.value = ''
-    toast.showToast(reauth.value ? 'Antigravity 账号已重新登录' : via === 'google' ? 'Antigravity 账号已添加' : 'Antigravity 账号已导入')
+    toast.showToast(reauth.value ? 'Antigravity 账号已重新登录' : 'Antigravity 账号已导入')
+    void refresh('import', importedIds, target)
+  }
+}
+
+async function openAgyLogin() {
+  if (checking.value) return
+  const controller = new AbortController()
+  const target = agyTarget(localTarget.value)
+  const id = reauth.value?.id
+  authorization = controller
+  let loginId: string | undefined
+  let importedIds: string[] | undefined
+  await run('等待浏览器授权…', async () => {
+    try {
+      const session = await agyAction<{ loginId: string }>('openLogin', { target })
+      loginId = session.loginId
+      while (!controller.signal.aborted) {
+        const { ready } = await agyAction<{ ready: boolean }>('loginStatus', { loginId })
+        if (controller.signal.aborted) return
+        if (ready) {
+          authorization = undefined
+          checking.value = '正在导入账号…'
+          const result = await agyAction<AgyImportResult>('importLocal', { target, id, loginId })
+          accounts.value = result.accounts
+          importedIds = result.importedIds
+          return
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 500))
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) throw cause
+    } finally {
+      authorization = undefined
+      if (loginId && !importedIds) {
+        await agyAction('cancelLogin', { loginId }).catch(() => undefined)
+      }
+    }
+  })
+  if (importedIds) {
+    modal.value = undefined
+    toast.showToast(id ? 'Antigravity 账号已重新登录' : 'Antigravity 账号已添加')
+    void refresh('import', importedIds, target)
   }
 }
 
@@ -409,15 +451,14 @@ async function applyConfirmation() {
 }
 
 const alerted = new Set<string>()
-async function refresh(source: QuotaRefreshSource | 'automatic', ids: string[]) {
+async function refresh(source: QuotaRefreshSource | 'automatic' | 'import', ids: string[], target = agyTarget(quotaTarget.value)) {
   const rows = saved.value.filter(row => ids.includes(row.id))
   if (!rows.length) return
   await run('正在刷新额度…', async () => {
     menu.value = undefined
-    const nextTarget = agyTarget(quotaTarget.value)
-    const automatic = source === 'automatic'
+    const manual = source !== 'automatic' && source !== 'import'
     let feedback: Promise<void> | undefined
-    if (source !== 'automatic') {
+    if (manual) {
       quotaRefresh.value = { source, accountId: source === 'account' ? rows[0].id : undefined }
       feedback = new Promise(resolve => setTimeout(resolve, 360))
     }
@@ -425,11 +466,11 @@ async function refresh(source: QuotaRefreshSource | 'automatic', ids: string[]) 
     let low = 0
     try {
       for (const [index, row] of rows.entries()) {
-        if (!pageActive.value && automatic) break
+        if (!pageActive.value && source === 'automatic') break
         checking.value = `正在刷新额度 · ${index + 1} / ${rows.length}`
         refreshing.value = row.id
         try {
-          accounts.value = await agyAction<AgyAccount[]>('quota', { id: row.id, target: nextTarget })
+          accounts.value = await agyAction<AgyAccount[]>('quota', { id: row.id, target })
           delete rowErrors.value[row.id]
           const updated = accounts.value.find(account => account.id === row.id)
           if (updated && isLow(updated)) {
@@ -448,7 +489,7 @@ async function refresh(source: QuotaRefreshSource | 'automatic', ids: string[]) 
     }
     if (failed) error.value = rows.length === 1 ? rowErrors.value[rows[0].id] : `${failed} 个账号刷新失败，原有额度已保留。`
     if (low) toast.showToast(`${low} 个账号的额度已达到低额阈值`, 'info')
-    else if (!failed && !automatic) toast.showToast('额度已刷新')
+    else if (!failed && manual) toast.showToast('额度已刷新')
   })
 }
 
@@ -470,7 +511,10 @@ watch([pageActive, () => agyQuotaSettings.interval], ([visible, interval]) => {
   clock = setInterval(() => { now.value = Date.now() }, 30_000)
   if (interval > 0) auto = setInterval(refreshTimer, interval * 60_000)
 }, { immediate: true })
-onUnmounted(stopTimers)
+onUnmounted(() => {
+  authorization?.abort()
+  stopTimers()
+})
 onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
 </script>
 
@@ -503,7 +547,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
             </button>
             <button class="btn-secondary bar-btn cx-compact-action" :disabled="!saved.length || !!checking" type="button"
               :aria-busy="quotaRefresh?.source === 'all'" @click="refresh('all', saved.map(row => row.id))">
-              <span class="quota-refresh-icon"><AppIcon name="refresh" :size="13" /></span>
+              <span class="quota-refresh-icon"><AppIcon :name="quotaRefresh?.source === 'all' ? 'spinner' : 'refresh'" :size="13" /></span>
               <span class="cx-action-label">{{ quotaRefresh?.source === 'all' ? '正在刷新' : '刷新配额' }}</span>
             </button>
             <CreateAction class="add-btn" label="添加账号" :disabled="!loaded || !!checking" @click="openAdd()" />
@@ -674,7 +718,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
                 :aria-label="quotaRefresh?.accountId === row.id ? `${row.email}正在刷新配额` : `${row.email}的更多操作`"
                 :title="quotaRefresh?.accountId === row.id ? '正在刷新' : '更多操作'" :aria-expanded="menu?.row.id === row.id"
                 @click.stop="menu = menu?.row.id === row.id ? undefined : { row, anchor: $event.currentTarget as HTMLElement }">
-                <AppIcon v-if="quotaRefresh?.accountId === row.id" class="quota-refresh-icon" name="refresh" :size="15" />
+                <AppIcon v-if="quotaRefresh?.accountId === row.id" class="quota-refresh-icon" name="spinner" :size="15" />
                 <AppIcon v-else name="dots" :size="15" />
               </button>
             </span>
@@ -686,7 +730,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
           <button v-if="distros.length" class="pop-item" type="button" role="menuitem" @click="openSwitch(menu.row, true)">
             <AppIcon name="terminal" :size="14" />在 WSL 中使用
           </button>
-          <button class="pop-item" type="button" role="menuitem" @click="openAdd('google', menu.row)"><AppIcon name="user" :size="14" />重新登录</button>
+          <button class="pop-item" type="button" role="menuitem" @click="openAdd('local', menu.row)"><AppIcon name="user" :size="14" />重新登录</button>
           <span class="pop-sep"></span>
           <button class="pop-item" type="button" role="menuitem" @click="openEdit(menu.row)"><AppIcon name="edit" :size="14" />名称与备注</button>
           <button class="pop-item" type="button" role="menuitem" @click="copyEmail(menu.row)"><AppIcon name="copy" :size="14" />复制邮箱</button>
@@ -701,7 +745,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
         <button class="dock-btn" type="button" :disabled="!visible.length || !!checking" @click="selectAll"><AppIcon name="checkall" :size="12" />{{ allPicked ? '取消全选' : filtersActive ? '全选筛选结果' : '全选' }}</button>
         <button v-if="!trash" class="dock-btn" type="button" :disabled="!picked.length || !!checking" :aria-busy="quotaRefresh?.source === 'selected'"
           @click="refresh('selected', picked)">
-          <AppIcon class="quota-refresh-icon" name="refresh" :size="12" />{{ quotaRefresh?.source === 'selected' ? '正在刷新' : '刷新配额' }}
+          <AppIcon class="quota-refresh-icon" :name="quotaRefresh?.source === 'selected' ? 'spinner' : 'refresh'" :size="12" />{{ quotaRefresh?.source === 'selected' ? '正在刷新' : '刷新配额' }}
         </button>
         <button class="dock-btn" type="button" :disabled="!picked.length || !!checking" @click="ask('export', picked)"><AppIcon name="download" :size="12" />导出所选 JSON</button>
         <span class="dock-sep"></span>
@@ -749,18 +793,17 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
             </template>
             <template v-else>
             <div v-if="!reauth" class="auth-tabs modal-tabs" role="tablist" aria-label="账号添加方式">
-              <button v-for="tab in (['google', 'local', 'json'] as const)" :id="`agy-auth-${tab}`" :key="tab" type="button" role="tab"
+              <button v-for="tab in (['local', 'json'] as const)" :id="`agy-auth-${tab}`" :key="tab" type="button" role="tab"
                 :aria-selected="method === tab" aria-controls="agy-auth-content" :disabled="!!checking" @click="method = tab">
-                {{ tab === 'google' ? '浏览器登录' : tab === 'local' ? '本机登录' : '导入凭据' }}
+                {{ tab === 'local' ? '本机登录' : '导入凭据' }}
               </button>
             </div>
             <div id="agy-auth-content" class="dialog-body auth-content" role="tabpanel" :aria-labelledby="`agy-auth-${method}`">
-              <p v-if="method === 'google'" class="lead">{{ reauth ? `请通过 Google 重新登录 ${reauth.email}。` : '通过 Google 官方页面登录。' }}</p>
-              <div v-else-if="method === 'local'" class="form-group">
+              <div v-if="method === 'local'" class="form-group">
                 <label for="agy-local-runtime">读取登录的环境</label>
                 <OptionSelect id="agy-local-runtime" :model-value="localTarget" :options="targets"
                   :disabled="!!checking" :menu-width="200" @update:model-value="localTarget = String($event)" />
-                <p class="lead">{{ localStatus?.signedIn === false ? `${localLabel} 没有可导入的登录。` : `读取 ${localLabel} 当前的 AGY 登录。` }}</p>
+                <p class="lead">{{ reauth ? `请在浏览器授权 ${reauth.email}。` : `可导入 ${localLabel} 的当前登录，或在浏览器授权新账号。` }}</p>
               </div>
               <div v-else class="form-group">
                 <label for="agy-auth-json-input">账号 JSON</label><textarea id="agy-auth-json-input" v-model="jsonInput" class="account-json-input" :disabled="!!checking" rows="4" spellcheck="false" placeholder="粘贴账号 JSON 或选择文件" />
@@ -769,11 +812,12 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
               <p v-if="error" class="dialog-err" role="alert">{{ error }}</p>
             </div>
             <footer class="dialog-footer">
-              <button class="btn-secondary" type="button" @click="closeModal">{{ checking === '等待 Google 授权…' ? '取消授权' : '取消' }}</button>
-              <button v-if="method === 'json'" class="btn-secondary" type="button" :disabled="!!checking" @click="addAccount('json', true)">选择 JSON 文件</button>
-              <button class="btn-primary" type="button"
-                :disabled="!!checking || (method === 'local' && localStatus?.signedIn === false) || (method === 'json' && !jsonInput.trim())"
-                @click="addAccount(method)">{{ method === 'google' ? '开始登录' : method === 'local' ? '导入当前登录' : '导入账号' }}</button>
+              <button class="btn-secondary" type="button" @click="closeModal">取消</button>
+              <button v-if="method === 'local'" class="btn-primary" type="button" :disabled="!!checking" @click="openAgyLogin">授权新账号</button>
+              <button v-else class="btn-secondary" type="button" :disabled="!!checking" @click="addAccount('json', true)">选择 JSON 文件</button>
+              <button :class="method === 'local' ? 'btn-secondary' : 'btn-primary'" type="button"
+                :disabled="!!checking || (method === 'json' && !jsonInput.trim())"
+                @click="addAccount(method)">{{ method === 'local' ? '导入当前登录' : '导入账号' }}</button>
             </footer>
             </template>
           </section>

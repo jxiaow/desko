@@ -19,7 +19,7 @@ impl WebVault {
                 master_key: Mutex::new(Some(key)), idle_lock: Default::default(), unlock_attempts: Mutex::new(Default::default()),
                 lock_epoch: Default::default(), backup_key: Mutex::new(None), backup_busy: AtomicBool::new(false),
                 fileshare: Default::default(), tunnel: Default::default(), note_keys: Mutex::new(Default::default()),
-                note_key: Mutex::new(None), note_drafts: Mutex::new(Default::default()),
+                note_key: Mutex::new(None), note_drafts: Mutex::new(services::note_draft_service::DraftCache::session_only()),
             },
         })
     }
@@ -136,7 +136,7 @@ mod tests {
         note_lock::note_key_setup_with_state(&desktop, "separate-note-password".into()).unwrap();
         let note = notes::create_note(CommandState::from_ref(&desktop), CreateNoteInput {
             title: "private note".into(), content_html: "<p>secret</p>".into(), category: None,
-        }).unwrap();
+        }, None).unwrap();
         note_lock::lock_note(CommandState::from_ref(&desktop), note.id.clone()).unwrap();
         desktop.db.lock().unwrap().create_attachment(&crate::db::Attachment {
             id: "image-fixture".into(), note_id: note.id.clone(), file_name: "secret.png".into(),
@@ -172,13 +172,13 @@ mod rekey_tests {
         *desktop.master_key.lock().unwrap()=Some(vec![7;32]);
         let web=WebVault::new(&desktop).unwrap();
         note_lock::note_key_setup_with_state(&desktop,"fixture-note-password".into()).unwrap();
-        let note=notes::create_note(State::from_ref(&desktop),CreateNoteInput { title:"fixture".into(), content_html:"<p>original</p>".into(),category:None }).unwrap();
+        let note=notes::create_note(State::from_ref(&desktop),CreateNoteInput { title:"fixture".into(), content_html:"<p>original</p>".into(),category:None }, None).unwrap();
         note_lock::lock_note(State::from_ref(&desktop),note.id.clone()).unwrap();
         note_lock::note_key_recover(State::from_ref(&web.state)).unwrap();
         let input=UpdateNoteInput { title:"fixture".into(),content_html:"<p>changed on Web</p>".into(),category:None };
         note_lock::remove_note_lock(State::from_ref(&web.state),note.id.clone(),input.clone()).unwrap();
         note_lock::lock_note(State::from_ref(&web.state),note.id.clone()).unwrap();
-        let result=notes::update_note(State::from_ref(&desktop),note.id.clone(),UpdateNoteInput {content_html:"stale desktop edit".into(),..input});
+        let result=notes::update_note(State::from_ref(&desktop),note.id.clone(),UpdateNoteInput {content_html:"stale desktop edit".into(),..input}, None);
         assert!(result.is_err());
         assert!(note_lock::unlock_note(State::from_ref(&desktop), note.id.clone()).is_err());
         note_lock::note_key_unlock_with_state(&desktop, "fixture-note-password".into()).unwrap();

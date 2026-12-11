@@ -641,7 +641,7 @@ function onListKeydown(e: KeyboardEvent) {
   min-height: 0;
   flex-direction: column;
 }
-.sess-topbar { min-height: 28px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
+.sess-topbar { flex-shrink: 0; min-height: 28px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
 .sess-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 136px)); align-items: start; gap: 6px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .sess-filters :deep(.opt-trigger), .sess-directory-select { width: 100%; min-width: 0; }
 .sess-directory-bar { display: grid; gap: 6px; min-width: 0; }
@@ -756,10 +756,12 @@ function onListKeydown(e: KeyboardEvent) {
 @media (min-width: 761px) and (max-width: 900px) {
   @container codex-sessions (min-width: 500px) {
     .sess-browser { grid-template-columns: 236px minmax(0, 1fr); }
+    .sess-summary-strip:has(.hero-placeholder) { min-height: calc(2lh + 1px); }
   }
 }
 @container codex-sessions (500px <= width < 700px) {
   .sess-browser { grid-template-columns: 236px minmax(0, 1fr); }
+  .sess-summary-strip:has(.hero-placeholder) { min-height: calc(2lh + 1px); }
 }
 @media (max-width: 760px) {
   :global(.app-root.web-runtime .sess-browser.has-detail .sess-detail-pane) {

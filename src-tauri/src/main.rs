@@ -131,21 +131,17 @@ fn main() {
                 cloud_base: booted.cloud_base,
             });
 
-            // Codex 账号域（codex-core）：账号索引与导出落在 desko 档案目录的 codex 子目录，
-            // 上游读的是 COCKPIT_TOOLS_DATA_DIR，这里指过来即可，不改移植过来的路径解析代码。
-            // 上游另有两个测试变量优先级更高、且变量缺失/为空时会静默落回 ~/.cockpit_tools，
-            // 凭据就会写到档案之外去——先清掉测试变量，再设值回读断言，配不上就当场炸，
-            // 不带病启动。
-            std::env::remove_var("COCKPIT_TOOLS_TEST_DATA_DIR");
-            std::env::remove_var("COCKPIT_TEST_DATA_DIR");
+            // 固定 Codex 凭据目录，避免测试配置把凭据写到当前档案之外。
+            std::env::remove_var("DESKO_CODEX_TEST_DATA_DIR");
+            std::env::remove_var("DESKO_CODEX_LEGACY_TEST_DATA_DIR");
             services::antigravity::runtime::clean_startup_quota_homes(&app_root.join("profiles"));
             let codex_dir = paths::profile_root().join("codex");
             std::fs::create_dir_all(&codex_dir).expect("failed to create codex data dir");
-            std::env::set_var("COCKPIT_TOOLS_DATA_DIR", &codex_dir);
+            std::env::set_var("DESKO_CODEX_DATA_DIR", &codex_dir);
             assert_eq!(
-                std::env::var_os("COCKPIT_TOOLS_DATA_DIR").as_deref(),
+                std::env::var_os("DESKO_CODEX_DATA_DIR").as_deref(),
                 Some(codex_dir.as_os_str()),
-                "COCKPIT_TOOLS_DATA_DIR 没配上，codex 凭据会落进上游默认目录"
+                "Codex 数据目录未指向当前 Desko 档案"
             );
             codex_core::set_app_handle(app.handle().clone());
             codex_core::modules::codex_clients::set_terminal_spawner(commands::file_shortcuts::spawn_wt_command);

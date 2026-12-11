@@ -118,6 +118,9 @@ pub fn change_master_password_prepared<T>(
     let new_salt_b64 = BASE64.encode(&new_salt);
     // 备份密钥是用旧主密钥封存的，同一事务里换封
     let mut extra_meta: Vec<(&str, String)> = vec![(META_KDF, crate::crypto::PASSWORD_ITERATIONS.to_string())];
+    if let Some(checkpoints) = crate::services::note_draft_service::rekey_disk(db, old_key, &new_key)? {
+        extra_meta.push((crate::services::note_draft_service::META_KEY, checkpoints));
+    }
     let backup_key_json = db.get_meta(crate::services::backup_service::META_KEY)?;
     let rewrapped;
     if let Some(json) = backup_key_json.as_deref() {
