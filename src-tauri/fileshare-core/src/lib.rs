@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod config;
+mod download;
 pub mod files;
 pub mod guard;
 pub mod handlers;
@@ -12,6 +13,7 @@ pub mod messages;
 pub mod multipart;
 pub mod net;
 pub mod pages;
+mod resumable;
 pub mod server;
 mod theme_values;
 
@@ -106,6 +108,7 @@ pub fn start(
                     config: std::sync::RwLock::new(cfg.clone()),
                     sessions: Arc::new(auth::SessionStore::new()),
                     gate,
+                    uploads: Default::default(),
                     persist_dirs,
                     bound_port: port,
                     lan_ip,

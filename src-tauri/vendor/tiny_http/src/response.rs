@@ -441,7 +441,17 @@ where
                     assert!(data_length.is_some());
                     let data_length = data_length.unwrap();
 
-                    if data_length >= 1 {
+                    if data_length >= 1024 * 1024 {
+                        let mut buffer = vec![0; 256 * 1024];
+                        loop {
+                            match reader.read(&mut buffer) {
+                                Ok(0) => break,
+                                Ok(read) => writer.write_all(&buffer[..read])?,
+                                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                                Err(error) => return Err(error),
+                            }
+                        }
+                    } else if data_length > 0 {
                         io::copy(&mut reader, &mut writer)?;
                     }
                 }

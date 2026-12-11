@@ -1,23 +1,24 @@
 //! 路由处理：/ 列表、/download、/upload、/text、/settings（仅 POST，首页弹窗提交）、/login。
 //! 行为基准 ftp/server.py 的 FileTransferHandler，逐分支对照移植。
 
-use std::io::{BufReader, Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tiny_http::{Header, Request, Response, StatusCode};
+use sha2::{Digest, Sha256};
+use tiny_http::{Header, Method, Request, Response, StatusCode};
 
 use crate::auth::{sanitize_next, LAN_SCOPE, SESSION_COOKIE};
 use crate::config::{ensure_dirs_exist, normalize_share_dirs, PublicPolicy, ShareConfig, ThemeStamp};
-use crate::files::{
-    format_size, list_files, resolve_file_in_share, FileEntry,
-};
+use crate::download::{self, RequestedRange};
+use crate::files::{format_size, list_files, resolve_file_in_share, sanitize_upload_name, FileEntry};
 use crate::guard::{FailGate, Rule, RULE_HOST, RULE_SOURCE};
 use crate::http_util::{
     content_type_of, cookie_get, pair_get, parse_cookie, parse_pairs, percent_decode, split_lines, url_encode,
 };
 use crate::multipart;
 use crate::pages::{self, HomePage, LoginContext, RowData};
+use crate::resumable::{Destination, Progress, UploadError, Uploads, CHUNK_BYTES};
 use crate::messages;
 
 const PAGE_SIZE: usize = 20;
@@ -35,6 +36,7 @@ const APP_FONT: &[u8] = include_bytes!("../../../public/fonts/harmonyos-sans-sc-
 pub struct RuntimeState {
     pub config: std::sync::RwLock<ShareConfig>,
     pub sessions: Arc<crate::auth::SessionStore>,
+    pub(crate) uploads: Uploads,
     /// 公网侧登录失败的计数：落文件，重启不清零
     pub gate: Arc<FailGate>,
     /// 网页端改共享目录后写回 meta（SQLite 只能在命令侧摸，这里注入回调）
@@ -202,7 +204,7 @@ fn dispatch(
         if method == "POST" && path == "/settings" {
             return ok_respond(request, text_resp(StatusCode(403), "公网侧不能改共享目录"));
         }
-        if method == "POST" && face.read_only() && matches!(path, "/upload" | "/text" | "/message-delete") {
+        if method == "POST" && face.read_only() && matches!(path, "/upload" | "/upload-chunk" | "/text" | "/message-delete") {
             return ok_respond(request, text_resp(StatusCode(403), "这条在公网侧是只读的"));
         }
     }
@@ -225,6 +227,9 @@ fn dispatch(
             .map(|t| state.sessions.validate(t, &face.scope))
             .unwrap_or(false);
         if !authed {
+            if path == "/upload-chunk" {
+                return ok_respond(request, text_resp(StatusCode(401), "Session expired"));
+            }
             let next = original_target(method, path, query);
             return if matches!(method, "GET" | "HEAD") {
                 ok_respond(request, redirect_resp(&format!("/login?next={}", url_encode(&next)), None))
@@ -247,7 +252,8 @@ fn dispatch(
             ).with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
             ok_respond(request, response)
         }
-        ("GET" | "HEAD", "/download") => handle_download(request, state, cfg, query),
+        ("GET" | "HEAD", "/download") => handle_download(request, cfg, query),
+        ("GET" | "POST", "/upload-chunk") => handle_upload_chunk(request, state, cfg, face, query, content_type),
         ("POST", "/settings") => handle_settings_post(request, state),
         ("POST", "/upload") => handle_upload(request, state, cfg, query, content_type),
         ("POST", "/text") => handle_text_post(request, state, query),
@@ -305,7 +311,8 @@ fn handle_index(
     let selected_dir = pair_get(query, "share")
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&i| i < cfg.share_dirs.len());
-    let (rows, count, shown, has_more, dir_counts) = page_entries(cfg, &search, page, selected_dir);
+    let through = is_partial && pair_get(query, "through") == Some("1");
+    let (rows, count, shown, has_more, dir_counts) = page_entries(cfg, &search, page, selected_dir, through);
     let count_text = count_text(count, shown, has_more);
     let next_page = page_after(shown, has_more);
 
@@ -315,7 +322,17 @@ fn handle_index(
             &pages::render_more_and(next_page, &search, &pages::render_rows(&rows, &search)),
         );
         let counts = dir_counts.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        let mut hash = Sha256::new();
+        hash.update(counts.as_bytes());
+        hash.update(body.as_bytes());
+        let etag = format!("\"{:x}\"", hash.finalize());
+        let etag_header = Header::from_bytes("ETag", etag.as_str()).unwrap();
+        if header_of(&request, "if-none-match") == etag {
+            return ok_respond(request, Response::empty(304).with_header(etag_header));
+        }
         let response = html_resp(StatusCode(200), &body, None)
+            .with_header(etag_header)
+            .with_header(Header::from_bytes("X-Share-Page", shown.div_ceil(PAGE_SIZE).max(1).to_string()).unwrap())
             .with_header(Header::from_bytes("X-Share-Counts", counts).unwrap());
         return ok_respond(request, response);
     }
@@ -360,6 +377,7 @@ fn page_entries(
     search: &str,
     page: usize,
     selected_dir: Option<usize>,
+    through: bool,
 ) -> (Vec<RowData>, usize, usize, bool, Vec<usize>) {
     let mut all: Vec<(usize, FileEntry)> = Vec::new();
     // 齿轮里每个目录要报自己的条数：搜索会裁掉 all，所以条数在过滤前先数好
@@ -381,8 +399,8 @@ fn page_entries(
     let count = all.len();
     let total_pages = ((count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
     let current = page.clamp(1, total_pages);
-    let start = (current - 1) * PAGE_SIZE;
-    let end = (start + PAGE_SIZE).min(count);
+    let start = if through { 0 } else { (current - 1) * PAGE_SIZE };
+    let end = (current * PAGE_SIZE).min(count);
     let rows = all[start..end]
         .iter()
         .map(|(i, e)| RowData {
@@ -400,7 +418,6 @@ fn page_entries(
 
 fn handle_download(
     request: Request,
-    _state: &Arc<RuntimeState>,
     cfg: &ShareConfig,
     query: &[(String, String)],
 ) -> Handled {
@@ -429,13 +446,40 @@ fn handle_download(
     let Ok(meta) = file.metadata() else {
         return fail(request, text_resp(StatusCode(404), "File not found"));
     };
-
-    // 提供文件长度给下载客户端，同时流式读取文件。
+    let length = meta.len();
+    let etag = download::etag(&meta);
+    let mut headers = download_headers(&target);
+    headers.extend(build_headers(vec![("ETag", &etag), ("Accept-Ranges", "bytes")]));
+    let if_range = header_of(&request, "if-range");
+    let range = if request.method() == &Method::Get && (if_range.is_empty() || if_range == etag) {
+        download::requested_range(&header_of(&request, "range"), length)
+    } else {
+        RequestedRange::Full
+    };
+    let mut file = file;
+    let (status, body_length) = match range {
+        RequestedRange::Full => (200, length),
+        RequestedRange::Partial(range) => {
+            if file.seek(SeekFrom::Start(range.start)).is_err() {
+                return fail(request, text_resp(StatusCode(500), "Cannot read file range"));
+            }
+            let content_range = format!("bytes {}-{}/{length}", range.start, range.end - 1);
+            headers.push(Header::from_bytes("Content-Range", content_range).unwrap());
+            (206, range.end - range.start)
+        }
+        RequestedRange::Unsatisfiable => {
+            let response = Response::empty(416)
+                .with_header(Header::from_bytes("Content-Range", format!("bytes */{length}")).unwrap())
+                .with_header(Header::from_bytes("Accept-Ranges", "bytes").unwrap())
+                .with_header(Header::from_bytes("ETag", etag).unwrap());
+            return ok_respond(request, response);
+        }
+    };
     let response = Response::new(
-        StatusCode(200),
-        download_headers(&target),
-        std::io::Read::take(BufReader::new(file), meta.len()),
-        usize::try_from(meta.len()).ok(),
+        StatusCode(status),
+        headers,
+        file.take(body_length),
+        usize::try_from(body_length).ok(),
         None,
     ).with_chunked_threshold(usize::MAX);
     ok_respond(request, response)
@@ -464,6 +508,81 @@ pub fn download_headers(path: &std::path::Path) -> Vec<Header> {
 }
 
 // ── 上传 ────────────────────────────────────────────────────
+
+fn handle_upload_chunk(
+    mut request: Request,
+    state: &RuntimeState,
+    cfg: &ShareConfig,
+    face: &Face,
+    query: &[(String, String)],
+    content_type: &str,
+) -> Handled {
+    let share_index = pair_get(query, "share").and_then(|value| value.parse::<usize>().ok());
+    let destination = share_index.and_then(|index| {
+        Some(Destination {
+            directory: cfg.share_dirs.get(index)?.clone(),
+            scope: face.scope.clone(),
+            filename: sanitize_upload_name(pair_get(query, "name")?)?,
+            size: pair_get(query, "size")?.parse().ok()?,
+        })
+    });
+    let id = pair_get(query, "id").and_then(|value| uuid::Uuid::parse_str(value).ok());
+    let (Some(share_index), Some(destination), Some(id)) = (share_index, destination, id) else {
+        return fail(request, text_resp(StatusCode(400), "Invalid upload parameters"));
+    };
+    if destination.size > MAX_UPLOAD_BYTES {
+        return fail(request, text_resp(StatusCode(413), "Upload too large"));
+    }
+
+    let mut chunk = None;
+    if request.method() == &Method::Post {
+        if content_type != "application/octet-stream" {
+            return fail(request, text_resp(StatusCode(415), "Expected a binary upload"));
+        }
+        let offset = pair_get(query, "offset").and_then(|value| value.parse::<u64>().ok());
+        let length = request.body_length().map(|length| length as u64);
+        let (Some(offset), Some(length)) = (offset, length) else {
+            return fail(request, text_resp(StatusCode(400), "Invalid upload offset or length"));
+        };
+        if offset > destination.size
+            || length > CHUNK_BYTES
+            || length > destination.size - offset
+            || (length == 0 && offset != destination.size)
+        {
+            return fail(request, text_resp(StatusCode(400), "Invalid chunk size"));
+        }
+        request.set_body_timeout(std::time::Duration::from_secs(4 * 3600));
+        chunk = Some((offset, length));
+    }
+
+    let hint = destination.directory.display().to_string();
+    let result = state.uploads.with_upload(id, destination, chunk.is_some_and(|(offset, _)| offset == 0), |upload| {
+        let Some(upload) = upload else {
+            return Ok(Progress { offset: 0, complete: false });
+        };
+        if let Some((offset, length)) = chunk {
+            if let Some(saved) = upload.append(offset, length, request.as_reader())? {
+                let _ = messages::push_file(
+                    &state.messages_path(), &saved.name, saved.size, share_index, &hint, messages::DIR_WEB,
+                );
+            }
+        }
+        upload.progress()
+    });
+    match result {
+        Ok(progress) => ok_respond(request, Response::from_string(serde_json::to_string(&progress).unwrap())
+            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())),
+        Err(UploadError::Busy) => fail(request, text_resp(StatusCode(503), "Upload is still being processed")),
+        Err(UploadError::Full) => fail(request, text_resp(StatusCode(503), "Too many pending uploads")),
+        Err(UploadError::Conflict) => fail(request, text_resp(StatusCode(409), "Upload destination changed")),
+        Err(UploadError::Interrupted) => fail(request, text_resp(StatusCode(408), "Upload interrupted")),
+        Err(UploadError::Storage(error)) => {
+            eprintln!("desko fileshare: 无法保存上传: {error}");
+            fail(request, text_resp(StatusCode(500), "Cannot save upload"))
+        }
+    }
+}
 
 fn handle_upload(
     mut request: Request,
@@ -841,7 +960,7 @@ mod tests {
     #[test]
     fn page_windowing_clamps_and_slices() {
         let cfg = ShareConfig::default(); // 无目录
-        let (rows, count, shown, has_more, dir_counts) = page_entries(&cfg, "", 999, None);
+        let (rows, count, shown, has_more, dir_counts) = page_entries(&cfg, "", 999, None, false);
         assert_eq!((rows.len(), count, shown, has_more), (0, 0, 0, false));
         assert_eq!(dir_counts.len(), cfg.share_dirs.len());
     }
@@ -861,6 +980,7 @@ mod tests {
                 ..Default::default()
             }),
             sessions: Arc::new(crate::auth::SessionStore::new()),
+            uploads: Default::default(),
             gate: Arc::new(FailGate::new(None)),
             persist_dirs: Arc::new(|_| Ok(())),
             bound_port: 8000,
@@ -1033,6 +1153,133 @@ mod tests {
         assert!(!page_two.contains("other.txt"));
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn download_resumes_only_for_the_requested_file_version() {
+        let dir = temp_dir();
+        let file = dir.join("data.bin");
+        fs::write(&file, b"0123456789").unwrap();
+        let (port, stop) = serve(test_state(vec![dir.clone()]));
+        let url = format!("http://127.0.0.1:{port}/download?share=0&name=data.bin");
+        let full = ureq::head(&url).set("Range", "bytes=4-").call().unwrap();
+        assert_eq!(full.status(), 200);
+        assert_eq!(full.header("Accept-Ranges"), Some("bytes"));
+        assert_eq!(full.header("Content-Length"), Some("10"));
+        let etag = full.header("ETag").unwrap().to_owned();
+
+        for (range, content_range, bytes) in [
+            ("bytes=3-5", "bytes 3-5/10", "345"),
+            ("bytes=7-", "bytes 7-9/10", "789"),
+            ("bytes=-2", "bytes 8-9/10", "89"),
+            ("bytes=8-99", "bytes 8-9/10", "89"),
+        ] {
+            let response = ureq::get(&url).set("Range", range).set("If-Range", &etag).call().unwrap();
+            assert_eq!(response.status(), 206);
+            assert_eq!(response.header("Content-Range"), Some(content_range));
+            assert_eq!(response.into_string().unwrap(), bytes);
+        }
+        let response = ureq::get(&url).set("Range", "bytes=10-").call().unwrap_err();
+        let ureq::Error::Status(416, response) = response else { panic!("{response}") };
+        assert_eq!(response.header("Content-Range"), Some("bytes */10"));
+
+        fs::write(&file, b"new version").unwrap();
+        let response = ureq::get(&url).set("Range", "bytes=7-").set("If-Range", &etag).call().unwrap();
+        assert_eq!(response.status(), 200);
+        assert_ne!(response.header("ETag"), Some(etag.as_str()));
+        assert_eq!(response.into_string().unwrap(), "new version");
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn broken_upload_resumes_from_saved_bytes_and_only_commits_once() {
+        use std::io::Write;
+        use std::net::{Shutdown, TcpStream};
+
+        let dir = temp_dir();
+        fs::write(dir.join("resume.bin"), b"existing").unwrap();
+        let state = test_state(vec![dir.clone()]);
+        let (port, stop) = serve(state.clone());
+        let path = format!("/upload-chunk?share=0&name=resume.bin&size=4096&id={}", uuid::Uuid::new_v4());
+        let url = format!("http://127.0.0.1:{port}{path}");
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+        write!(socket, "POST {path}&offset=0 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n").unwrap();
+        socket.write_all(&[b'a'; 1536]).unwrap();
+        socket.shutdown(Shutdown::Write).unwrap();
+        let mut interrupted = String::new();
+        socket.read_to_string(&mut interrupted).unwrap();
+        assert_eq!(status_of(&interrupted), 408);
+
+        let progress = |response: ureq::Response| {
+            serde_json::from_str::<serde_json::Value>(&response.into_string().unwrap()).unwrap()
+        };
+        assert_eq!(progress(ureq::get(&url).call().unwrap()), serde_json::json!({
+            "offset": 1536, "complete": false
+        }));
+        assert_eq!(list_files(&dir).len(), 1);
+        assert!(messages::list(&state.messages_path()).is_empty());
+
+        let post = |offset, bytes: &[u8]| ureq::post(&format!("{url}&offset={offset}"))
+            .set("Content-Type", "application/octet-stream").send_bytes(bytes).unwrap();
+        assert_eq!(progress(post(1536, &[b'b'; 2560])), serde_json::json!({
+            "offset": 4096, "complete": true
+        }));
+        assert_eq!(progress(post(1536, &[b'b'; 2560]))["complete"], true);
+        assert_eq!(fs::read(dir.join("resume.bin")).unwrap(), b"existing");
+        let content = fs::read(dir.join("resume (1).bin")).unwrap();
+        assert_eq!(content.len(), 4096);
+        assert_eq!(&content[..1536], &[b'a'; 1536]);
+        assert_eq!(&content[1536..], &[b'b'; 2560]);
+        assert_eq!(messages::list(&state.messages_path()).len(), 1);
+
+        let empty = format!("http://127.0.0.1:{port}/upload-chunk?share=0&name=empty.bin&size=0&id={}&offset=0", uuid::Uuid::new_v4());
+        let empty = ureq::post(&empty).set("Content-Type", "application/octet-stream").send_bytes(&[]).unwrap();
+        assert_eq!(progress(empty), serde_json::json!({"offset": 0, "complete": true}));
+        assert_eq!(fs::metadata(dir.join("empty.bin")).unwrap().len(), 0);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(&state.base_dir).unwrap();
+    }
+
+    #[test]
+    fn conditional_list_refresh_keeps_loaded_pages_and_detects_local_edits() {
+        let dir = temp_dir();
+        for index in 0..25 {
+            fs::write(dir.join(format!("report-{index:02}.txt")), b"a").unwrap();
+        }
+        let (port, stop) = serve(test_state(vec![dir.clone()]));
+        let url = format!("http://127.0.0.1:{port}/?partial=1&through=1&page=2&share=0&q=report");
+        let agent = no_redirect_agent();
+        let response = agent.get(&url).call().unwrap();
+        let etag = response.header("ETag").unwrap().to_owned();
+        assert_eq!(response.header("X-Share-Page"), Some("2"));
+        assert_eq!(response.into_string().unwrap().matches("class=\"t-row frow\"").count(), 25);
+        let refresh = || agent.get(&url).set("If-None-Match", &etag).call().unwrap();
+        assert_eq!(refresh().status(), 304);
+
+        fs::remove_file(dir.join("report-00.txt")).unwrap();
+        fs::write(dir.join("report-new.txt"), b"new").unwrap();
+        let response = refresh();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.header("X-Share-Counts"), Some("25"));
+        let new_tag = response.header("ETag").unwrap().to_owned();
+        let body = response.into_string().unwrap();
+        assert!(body.contains("report-new.txt"));
+        assert!(!body.contains("report-00.txt"));
+        assert_eq!(body.matches("class=\"t-row frow\"").count(), 25);
+
+        fs::write(dir.join("report-new.txt"), b"changed").unwrap();
+        let response = agent.get(&url).set("If-None-Match", &new_tag).call().unwrap();
+        assert_eq!(response.status(), 200);
+        assert!(response.into_string().unwrap().contains(">7 B</span>"));
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1408,6 +1655,17 @@ mod tests {
         assert_eq!(status_of(&upload), 403);
         assert!(upload.contains("只读"), "resp={upload}");
         assert!(!dir.join("x.txt").exists(), "被拒的上传不能落盘");
+
+        let chunk = format!("/upload-chunk?share=0&name=x.txt&size=4&id={}", uuid::Uuid::new_v4());
+        assert_eq!(status_of(&get_as(port, "ro.example.com", &chunk, "")), 401);
+        let mut lines = request("POST", &format!("{chunk}&offset=0"), "ro.example.com");
+        lines.extend([
+            format!("Cookie: {token}"),
+            "Content-Type: application/octet-stream".to_string(),
+            "Content-Length: 4".to_string(),
+        ]);
+        assert_eq!(status_of(&exchange(port, &lines, "data")), 403);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 
         let write_body = "content=hello";
         let mut lines = request("POST", "/text", "ro.example.com");

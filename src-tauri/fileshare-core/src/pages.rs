@@ -118,12 +118,13 @@ pub fn render_rows(rows: &[RowData], search: &str) -> String {
     rows.iter()
         .map(|r| {
             format!(
-                r#"<div class="t-row frow"><span class="fmain">{avatar}<span class="fname" title="{name}">{name}</span></span><span class="fdir mono" title="{full}">{tail}</span><span class="fsize mono">{size}</span><a class="btn btn-primary row-action" href="{href}" download="{name}" aria-label="下载 {name}">下载</a></div>"#,
+                r#"<div class="t-row frow"><span class="fmain">{avatar}<span class="fname" title="{name}">{name}</span></span><span class="fdir mono" title="{full}">{tail}</span><span class="fsize mono" title="{modified}">{size}</span><a class="btn btn-primary row-action" href="{href}" download="{name}" aria-label="下载 {name}">下载</a></div>"#,
                 avatar = file_avatar(&r.name),
                 name = html_escape(&r.name),
                 full = html_escape(&r.share_dir),
                 tail = html_escape(&path_tail(&r.share_dir)),
                 size = html_escape(&r.size),
+                modified = html_escape(&r.modified),
                 href = html_escape(&download_href(r.share_index, &r.name)),
             )
         })
@@ -347,6 +348,7 @@ pub fn home_page(ctx: &HomePage) -> String {
             ("%%STREAM%%", ctx.stream.clone()),
             ("%%STREAM_COUNT%%", ctx.stream_count.to_string()),
             ("%%SHARE_INDEX%%", ctx.share_index.to_string()),
+            ("%%CHUNK_BYTES%%", crate::resumable::CHUNK_BYTES.to_string()),
             ("%%DIR_COUNT%%", ctx.share_dirs.len().to_string()),
             ("%%DIR_FILTERS%%", render_directory_filters(ctx.share_dirs, ctx.dir_counts, ctx.selected_dir)),
             ("%%LOCK_HIDDEN%%", if ctx.lock_available { String::new() } else { "hidden".to_string() }),

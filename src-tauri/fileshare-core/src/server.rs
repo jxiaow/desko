@@ -3,18 +3,29 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tiny_http::Server;
 
 use crate::handlers::{handle, RuntimeState};
+use crate::resumable;
 
 const MAX_INFLIGHT: usize = 8;
 const RECV_POLL: Duration = Duration::from_millis(200);
 
 pub fn accept_loop(server: Server, state: Arc<RuntimeState>, stop: Arc<AtomicBool>) {
     let inflight = Arc::new(AtomicUsize::new(0));
+    let mut last_expiry = Instant::now();
+    let mut last_disk_cleanup = None;
     while !stop.load(Ordering::Relaxed) {
+        if last_expiry.elapsed() >= Duration::from_secs(60) {
+            state.uploads.expire();
+            last_expiry = Instant::now();
+        }
+        if last_disk_cleanup.is_none_or(|time: Instant| time.elapsed() >= Duration::from_secs(600)) {
+            resumable::expire_abandoned(&state.snapshot().share_dirs);
+            last_disk_cleanup = Some(Instant::now());
+        }
         match server.recv_timeout(RECV_POLL) {
             Ok(Some(request)) => {
                 if inflight.load(Ordering::Relaxed) >= MAX_INFLIGHT {
