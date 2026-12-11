@@ -153,7 +153,8 @@ export function buildCodexHudSnapshot(source: CodexHudSource): CodexHudState {
     return state
   }
 
-  const standard = codexQuotaWindows(account)
+  const standard = codexQuotaWindows(account, { applyWeeklyBlock: false })
+    .sort((a, b) => a.percentage - b.percentage)
   const primary = standard[0]
   if (primary) {
     state.primary = {
@@ -167,7 +168,7 @@ export function buildCodexHudSnapshot(source: CodexHudSource): CodexHudState {
         percentage: secondary.percentage,
       }
     }
-    state.severe = primary.percentage <= 9 || primary.blockedBy !== null
+    state.severe = primary.percentage <= 9
     state.stale = !!account.quota_error
     return state
   }

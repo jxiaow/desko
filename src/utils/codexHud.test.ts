@@ -142,10 +142,10 @@ describe('今日金额压缩', () => {
 })
 
 describe('挂件快照', () => {
-  it('双窗口直接映射主次额度，今日汇总原样带出', () => {
+  it('双窗口优先显示剩余较少的额度，今日汇总原样带出', () => {
     const state = snapshot(account())
-    expect(state.primary).toEqual({ label: '5h', percentage: 68 })
-    expect(state.secondary).toEqual({ label: 'w', percentage: 42 })
+    expect(state.primary).toEqual({ label: 'w', percentage: 42 })
+    expect(state.secondary).toEqual({ label: '5h', percentage: 68 })
     expect(state.today).toEqual({ tokens: 1_942_000, costUsd: 12.34 })
     expect(state.severe).toBe(false)
     expect(state.placeholder).toBeNull()
@@ -209,12 +209,15 @@ describe('挂件快照', () => {
     expect(state.placeholder).toBe('暂无额度')
   })
 
-  it('低额度只在主额度 0–9 或次窗口耗尽时成立', () => {
+  it('任一窗口的剩余额度为 0–9 时预警，并保留另一窗口的读数', () => {
     expect(snapshot(account({ hourly_percentage: 9 })).severe).toBe(true)
     expect(snapshot(account({ hourly_percentage: 10 })).severe).toBe(false)
-    const exhausted = snapshot(account({ weekly_percentage: 0 }))
-    expect(exhausted.primary?.percentage).toBe(0)
-    expect(exhausted.severe).toBe(true)
+    for (const percentage of [1, 0]) {
+      const state = snapshot(account({ hourly_percentage: 100, weekly_percentage: percentage }))
+      expect(state.primary).toEqual({ label: 'w', percentage })
+      expect(state.secondary).toEqual({ label: '5h', percentage: 100 })
+      expect(state.severe).toBe(true)
+    }
   })
 
   it('刷新失败但有缓存时保留数据并标 stale', () => {

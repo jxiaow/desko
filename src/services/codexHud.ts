@@ -208,7 +208,7 @@ function buildAgyHudState(): CodexHudState {
   const windows = agyQuotaWindows(account).map(bucket => ({
     label: bucket.id === '5h' ? '5h' : 'w',
     percentage: Math.round(bucket.remaining * 100),
-  }))
+  })).sort((a, b) => a.percentage - b.percentage)
   const model = account?.quota?.groups.flatMap(group => group.buckets)
     .filter(bucket => !bucket.window)
     .reduce<number | null>((min, bucket) => min === null ? bucket.remaining : Math.min(min, bucket.remaining), null)
@@ -372,6 +372,7 @@ function buildLockedAgyQuota(quota: LockedHudPayload['agyQuota']): CodexHudState
     { label: '5h', fraction: quota?.hourly },
     { label: 'w', fraction: quota?.weekly },
   ].flatMap(({ label, fraction }) => fraction == null ? [] : [{ label, percentage: Math.round(fraction * 100) }])
+    .sort((a, b) => a.percentage - b.percentage)
   if (!windows.length && quota?.model != null) {
     windows.push({ label: '模型', percentage: Math.round(quota.model * 100) })
   }

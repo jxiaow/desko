@@ -66,7 +66,10 @@ function hasWindow(quota: CodexQuota, kind: 'hourly' | 'weekly'): boolean {
   return true
 }
 
-export function codexQuotaWindows(account: CodexQuotaAccount): CodexQuotaWindow[] {
+export function codexQuotaWindows(
+  account: CodexQuotaAccount,
+  { applyWeeklyBlock = true } = {},
+): CodexQuotaWindow[] {
   const quota = account.quota
   if (!quota || account.authorization_status?.trim().toLowerCase() === 'pending') return []
   const windows: CodexQuotaWindow[] = []
@@ -85,7 +88,7 @@ export function codexQuotaWindows(account: CodexQuotaAccount): CodexQuotaWindow[
     })
   }
   const exhausted = windows.find(window => window.id === 'weekly' && window.percentage === 0)
-  if (exhausted) {
+  if (applyWeeklyBlock && exhausted) {
     const primary = windows.find(window => window.id === 'hourly')
     if (primary) { primary.percentage = 0; primary.blockedBy = exhausted.label }
   }

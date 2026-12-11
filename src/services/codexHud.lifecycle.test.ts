@@ -103,7 +103,7 @@ it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', as
     if (cmd === 'desko_hud_show') return true
     if (cmd === 'desko_hud_refresh_locked') {
       return args?.source === 'antigravity'
-        ? { agyQuota: { hourly: .24, weekly: .71, model: null }, today: { tokens: 2345, costUsd: null } }
+        ? { agyQuota: { hourly: 1, weekly: .01, model: null }, today: { tokens: 2345, costUsd: null } }
         : { account: { auth_mode: 'oauth', quota: { hourly_percentage: 17, hourly_window_present: true } }, today: { tokens: 3456, costUsd: null } }
     }
     if (cmd !== 'antigravity_action') return undefined
@@ -114,7 +114,7 @@ it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', as
     if (request.action === 'todayUsage') return { sources: { Ubuntu: 1234 }, failedSources: [], discoveryFailed: false }
     if (request.action === 'list') return {
       accounts: [{ id: 'agy-account', email: 'agy@example.test', deleted: false, quota: {
-        groups: [{ buckets: [{ window: '5h', remaining: .53 }, { window: 'weekly', remaining: .76 }] }],
+        groups: [{ buckets: [{ window: '5h', remaining: 1 }, { window: 'weekly', remaining: .01 }] }],
         updatedAt: Date.now(),
       } }],
       targets: { distros: ['Ubuntu'] },
@@ -126,13 +126,13 @@ it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', as
   await activateCodexHudBridge()
   await ready()
   expect(payload().state.comparison).toMatchObject([
-    { source: 'codex', primary: { percentage: 68 } },
-    { source: 'antigravity', primary: { percentage: 53 }, secondary: { percentage: 76 }, today: { tokens: 1234 } },
+    { source: 'codex', primary: { label: 'w', percentage: 42 } },
+    { source: 'antigravity', primary: { label: 'w', percentage: 1 }, secondary: { label: '5h', percentage: 100 }, severe: true, today: { tokens: 1234 } },
   ])
   expect(JSON.stringify(payload())).not.toContain('agy@example.test')
   await saveHudSource('antigravity')
   await flushPromises()
-  expect(payload().state).toMatchObject({ source: 'antigravity', primary: { percentage: 53 } })
+  expect(payload().state).toMatchObject({ source: 'antigravity', primary: { label: 'w', percentage: 1 } })
   expect(payload().state.comparison).toBeUndefined()
   await saveHudSource('both')
   await flushPromises()
@@ -145,7 +145,7 @@ it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', as
   expect(payload().state.locked).toBe(true)
   expect(payload().state.comparison).toMatchObject([
     { source: 'codex', primary: { percentage: 17 }, today: { tokens: 3456 } },
-    { source: 'antigravity', primary: { percentage: 24 }, secondary: { percentage: 71 }, today: { tokens: 2345 } },
+    { source: 'antigravity', primary: { label: 'w', percentage: 1 }, secondary: { label: '5h', percentage: 100 }, severe: true, today: { tokens: 2345 } },
   ])
   expect(invoke).toHaveBeenCalledWith('desko_hud_refresh_locked', { source: 'antigravity', refreshQuota: true, agyDistro: 'Ubuntu' })
   expect(invoke).not.toHaveBeenCalledWith('antigravity_action', expect.anything())
