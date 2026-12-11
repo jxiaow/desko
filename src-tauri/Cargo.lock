@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "desko"
-version = "1.0.40"
+version = "1.0.44"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1133,6 +1133,7 @@ dependencies = [
  "data-encoding",
  "fileshare-core",
  "hmac",
+ "html5ever",
  "netguard-core",
  "open",
  "pbkdf2",

@@ -30,9 +30,10 @@ const props = withDefaults(defineProps<{
   react?: boolean
   /** 生活场景动作：导演按池轮转放，点角色推进一步；只有桌面窗口传 */
   move?: CodexHudMove | ''
+  reminderCount?: number
 }>(), { panelOpen: true })
 
-const emit = defineEmits<{ toggle: []; pet: []; open: [source: HudSource] }>()
+const emit = defineEmits<{ toggle: []; pet: []; open: [source: HudSource]; reminders: [] }>()
 const skinName = computed(() => HUD_SKINS.find(skin => skin.id === props.state.skin)?.name)
 
 const f = (n: number) => n.toFixed(2)
@@ -354,6 +355,11 @@ const costValue = computed(() =>
     </div>
     <button v-if="react" class="hud-hit hud-pet-action" type="button" :aria-label="`和${skinName}互动`"
       @click.stop="$event.detail === 0 && emit('pet')"></button>
+    <button v-if="react && reminderCount" type="button" class="hud-reminder-badge"
+      :title="`${reminderCount} 条待办提醒已到期`" :aria-label="`查看 ${reminderCount} 条到期待办提醒`"
+      @pointerdown.stop @click.stop="emit('reminders')">
+      <AppIcon name="clock" :size="11" />{{ reminderCount > 99 ? '99+' : reminderCount }}
+    </button>
   </div>
 </template>
 
@@ -408,6 +414,26 @@ const costValue = computed(() =>
 .panel-open .hud-toggle { inset: 5px 6px auto auto; width: 72px; height: 33px; }
 .react.expanded:not(.panel-open) .hud-toggle { inset: 7px auto auto 63px; width: 78px; height: 46px; }
 .hud-pet-action { inset: 9px auto auto 5px; width: 54px; height: 42px; }
+.hud-reminder-badge {
+  position: absolute;
+  z-index: 6;
+  inset: 3px auto auto 10px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 19px;
+  padding: 0 5px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--stage-bg, var(--bg-surface));
+  color: var(--accent-text, var(--accent));
+  font: 600 10px var(--font-ui);
+  cursor: pointer;
+}
+.hud-reminder-badge:focus-visible { outline: 2px solid var(--accent); }
+.react.expanded:not(.panel-open) .hud-reminder-badge {
+  translate: var(--hud-open-x, 0px) var(--hud-open-y, 0px);
+}
 .hud-quota-ring {
   --ring-color: var(--accent);
   position: relative;

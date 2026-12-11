@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isWebRuntime } from '../../services/runtime'
 import { openLinkFromClick } from '../../utils/openExternal'
 import NoteEditor from './NoteEditor.vue'
@@ -10,6 +10,7 @@ import NoteAttachments from './NoteAttachments.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
 import NoteScrollTop from './NoteScrollTop.vue'
 import AppIcon from '../shared/AppIcon.vue'
+import OptionSelect from '../shared/OptionSelect.vue'
 import { formatAbsTime, stripTagsFromHtml, htmlToText, wordCount } from '../../utils/format'
 import { noteDisplay, markNoteRhythm } from '../../utils/noteDisplay'
 import { sanitizeNoteHtml } from '../../utils/sanitizeNoteHtml'
@@ -18,6 +19,10 @@ import type { NoteExportFormat } from '../../utils/noteExport'
 import type { Note, Attachment } from '../../types'
 import { noteMeta, type NoteSaveState } from '../../stores/notes'
 import { useEscapeClose } from '../../composables/useEscapeClose'
+import { noteTaskItems, noteTaskLabel, readNoteTaskHtml } from '../../utils/noteTasks'
+import { createNoteReminderBadge, noteReminderBadge } from '../../utils/noteReminderBadge'
+import type { NoteReminder } from '../../services/noteReminders'
+import type { NoteEditorSelection } from '../../utils/noteEditorSelection'
 
 const props = withDefaults(defineProps<{
   /** null 表示这是一条还没发布的小记（从胶囊输入进入全屏） */
@@ -34,6 +39,8 @@ const props = withDefaults(defineProps<{
   externalActions?: boolean
   publishing?: boolean
   copied?: boolean
+  reminders?: NoteReminder[]
+  initialSelection?: NoteEditorSelection
 }>(), {
   attachments: () => [],
   saveState: '',
@@ -61,12 +68,13 @@ const emit = defineEmits<{
   removeAttachment: [attachmentId: string]
   tagClick: [tag: string]
   fullscreen: []
+  remind: [task: number | string]
 }>()
 
 // The title uses the existing first-heading representation so notes, drafts,
 // encryption and exports share the same document and storage format.
 const initialDocument = document.createElement('template')
-const separateTitle = props.redesign && props.mode === 'edit'
+const separateTitle = props.redesign && props.mode === 'edit' && props.initialSelection?.titleInHeading !== false
 if (separateTitle) initialDocument.innerHTML = sanitizeNoteHtml(props.initialHtml)
 const firstHeading = initialDocument.content.firstElementChild
 const hasHeading = separateTitle && noteDisplay(initialDocument.innerHTML).hideFirstBlock
@@ -103,10 +111,25 @@ const surfaceLabel = computed(() => {
 /** 查看态直接跟库里的正文走，不走编辑草稿的本地快照 */
 const contentHtml = computed(() =>
   viewMode.value ? props.note?.content_html ?? '' : editingHtml.value)
-const displayHtml = computed(() => markNoteRhythm(
-  resolveAssetHtml(stripTagsFromHtml(sanitizeNoteHtml(contentHtml.value))),
-  !isWebRuntime(),
-))
+const displayHtml = computed(() => {
+  const html = markNoteRhythm(
+    resolveAssetHtml(stripTagsFromHtml(sanitizeNoteHtml(contentHtml.value))),
+    !isWebRuntime(),
+  )
+  if (!props.reminders?.length || !viewMode.value || !html.includes('data-type="taskItem"')) return html
+  const body = readNoteTaskHtml(html)
+  const byTask = new Map(props.reminders.map(item => [item.taskId, item]))
+  for (const [index, item] of noteTaskItems(body).entries()) {
+    const reminder = byTask.get(item.dataset.taskId ?? '')
+    if (!reminder || (item.dataset.checked === 'true' && reminder.rule === 'once')) continue
+    const label = noteTaskLabel(item)
+    const button = createNoteReminderBadge(noteReminderBadge(reminder, label || '待办事项'))
+    button.dataset.remindTask = String(index)
+    const container = item.querySelector(':scope > div > p, :scope > p') ?? item
+    container.append(button)
+  }
+  return body.innerHTML
+})
 const display = computed(() => noteDisplay(displayHtml.value))
 const noteTags = computed(() => noteMeta(contentHtml.value).tags)
 const edited = computed(() => !!props.note && props.note.updated_at - props.note.created_at > 60_000)
@@ -114,6 +137,11 @@ const edited = computed(() => !!props.note && props.note.updated_at - props.note
 const text = computed(() => htmlToText(contentHtml.value))
 function onReadClick(event: MouseEvent) {
   const target = event.target
+  const reminder = target instanceof Element ? target.closest<HTMLElement>('[data-remind-task]') : null
+  if (reminder) {
+    emit('remind', Number(reminder.dataset.remindTask))
+    return
+  }
   const attachment = target instanceof Element ? target.closest('[data-note-file][src]') : null
   const src = attachment?.getAttribute('src')
   if (src) {
@@ -167,7 +195,35 @@ const canRedo = computed(() => !!editorRef.value?.canRedo)
 
 const focusFullscreen = () => surfaceRef.value?.querySelector<HTMLButtonElement>('.note-make-full')?.focus({ preventScroll: true })
 
-defineExpose({ insertImage, insertFile, focusFullscreen })
+async function focusTask(taskId: string) {
+  await nextTick()
+  const root = surfaceRef.value
+  if (!root) return
+  const task = noteTaskItems(root).find(item => item.dataset.taskId === taskId)
+  task?.scrollIntoView({ block: 'nearest' })
+  task?.querySelector<HTMLButtonElement>('.note-task-reminder')?.focus({ preventScroll: true })
+}
+
+function captureSelection(): NoteEditorSelection | undefined {
+  const input = titleInput.value
+  const titleInHeading = props.redesign ? !!title.value.trim() : undefined
+  if (input && input === document.activeElement && input.selectionStart !== null && input.selectionEnd !== null) {
+    return { titleInHeading, title: { start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection ?? 'none' } }
+  }
+  const body = editorRef.value?.captureSelection()
+  return body ? { body, titleInHeading } : undefined
+}
+
+let styleSelection: NoteEditorSelection['body']
+function rememberStyleSelection() {
+  styleSelection = editorRef.value?.captureSelection()
+}
+function changeStyle(value: string | number) {
+  editorRef.value?.setBlockStyle(String(value), styleSelection)
+  styleSelection = undefined
+}
+
+defineExpose({ insertImage, insertFile, focusFullscreen, focusTask, captureSelection })
 
 const onPrimary = () => {
   if (props.note) {
@@ -192,9 +248,18 @@ useEscapeClose(() => emit('close'), undefined, { afterTarget: true })
 
 const surfaceRef = ref<HTMLElement | null>(null)
 onMounted(() => {
-  if (props.redesign && !props.note && props.inline) titleInput.value?.focus({ preventScroll: true })
-  else if (!viewMode.value && (props.inline || props.redesign)) editorRef.value?.focusEnd()
-  if (!surfaceRef.value?.contains(document.activeElement)) surfaceRef.value?.focus({ preventScroll: true })
+  if (!viewMode.value) {
+    const title = props.initialSelection?.title
+    const input = titleInput.value
+    if (input && (title || (props.redesign && !props.note && props.inline && !props.initialSelection))) {
+      input.focus({ preventScroll: true })
+      if (title) input.setSelectionRange(title.start, title.end, title.direction)
+      return
+    }
+  }
+  if (viewMode.value && !surfaceRef.value?.contains(document.activeElement)) {
+    surfaceRef.value?.focus({ preventScroll: true })
+  }
 })
 
 function trapFocus(event: KeyboardEvent) {
@@ -233,7 +298,7 @@ function trapFocus(event: KeyboardEvent) {
           <AppIcon name="lock" :size="13" />
         </button>
         <button v-if="!props.note" class="bar-btn" type="button" @click="emit('discard')">取消</button>
-        <button class="bar-btn note-make-full" type="button" :title="props.inline ? '全屏' : '退出全屏 (Esc)'" @click="emit('fullscreen')">{{ props.inline ? '全屏' : '退出全屏' }}</button>
+        <button class="bar-btn note-make-full" type="button" :title="props.inline ? '全屏' : '退出全屏 (Esc)'" @mousedown.prevent @click="emit('fullscreen')">{{ props.inline ? '全屏' : '退出全屏' }}</button>
         <button v-if="viewMode && props.inline" class="bar-btn" type="button" aria-label="关闭预览" @click="emit('back')">✕</button>
         <NoteMoreMenu v-if="!viewMode && props.note" variant="bar" :note="props.note" list-row
           @toggle-pin="emit('togglePin')" @toggle-star="emit('toggleStar')" @toggle-archive="emit('toggleArchive')"
@@ -312,6 +377,30 @@ function trapFocus(event: KeyboardEvent) {
       </template>
     </header>
 
+    <div v-if="!viewMode && props.redesign" class="note-editor-bar">
+      <div class="fs-foot-inner">
+        <NoteToolbar
+          writing-bar :note="props.note" :show-fullscreen="false" :show-state-actions="false" :show-primary="false"
+          show-history :can-undo="canUndo" :can-redo="canRedo"
+          @add-image="emit('addImage')" @insert-tag="insertTag" @undo="editorRef?.undo()" @redo="editorRef?.redo()"
+        >
+          <template #commands>
+            <OptionSelect class="note-style-select" aria-label="段落样式"
+              :model-value="editorRef?.blockStyle ?? 'paragraph'" :options="editorRef?.blockStyleOptions ?? []"
+              :menu-width="156" @mousedown.prevent @open="rememberStyleSelection" @update:model-value="changeStyle" />
+            <button class="eb" type="button" aria-label="插入或编辑链接" title="插入或编辑链接"
+              :disabled="editorRef?.blockStyle === 'codeBlock'" @mousedown.prevent @click="editorRef?.startLinkEdit()">
+              <AppIcon name="link" :size="14" />
+            </button>
+            <button ref="commandButton" class="eb fs-command" type="button" aria-label="插入块" title="插入块"
+              @mousedown.prevent @click="editorRef?.openCommands(commandButton)">
+              <AppIcon name="plus" :size="13" /><span>插入块</span>
+            </button>
+          </template>
+          <template #hint><span></span></template>
+        </NoteToolbar>
+      </div>
+    </div>
     <div ref="scrollRef" class="fs-scroll">
       <div class="fs-inner" :class="viewMode ? 'fs-doc' : 'fs-col'">
         <h2 v-if="viewMode && display.title && props.inline && (props.redesign || !compactWeb)" class="inline-doc-title">{{ display.title }}</h2>
@@ -354,7 +443,11 @@ function trapFocus(event: KeyboardEvent) {
             ref="editorRef"
             variant="full"
             :tab-indents="!props.inline"
-            :focus-on-create="!(props.redesign && !props.note && props.inline)"
+            :initial-selection="props.initialSelection?.body"
+            :focus-on-create="!props.initialSelection?.title && (!!props.initialSelection?.body || !(props.redesign && !props.note && props.inline))"
+            :block-controls="props.redesign"
+            :reminders="props.reminders"
+            @remind="emit('remind', $event)"
             :default-image-width="props.inline ? '30%' : undefined"
             :initial-content="html"
             :save-image="saveImageToSurface"
@@ -387,11 +480,18 @@ function trapFocus(event: KeyboardEvent) {
     <div v-if="!viewMode" class="fs-scroll-actions">
       <NoteScrollTop :target="scrollRef" />
     </div>
-    <footer v-if="!viewMode" class="fs-foot" :class="{ 'note-editor-bar': props.redesign }">
+    <footer v-if="!viewMode && props.redesign" class="fs-foot note-editor-status">
+      <div class="fs-foot-inner">
+        <button v-if="compactWeb && !props.note && !empty" class="eb" type="button" @click="emit('discard')">放弃</button>
+        <span class="fs-save-status" :class="props.saveState">
+          {{ props.saveState === 'saved' ? '已自动保存' : saveText[props.saveState] || (props.note ? '自动保存' : '草稿') }} · {{ wordCount(text) }} 字
+        </span>
+      </div>
+    </footer>
+    <footer v-else-if="!viewMode" class="fs-foot">
       <div class="fs-foot-inner">
         <NoteToolbar
-          :dense="props.inline && !props.redesign"
-          :writing-bar="props.redesign"
+          :dense="props.inline"
           :note="props.note"
           :save-state="props.saveState"
           :show-fullscreen="false"
@@ -408,11 +508,11 @@ function trapFocus(event: KeyboardEvent) {
           @redo="editorRef?.redo()"
         >
           <template #commands>
-            <button ref="commandButton" class="eb fs-command" type="button" aria-label="打开编辑命令" @mousedown.prevent @click="editorRef?.openCommands(props.redesign ? commandButton : undefined)">/ 命令</button>
+            <button ref="commandButton" class="eb fs-command" type="button" aria-label="打开编辑命令" @mousedown.prevent @click="editorRef?.openCommands()">/ 命令</button>
           </template>
           <template #hint>
-            <span v-if="props.redesign || props.inline || compactWeb" class="fs-save-status" :class="props.saveState">
-              {{ props.redesign && props.saveState === 'saved' ? '已自动保存' : saveText[props.saveState] || (props.note ? '自动保存' : props.redesign ? '草稿' : '未保存') }} · {{ wordCount(text) }} 字
+            <span v-if="props.inline || compactWeb" class="fs-save-status" :class="props.saveState">
+              {{ saveText[props.saveState] || (props.note ? '自动保存' : '未保存') }} · {{ wordCount(text) }} 字
             </span>
             <span v-else
               class="fs-hint"
@@ -775,8 +875,22 @@ function trapFocus(event: KeyboardEvent) {
   flex: 1; min-height: 120px; padding: 0; font-size: 14px; line-height: 1.85;
 }
 .note-surface .note-editor-bar {
+  flex: none;
+  min-height: 36px;
+  padding: 4px var(--notes-gutter);
+  border-block: 1px solid var(--border);
+  background: var(--stage-bg, var(--bg-surface));
+  container-type: inline-size;
+}
+.note-surface .note-editor-bar :deep(.note-toolbar) { flex-wrap: wrap; }
+.note-style-select { height: 26px; font-size: var(--text-xs); }
+.note-surface .note-editor-status {
   box-sizing: border-box; flex: 0 0 36px; height: 36px; min-height: 36px;
   padding: 0 var(--notes-gutter); border: 0; scrollbar-gutter: auto;
+}
+.note-editor-status .fs-save-status { margin-inline-start: auto; }
+@container (max-width: 420px) {
+  .note-surface .note-editor-bar :deep(.eb:has(svg) > span) { display: none; }
 }
 .note-surface .note-editor-bar :deep(.note-toolbar) { gap: 2px; }
 .note-surface .note-editor-bar :deep(.eb) {
@@ -786,7 +900,7 @@ function trapFocus(event: KeyboardEvent) {
 .note-surface .note-editor-bar :deep(.eb:hover:not(:disabled)) { background: var(--hover-bg); color: var(--text-1); }
 .note-surface .fs-scroll-actions { bottom: 42px; }
 @media (max-width: 760px) {
-  .note-surface, .note-surface.note-immersive { --notes-gutter: 14px; }
+  .note-surface, .note-surface.note-immersive { --notes-gutter: 24px; }
   .note-surface .note-surface-head {
     display: grid;
     grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) minmax(72px, 1fr);

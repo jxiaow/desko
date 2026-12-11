@@ -4,6 +4,9 @@ import { usePageActive } from '../../composables/usePageActive'
 import { normalizeAssetHtml, resolveAssetHtml } from '../../services/attachmentSrc'
 import { sanitizeNoteHtml, safeLink, safeImage } from '../../utils/sanitizeNoteHtml'
 import { normalizeNotePaste } from '../../utils/notePaste'
+import { createNoteReminderBadge, noteReminderBadge } from '../../utils/noteReminderBadge'
+import type { NoteReminder } from '../../services/noteReminders'
+import { stripPastedTaskIds, validTaskId } from '../../utils/noteTasks'
 import { useNotesStore } from '../../stores/notes'
 import { useEditor, EditorContent, VueNodeViewRenderer } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
@@ -11,7 +14,7 @@ import Placeholder from '@tiptap/extension-placeholder'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import { Extension, mergeAttributes, Node, type Editor } from '@tiptap/core'
-import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { closeHistory } from '@tiptap/pm/history'
@@ -32,10 +35,28 @@ import cpp from 'highlight.js/lib/languages/cpp'
 import AppIcon from '../shared/AppIcon.vue'
 import ImageNodeView from './ImageNodeView.vue'
 import NoteScrollTop from './NoteScrollTop.vue'
+import NoteBlockControls from './NoteBlockControls.vue'
+import { moveNoteBlock, noteBlockAt, noteBlockNeighbor } from '../../utils/noteBlocks'
 import type { IconName } from '../../utils/icons'
 
 const pageActive = usePageActive()
 const notesStore = useNotesStore()
+const NoteTaskItem = TaskItem.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      taskId: {
+        default: null,
+        keepOnSplit: false,
+        parseHTML: (element: HTMLElement) => {
+          const id = element.getAttribute('data-task-id')
+          return validTaskId(id) ? id : null
+        },
+        renderHTML: ({ taskId }) => taskId ? { 'data-task-id': taskId } : {},
+      },
+    }
+  },
+})
 const lowlight = createLowlight({
   typescript: ts, javascript: js, python, rust, css, html: xml, xml, json, bash, shell: bash, sql, java, go, cpp, c: cpp,
 })
@@ -80,6 +101,9 @@ const props = withDefaults(defineProps<{
   focusOnCreate?: boolean
   placeholder?: string
   defaultImageWidth?: string
+  blockControls?: boolean
+  reminders?: NoteReminder[]
+  initialSelection?: Record<string, unknown>
   /** 剪贴板里的图片交外层落盘，换回正文用的 src。目标小记由包着它的那张面绑好，编辑器不问 */
   saveImage?: (source: File | string) => Promise<string | null>
 }>(), {
@@ -95,6 +119,7 @@ const emit = defineEmits<{
   update: [html: string]
   submit: []
   escape: []
+  remind: [taskId: string]
 }>()
 
 // Wrapper ref for position calculation
@@ -125,12 +150,13 @@ const GAP = 6
 
 /** 命令菜单的条目：图标位用线性图标，块型（正文/标题）保留字形；右侧提示 markdown 触发符，没有触发符就留空 */
 type SlashCmd = {
+  id: string
   label: string
   icon?: IconName
   badge?: string
   hint: string
   keys: string
-  action: (e: any) => void
+  action: (e: Editor) => void
   /** 整行改写型命令：就地作用于当前这块，不另起新块（默认是「在有字的行上另起一块再应用」） */
   reuseLine?: boolean
 }
@@ -138,7 +164,7 @@ type SlashCmd = {
 /** 这一行洗回正文：换块型之外还要脱掉外壳。
  *  clearNodes 提不出列表项（li 只收 paragraph），所以列表先交给 liftListItem；
  *  它动块型不动行内格式，加粗、链接这些跟着走。 */
-const applyBodyText = (e: any) => {
+const applyBodyText = (e: Editor) => {
   const chain = e.chain().focus()
   if (e.isActive('taskItem')) chain.liftListItem('taskItem')
   else if (e.isActive('listItem')) chain.liftListItem('listItem')
@@ -146,19 +172,122 @@ const applyBodyText = (e: any) => {
 }
 
 const slashCommands: SlashCmd[] = [
-  // 正文排在最前：标题/列表/引用是回不去的死路，工具栏也没有那颗钮，靠它把这块洗回普通段落。
-  // reuseLine：拆出新块再洗，原来那行还是标题，等于没改。
-  { label: '正文', badge: 'Aa', hint: '', keys: 'text paragraph plain body zhengwen wenzi', reuseLine: true, action: applyBodyText },
-  { label: '标题 1', badge: 'H1', hint: '#', keys: 'h1 heading title biaoti', action: (e: any) => e.chain().focus().toggleHeading({ level: 1 }).run() },
-  { label: '标题 2', badge: 'H2', hint: '##', keys: 'h2 heading title biaoti', action: (e: any) => e.chain().focus().toggleHeading({ level: 2 }).run() },
-  { label: '标题 3', badge: 'H3', hint: '###', keys: 'h3 heading title biaoti', action: (e: any) => e.chain().focus().toggleHeading({ level: 3 }).run() },
-  { label: '无序列表', icon: 'bulletlist', hint: '-', keys: 'bullet ul list liebiao wuxu', action: (e: any) => e.chain().focus().toggleBulletList().run() },
-  { label: '有序列表', icon: 'orderedlist', hint: '1.', keys: 'ordered ol number list liebiao youxu', action: (e: any) => e.chain().focus().toggleOrderedList().run() },
-  { label: '任务列表', icon: 'checkall', hint: '[]', keys: 'task todo checkbox list renwu', action: (e: any) => e.chain().focus().toggleTaskList().run() },
-  { label: '引用', icon: 'quote', hint: '>', keys: 'quote blockquote yinyong', action: (e: any) => e.chain().focus().toggleBlockquote().run() },
-  { label: '代码块', icon: 'code', hint: '```', keys: 'code pre daimaku', action: (e: any) => e.chain().focus().toggleCodeBlock().run() },
-  { label: '分割线', icon: 'divider', hint: '---', keys: 'hr divider line fengexian', action: (e: any) => e.chain().focus().setHorizontalRule().run() },
+  { id: 'paragraph', label: '正文', badge: 'Aa', hint: '', keys: 'text paragraph plain body zhengwen wenzi', reuseLine: true, action: applyBodyText },
+  { id: 'heading1', label: '标题 1', badge: 'H1', hint: '#', keys: 'h1 heading title biaoti', action: e => e.chain().focus().setHeading({ level: 1 }).run() },
+  { id: 'heading2', label: '标题 2', badge: 'H2', hint: '##', keys: 'h2 heading title biaoti', action: e => e.chain().focus().setHeading({ level: 2 }).run() },
+  { id: 'heading3', label: '标题 3', badge: 'H3', hint: '###', keys: 'h3 heading title biaoti', action: e => e.chain().focus().setHeading({ level: 3 }).run() },
+  { id: 'bulletList', label: '无序列表', icon: 'bulletlist', hint: '-', keys: 'bullet ul list liebiao wuxu', action: e => { if (!e.isActive('bulletList')) e.chain().focus().toggleBulletList().run() } },
+  { id: 'orderedList', label: '有序列表', icon: 'orderedlist', hint: '1.', keys: 'ordered ol number list liebiao youxu', action: e => { if (!e.isActive('orderedList')) e.chain().focus().toggleOrderedList().run() } },
+  { id: 'taskList', label: '任务列表', icon: 'checkall', hint: '[]', keys: 'task todo checkbox list renwu', action: e => { if (!e.isActive('taskList')) e.chain().focus().toggleTaskList().run() } },
+  { id: 'blockquote', label: '引用', icon: 'quote', hint: '>', keys: 'quote blockquote yinyong', action: e => { if (!e.isActive('blockquote')) e.chain().focus().setBlockquote().run() } },
+  { id: 'codeBlock', label: '代码块', icon: 'code', hint: '```', keys: 'code pre daimaku', action: e => { if (!e.isActive('codeBlock')) e.chain().focus().setCodeBlock().run() } },
+  { id: 'horizontalRule', label: '分割线', icon: 'divider', hint: '---', keys: 'hr divider line fengexian', action: e => e.chain().focus().setHorizontalRule().run() },
 ]
+const blockStyles = slashCommands.filter(command => command.id !== 'horizontalRule')
+const blockStyleOptions = blockStyles.map(({ id, label }) => ({ value: id, label, title: '' }))
+const blockStyle = ref('paragraph')
+
+function refreshBlockStyle(e: Editor) {
+  if (e.isActive('heading')) {
+    blockStyle.value = 'heading' + e.getAttributes('heading').level
+    return
+  }
+  blockStyle.value = blockStyles.slice(4).find(style => e.isActive(style.id))?.id ?? 'paragraph'
+}
+function setBlockStyle(id: string, bookmark?: Record<string, unknown>) {
+  const e = editor.value
+  const command = blockStyles.find(style => style.id === id)
+  if (!e || !command) return
+  if (bookmark) {
+    const selection = Selection.fromJSON(e.state.doc, bookmark)
+    if (!e.state.selection.eq(selection)) e.view.dispatch(e.state.tr.setSelection(selection))
+  }
+  closeFormatBar()
+  const currentList = e.isActive('taskItem') ? 'taskItem' : e.isActive('listItem') ? 'listItem' : null
+  if (currentList && id !== 'paragraph' && !e.isActive(id)) {
+    // Lift just the selected list items, so reformatting one task cannot reformat its neighbors.
+    while (e.isActive(currentList) && e.commands.liftListItem(currentList)) {}
+  }
+  command.action(e)
+}
+
+function moveSelectedBlock(e: Editor, direction: -1 | 1): boolean {
+  if (!props.blockControls || e.view.composing || showSlashMenu.value) return false
+  const source = noteBlockAt(e.state.doc, e.state.selection.from)
+  if (!source) return false
+  const target = noteBlockNeighbor(e.state.doc, source, direction)
+  const tr = target && moveNoteBlock(e.state, source, target, direction === 1)
+  if (!tr) return false
+  e.view.dispatch(tr)
+  return true
+}
+
+function remindTask(pos: number) {
+  const e = editor.value
+  const task = e?.state.doc.nodeAt(pos)
+  if (!e || task?.type.name !== 'taskItem') return
+  const id = task.attrs.taskId || crypto.randomUUID()
+  if (!task.attrs.taskId) {
+    e.view.dispatch(e.state.tr.setNodeMarkup(pos, undefined, { ...task.attrs, taskId: id }).setMeta('addToHistory', false))
+  }
+  emit('remind', id)
+}
+
+const reminderDecorations = new PluginKey<DecorationSet>('noteReminderDecorations')
+
+function decorateTaskReminders(doc: PMNode): DecorationSet {
+  if (!props.reminders?.length) return DecorationSet.empty
+  const reminders = new Map(props.reminders.map(reminder => [reminder.taskId, reminder]))
+  const widgets: Decoration[] = []
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'taskItem' || !node.firstChild) return
+    const reminder = reminders.get(node.attrs.taskId)
+    if (!reminder || (node.attrs.checked && reminder.rule === 'once')) return
+    const label = node.firstChild.textContent.trim()
+
+    const badge = noteReminderBadge(reminder, label || '待办事项')
+    widgets.push(Decoration.widget(pos + node.firstChild.nodeSize, (view, getPos) => {
+      const button = createNoteReminderBadge(badge)
+      button.addEventListener('mousedown', event => event.preventDefault())
+      button.addEventListener('click', event => {
+        event.stopPropagation()
+        const widgetPos = getPos()
+        if (widgetPos == null) return
+        const $pos = view.state.doc.resolve(widgetPos)
+        for (let depth = $pos.depth; depth > 0; depth--) {
+          if ($pos.node(depth).type.name === 'taskItem') {
+            remindTask($pos.before(depth))
+            return
+          }
+        }
+      })
+      return button
+    }, {
+      key: JSON.stringify([node.attrs.taskId ?? pos, badge]),
+      side: 1,
+      marks: [],
+      stopEvent: () => true,
+    }))
+  })
+  return DecorationSet.create(doc, widgets)
+}
+
+const NoteReminderDecorations = Extension.create({
+  name: 'noteReminderDecorations',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: reminderDecorations,
+      state: {
+        init: (_, { doc }) => decorateTaskReminders(doc),
+        apply: (tr, previous) => tr.docChanged || tr.getMeta(reminderDecorations)
+          ? decorateTaskReminders(tr.doc) : previous,
+      },
+      props: {
+        decorations: state => reminderDecorations.getState(state),
+      },
+    })]
+  },
+})
 
 /** 全屏书写面的缩进单位：两个全角空格正好是中文首行缩进的两格 */
 const INDENT = '　　'
@@ -192,6 +321,8 @@ const SlashCommandExtension = Extension.create({
   name: 'slashCommand',
   addKeyboardShortcuts() {
     return {
+      'Alt-Shift-ArrowUp': ({ editor }) => moveSelectedBlock(editor, -1),
+      'Alt-Shift-ArrowDown': ({ editor }) => moveSelectedBlock(editor, 1),
       ArrowDown: ({ editor: _editor }) => {
         if (!showSlashMenu.value) return false
         const len = filteredCommands.value.length
@@ -208,7 +339,7 @@ const SlashCommandExtension = Extension.create({
       },
       Enter: ({ editor: _editor }) => {
         if (!showSlashMenu.value) return false
-        if (filteredCommands.value.length === 0) return true
+        if (filteredCommands.value.length === 0 || _editor.view.composing) return false
         executeCommand(filteredCommands.value[slashMenuIndex.value])
         return true
       },
@@ -401,6 +532,7 @@ const editor = useEditor({
     // 全屏面与阅读面共用一份正文排版（global.css 的 .note-doc），预览和编辑不再各排一套
     attributes: props.variant === 'full' ? { class: 'note-doc' } : {},
     handlePaste: (view, event, slice) => handleNotePaste(view, event, slice),
+    transformPastedHTML: stripPastedTaskIds,
     transformPasted: (slice, view) => notesStore.notePasteCleanup
       ? normalizeNotePaste(slice, !!view.state.selection.$from.parent.type.spec.code)
       : slice,
@@ -484,14 +616,17 @@ const editor = useEditor({
     CodeBlockLowlight.configure({ lowlight }),
     Placeholder.configure({ placeholder: props.placeholder }),
     TaskList,
-    TaskItem.configure({ nested: true }),
+    NoteTaskItem.configure({ nested: true }),
     TagHighlightExtension,
     SlashCommandExtension,
     NoteImage,
     NoteFile,
     NoteRhythm,
+    NoteReminderDecorations,
   ],
   onCreate: ({ editor }) => {
+    refreshBlockStyle(editor)
+    if (props.initialSelection && restoreSelection(editor, props.initialSelection)) return
     // 初次聚焦同步完成，避免延迟一帧后覆盖用户刚设置的选区。
     if (props.focusOnCreate && props.variant !== 'composer' && pageActive.value && !editor.view.hasFocus()) {
       const selection = isBlankContent(props.initialContent)
@@ -507,6 +642,7 @@ const editor = useEditor({
     checkSlashMenu(editor)
   },
   onTransaction: ({ editor, transaction }) => {
+    refreshBlockStyle(editor)
     if (compositionRange && transaction.docChanged) {
       for (const map of transaction.mapping.maps) {
         const { from, to } = compositionRange
@@ -526,6 +662,13 @@ const editor = useEditor({
     canUndo.value = editor.can().undo()
     canRedo.value = editor.can().redo()
   },
+})
+
+watch(() => props.reminders, () => {
+  const current = editor.value
+  if (current && !current.isDestroyed) {
+    current.view.dispatch(current.state.tr.setMeta(reminderDecorations, true).setMeta('addToHistory', false))
+  }
 })
 
 /**
@@ -574,36 +717,18 @@ watch(slashMenuIndex, (newIndex) => {
 })
 
 const checkSlashMenu = (editor: Editor) => {
-  // 几种书写形态共用同一份草稿：内容同步会在后台那个编辑器上也触发 onUpdate，
-  // 只有正在输入的编辑器该跟 slash，否则全屏里会同时浮出两个菜单
-  if (!editor.isFocused) return
-
+  if (!editor.isFocused || editor.view.composing) return
   slashFromToolbar = false
-  const { from } = editor.state.selection
-  // Look back up to 50 chars to find / and any query text
-  const lineStart = Math.max(0, from - 50)
-  const text = editor.state.doc.textBetween(lineStart, from, '\n')
-
-  // Find the last / in the current line
-  const slashIndex = text.lastIndexOf('/')
-
-  if (slashIndex === -1) {
+  const { $from, empty } = editor.state.selection
+  const text = $from.parent.textBetween(0, $from.parentOffset, '\n', '\ufffc')
+  const query = !empty || $from.parent.type.spec.code
+    ? undefined : text.match(/(?:^|\s)\/([\p{L}\p{N}_-]{0,48})$/u)?.[1]
+  slashQuery.value = query ?? ''
+  if (query === undefined || !filteredCommands.value.length) {
     showSlashMenu.value = false
-    slashQuery.value = ''
     return
   }
-
-  // Get text after /
-  const afterSlash = text.slice(slashIndex + 1)
-
-  // If there's a newline or space, close the menu
-  if (afterSlash.includes('\n') || afterSlash.includes(' ')) {
-    showSlashMenu.value = false
-    slashQuery.value = ''
-    return
-  }
-
-  positionSlashMenu(editor, afterSlash)
+  positionSlashMenu(editor, query)
 }
 
 function openCommands(anchor?: HTMLElement | null) {
@@ -615,6 +740,7 @@ function openCommands(anchor?: HTMLElement | null) {
 }
 
 function positionSlashMenu(editor: Editor, query: string, anchor?: HTMLElement | null) {
+  closeFormatBar()
   // 先定位再显示：反过来会让菜单首帧画在旧坐标（首次进入时是 0,0），然后才跳到光标处
   const coords = anchor?.getBoundingClientRect() ?? editor.view.coordsAtPos(editor.state.selection.from)
   const left = Math.max(MARGIN, Math.min(coords.left, window.innerWidth - MENU_W - MARGIN))
@@ -624,7 +750,7 @@ function positionSlashMenu(editor: Editor, query: string, anchor?: HTMLElement |
   const below = window.innerHeight - coords.bottom - GAP - MARGIN
   const top = anchor?.closest('.note-editor-bar')?.getBoundingClientRect().top ?? coords.top
   const above = top - GAP - MARGIN
-  if (!anchor && (below >= MENU_MIN_H || below >= above)) {
+  if (below >= MENU_MIN_H || below >= above) {
     slashMenuPos.value = { top: coords.bottom + GAP, left }
     slashMenuMaxH.value = below
   } else {
@@ -637,29 +763,32 @@ function positionSlashMenu(editor: Editor, query: string, anchor?: HTMLElement |
   slashMenuIndex.value = 0
 }
 
-const executeCommand = (cmd: typeof slashCommands[0]) => {
-  if (!editor.value) return
-  const { from } = editor.value.state.selection
+const executeCommand = (cmd: SlashCmd) => {
+  const e = editor.value
+  if (!e) return
+  const { selection, schema } = e.state
+  const fromToolbar = slashFromToolbar
   const queryLength = slashQuery.value.length
-
-  // Check if current line has content besides the / command
-  const lineStart = editor.value.state.doc.resolve(from).start()
-  const beforeSlash = slashFromToolbar ? from : from - 1 - queryLength
-  const hasOtherContent = beforeSlash > lineStart
-
-  if (!slashFromToolbar) editor.value.chain().focus().deleteRange({ from: beforeSlash, to: from }).run()
   slashFromToolbar = false
-
-  // 行上还有别的内容：先拆成新块，再让命令作用在这个空块上。
-  // 早先用 insertContentAt('\n') 只是插了个段内硬换行，正文会掉到勾选框下面一行。
-  // reuseLine 的命令改的就是这一整块，拆出去只会留下一个刚洗好的空行、原块照旧
-  if (hasOtherContent && !cmd.reuseLine) {
-    editor.value.chain().focus().splitBlock().run()
-  }
-
-  cmd.action(editor.value)
   showSlashMenu.value = false
   slashQuery.value = ''
+
+  if (fromToolbar) {
+    const { $to, empty } = selection
+    const blankParagraph = empty && $to.depth === 1 && $to.parent.type === schema.nodes.paragraph && !$to.parent.content.size
+    if (!blankParagraph) {
+      const pos = $to.depth ? $to.after(1) : $to.pos
+      const tr = e.state.tr.insert(pos, schema.nodes.paragraph.create())
+      e.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + 1)))
+    }
+  } else {
+    const beforeSlash = selection.from - 1 - queryLength
+    const hasOtherContent = beforeSlash > selection.$from.start()
+    e.chain().focus().deleteRange({ from: beforeSlash, to: selection.from }).run()
+    if (hasOtherContent && !cmd.reuseLine) e.chain().focus().splitBlock().run()
+  }
+
+  cmd.action(e)
 }
 
 const codeLanguages = [
@@ -847,7 +976,7 @@ const updateFormatBar = (ed: any) => {
   if (!ed) return
   const { from, to } = ed.state.selection
   // 代码块里标记无效；斜杠菜单开着时两个浮层会打架
-  if (to <= from || ed.isActive('codeBlock') || showSlashMenu.value) {
+  if ((!linkEditing.value && to <= from) || ed.isActive('codeBlock') || showSlashMenu.value) {
     if (linkEditing.value) closeFormatBar()
     else showFormatBar.value = false
     return
@@ -887,12 +1016,16 @@ const toggleStrike = () => {
 const startLinkEdit = () => {
   const ed = editor.value
   if (!ed) return
+  if (ed.isActive('codeBlock')) return
+  showSlashMenu.value = false
+  if (ed.state.selection.empty && ed.isActive('link')) ed.commands.extendMarkRange('link')
   const { from, to } = ed.state.selection
   linkRange.value = { from, to }
   linkOnExisting.value = ed.isActive('link')
   linkHrefText.value = linkOnExisting.value ? String(ed.getAttributes('link').href ?? '') : ''
   linkBad.value = false
   linkEditing.value = true
+  updateFormatBar(ed)
   nextTick(() => {
     const el = linkInputEl.value
     if (!el) return
@@ -918,7 +1051,11 @@ const applyLink = () => {
     return
   }
   // 收尾把光标落到选区末尾：留着选中态，focus 补发的那拍事务会把条重新浮出来
-  ed.chain().focus().setTextSelection(range).setLink({ href }).setTextSelection(range.to).run()
+  if (range.from === range.to) {
+    ed.chain().focus().insertContentAt(range.from, { type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }).run()
+  } else {
+    ed.chain().focus().setTextSelection(range).setLink({ href }).setTextSelection(range.to).run()
+  }
   closeFormatBar()
 }
 
@@ -1034,12 +1171,41 @@ const insertFile = (src: string, name: string) => {
 
 const scrollTarget = computed(() => props.variant !== 'full' ? editor.value?.view.dom ?? null : null)
 
-defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, undo, redo, canUndo, canRedo })
+function captureSelection(): Record<string, unknown> | undefined {
+  const e = editor.value
+  if (!e) return undefined
+  const selection = e.state.selection
+  const dom = window.getSelection()
+  const root = e.view.dom
+  if (selection instanceof TextSelection && dom?.anchorNode && dom.focusNode
+    && root.contains(dom.anchorNode) && root.contains(dom.focusNode)) {
+    const anchor = e.view.posAtDOM(dom.anchorNode, dom.anchorOffset)
+    const head = e.view.posAtDOM(dom.focusNode, dom.focusOffset)
+    return TextSelection.between(e.state.doc.resolve(anchor), e.state.doc.resolve(head)).toJSON()
+  }
+  return selection.toJSON()
+}
+function restoreSelection(e: Editor, bookmark: Record<string, unknown>): boolean {
+  try {
+    const selection = Selection.fromJSON(e.state.doc, bookmark)
+    e.view.dispatch(e.state.tr.setSelection(selection))
+    e.commands.focus()
+    return true
+  } catch {
+    return false
+  }
+}
+
+defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, startLinkEdit, blockStyleOptions, blockStyle,
+  setBlockStyle, captureSelection, undo, redo, canUndo, canRedo })
 </script>
 
 <template>
   <div ref="editorWrapper" class="note-editor" :class="`v-${variant}`" @change="relocateCaret" @paste="onPaste">
     <EditorContent :editor="editor" />
+    <NoteBlockControls v-if="blockControls && editor" :editor="editor"
+      :suppressed="showSlashMenu || linkEditing" :reminders-enabled="!!reminders"
+      @opened="closeFormatBar" @remind="remindTask" />
     <NoteScrollTop v-if="variant !== 'full'" :target="scrollTarget" />
     <Teleport to="body" :disabled="!pageActive">
       <div

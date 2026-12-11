@@ -1,3 +1,5 @@
+import { validTaskId } from './noteTasks'
+
 /** Only the HTML produced by the note editor may reach a read-only v-html surface. */
 const ALLOWED = new Set([
   'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'b', 'em', 'i', 's', 'u',
@@ -78,6 +80,8 @@ function clean(node: Node): void {
       element.setAttribute('data-type', 'taskList')
     } else if (tag === 'li' && get('data-type') === 'taskItem') {
       element.setAttribute('data-type', 'taskItem')
+      const taskId = get('data-task-id')
+      if (validTaskId(taskId)) element.setAttribute('data-task-id', taskId)
       if (get('data-checked') === 'true' || get('data-checked') === 'false') {
         element.setAttribute('data-checked', get('data-checked')!)
       }

@@ -44,6 +44,19 @@ pub fn run_schema(conn: &Connection) -> Result<(), AppError> {
         CREATE INDEX IF NOT EXISTS idx_notes_title ON notes(title);
         CREATE INDEX IF NOT EXISTS idx_notes_category ON notes(category);
 
+        CREATE TABLE IF NOT EXISTS note_reminders (
+            note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            task_id TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            anchor TEXT NOT NULL,
+            next_at INTEGER,
+            pending_at INTEGER,
+            checked INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (note_id, task_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_note_reminders_next ON note_reminders(next_at);
+        CREATE INDEX IF NOT EXISTS idx_note_reminders_pending ON note_reminders(pending_at);
+
         CREATE TABLE IF NOT EXISTS url_paths (
             id TEXT PRIMARY KEY,
             entry_id TEXT NOT NULL,

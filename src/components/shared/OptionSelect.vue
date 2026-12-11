@@ -10,6 +10,7 @@ export interface OptionItem {
   value: string | number
   label: string
   title?: string
+  disabled?: boolean
 }
 
 const props = defineProps<{
@@ -21,7 +22,7 @@ const props = defineProps<{
   menuWidth?: number
 }>()
 
-const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string | number]; open: [] }>()
 
 const anchor = ref<HTMLButtonElement | null>(null)
 const open = ref(false)
@@ -31,7 +32,7 @@ const currentLabel = () =>
   props.options.find((option) => option.value === props.modelValue)?.label ?? ''
 
 function menuItems() {
-  return Array.from(document.getElementById(menuId)?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+  return Array.from(document.getElementById(menuId)?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
 }
 
 function close(restoreFocus = false) {
@@ -42,7 +43,8 @@ function close(restoreFocus = false) {
 }
 
 async function show(last = false) {
-  if (props.disabled) return
+  if (props.disabled || open.value) return
+  emit('open')
   open.value = true
   await nextTick()
   const items = menuItems()
@@ -101,8 +103,9 @@ onDeactivated(() => { open.value = false })
       type="button"
       role="menuitemradio"
       tabindex="-1"
+      :disabled="o.disabled"
       :aria-checked="o.value === modelValue"
-      :title="o.title || o.label"
+      :title="o.title ?? o.label"
       class="pop-item opt-item"
       :class="{ on: o.value === modelValue }"
       @click="pick(o.value)"

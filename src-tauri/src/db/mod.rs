@@ -2,6 +2,7 @@ mod models;
 mod schema;
 pub mod entry_repo;
 pub mod note_repo;
+pub mod reminder_repo;
 pub mod url_path_repo;
 pub mod file_repo;
 pub mod attachment_repo;

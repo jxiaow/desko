@@ -39,18 +39,22 @@ pub fn update_note(state: State<AppState>, id: String, input: UpdateNoteInput, e
     if expected_revision.is_some_and(|revision| revision != note.updated_at) {
         return Err(AppError::NoteRevisionChanged);
     }
-    let dek = if let Some(lock) = db.get_note_lock(&id)? {
-        // 加密行：明文只进密文，正文与分类一个字节都不落；标题按新正文重新算
-        let dek = crate::commands::note_lock::validated_dek(&state, &id, &lock)?;
-        let enc = crate::crypto::encrypt_password(&input.content_html, &dek)?;
-        let title = note_service::heading_title(&input.content_html);
-        let now = chrono::Utc::now().timestamp_millis().max(note.updated_at.saturating_add(1));
-        db.update_note_cipher(&id, &enc.ciphertext, &enc.iv, &title, now)?;
-        Some(dek)
-    } else {
-        note_service::update_note(&db, &id, input.clone())?;
-        None
-    };
+    let dek = db.note_write_transaction(|| {
+        let dek = if let Some(lock) = db.get_note_lock(&id)? {
+            // 加密行只保存密文和标题。
+            let dek = crate::commands::note_lock::validated_dek(&state, &id, &lock)?;
+            let enc = crate::crypto::encrypt_password(&input.content_html, &dek)?;
+            let title = note_service::heading_title(&input.content_html);
+            let now = chrono::Utc::now().timestamp_millis().max(note.updated_at.saturating_add(1));
+            db.update_note_cipher(&id, &enc.ciphertext, &enc.iv, &title, now)?;
+            Some(dek)
+        } else {
+            note_service::update_note(&db, &id, input.clone())?;
+            None
+        };
+        db.reconcile_reminders(&id, &input.content_html)?;
+        Ok(dek)
+    })?;
     state.note_drafts.lock().map_err(|_| AppError::Database("lock error".into()))?
         .saved(&db, &id, &input, key, dek.as_deref())?;
     Ok(())

@@ -24,6 +24,7 @@ import {
   setCodexHudOpenHandler,
 } from './services/codexHud'
 import { agyAccountsViewRequest } from './services/api/antigravity'
+import { REMINDERS_OPEN, showRemindersRequest } from './services/noteReminders'
 import type { HudSource } from './utils/codexHud'
 import type { SettingsTabId } from './modules/registry'
 import TitleBar from './components/layout/TitleBar.vue'
@@ -177,8 +178,22 @@ const openAccountFromHud = (source: HudSource) => {
   }
 }
 
+let openRemindersAfterUnlock = false
+const openRemindersFromHud = () => {
+  openRemindersAfterUnlock = appState.value !== 'unlocked'
+  if (openRemindersAfterUnlock) return
+  if (!router.hasRoute('notes')) {
+    toastStore.showToast('请在模块设置中启用笔记，查看待办提醒')
+    return
+  }
+  void router.push({ name: 'notes' }).then(() => {
+    if (router.currentRoute.value.name === 'notes') showRemindersRequest.value = true
+  })
+}
+
 const bootModules = async () => {
   await bootEnabledModules()
+  if (openRemindersAfterUnlock) openRemindersFromHud()
   setCodexHudOpenHandler(openAccountFromHud)
   await activateCodexHudBridge()
 }
@@ -186,6 +201,7 @@ const onWebSessionExpired = () => {
   if (isWebRuntime()) void doLock({ forced: true, resetDrafts: true })
 }
 let unlistenKdfWarning: (() => void) | null = null
+let unlistenReminders: (() => void) | null = null
 
 onMounted(async () => {
   await restoreDirectory()
@@ -194,6 +210,7 @@ onMounted(async () => {
     unlistenKdfWarning = await listen('auth-kdf-upgrade-warning', () => {
       toastStore.showToast('口令保护升级未完成，已按原格式解锁', 'error')
     })
+    unlistenReminders = await listen(REMINDERS_OPEN, openRemindersFromHud)
   }
   await checkInitialized()
   setCodexHudOpenHandler(openAccountFromHud)
@@ -219,6 +236,8 @@ onUnmounted(() => {
   setCodexHudOpenHandler(null)
   void deactivateCodexHudBridge()
   unlistenKdfWarning?.()
+  unlistenReminders?.()
+  showRemindersRequest.value = false
   window.removeEventListener('desko:open-settings-tab', onOpenSettingsTab)
   window.removeEventListener('keydown', onGlobalKey)
   window.removeEventListener('desko:web-session-expired', onWebSessionExpired)

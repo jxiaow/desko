@@ -892,13 +892,14 @@ test.describe('Notes 小记', () => {
 
   test('全屏书写：撤销/重做钮跟着历史栈走，键盘那条也认', async ({ page }) => {
     await gotoNotes(page)
-    await (await openNoteDraft(page)).getByRole('button', { name: '全屏', exact: true }).click()
+    await openNoteDraft(page)
+    await page.locator('.notes-stage-tools').getByRole('button', { name: '全屏', exact: true }).click()
     const fs = page.locator('.workspace-surface > .fs')
     await expect(fs).toBeVisible()
 
     const pm = fs.locator('.ProseMirror')
-    const undo = fs.locator('.fs-foot button[aria-label="撤销"]')
-    const redo = fs.locator('.fs-foot button[aria-label="重做"]')
+    const undo = fs.locator('.note-editor-bar button[aria-label="撤销"]')
+    const redo = fs.locator('.note-editor-bar button[aria-label="重做"]')
     // 没得退时钮在但灰着：藏起来会让人以为这里压根不能撤销
     await pm.click()
     await expect(undo).toBeDisabled()

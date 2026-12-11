@@ -17,10 +17,12 @@ import { noteMeta, type NoteSaveState } from '../../stores/notes'
 import { isWebRuntime } from '../../services/runtime'
 import { openLinkFromClick } from '../../utils/openExternal'
 import type { NoteExportFormat } from '../../utils/noteExport'
+import type { NoteReminder } from '../../services/noteReminders'
 
 const pageActive = usePageActive()
 const props = withDefaults(defineProps<{
   listRow?: boolean
+  reminders?: NoteReminder[]
   note: Note
   editing?: boolean
   isBatchMode?: boolean
@@ -48,6 +50,9 @@ const props = withDefaults(defineProps<{
   archivedView: false,
   exportDisabled: false,
 })
+
+const noteReminderCount = computed(() => props.reminders?.length ?? 0)
+const noteOverdueCount = computed(() => props.reminders?.filter(item => item.pendingAt !== null).length ?? 0)
 
 const emit = defineEmits<{
   open: []
@@ -343,7 +348,14 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
       <p v-if="rowExcerpt" class="note-row-excerpt">{{ rowExcerpt }}</p>
       <div class="note-row-meta">
         <span :title="timeTitle">{{ formatRelativeTime(props.note.created_at) }}<template v-if="locked"> · 已加密</template><template v-else-if="noteTags.length"> · #{{ noteTags[0] }}</template></span>
-        <span v-if="rowStats">{{ rowStats }}</span>
+        <div v-if="rowStats || noteReminderCount" class="note-row-indicators">
+          <span v-if="noteReminderCount" class="note-reminder-counter" :data-state="noteOverdueCount ? 'due' : 'scheduled'"
+            :title="noteOverdueCount ? `${noteOverdueCount} 条提醒已到期` : `${noteReminderCount} 条提醒`">
+            <AppIcon name="bell" :size="12" />
+            {{ noteOverdueCount ? `${noteOverdueCount} 到期` : `${noteReminderCount} 提醒` }}
+          </span>
+          <span v-if="rowStats">{{ rowStats }}</span>
+        </div>
       </div>
     </template>
     <span v-else class="memo-check" :class="{ checked: props.isSelected }" aria-hidden="true" @click.stop="emit('select')">
@@ -522,6 +534,7 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
 .note-row-title svg { flex: none; color: var(--text-3); }
 .note-row-excerpt { margin: 3px 0 0; color: var(--text-secondary); font-size: var(--text-description); line-height: 20px; }
 .note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font-family: var(--font-ui); font-size: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--text-3); }
+.note-row-indicators { display: flex; align-items: center; gap: 6px; flex: none; }
 .note-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list-row.memo.batchable { padding-inline-start: 36px; }
 .note-row-checkbox { position: absolute; left: 14px; top: 13px; margin: 0; accent-color: var(--accent); }

@@ -100,7 +100,7 @@ fn open_wrap(wrap: &str, key: &[u8]) -> Result<Vec<u8>, AppError> {
     unwrap_dek(&decode_wrap(wrap)?, key)
 }
 
-fn read_cipher(lock: &NoteLockRow, dek: &[u8]) -> Result<String, AppError> {
+pub(crate) fn read_cipher(lock: &NoteLockRow, dek: &[u8]) -> Result<String, AppError> {
     crypto::decrypt_password(
         &EncryptedData { ciphertext: lock.cipher.clone(), iv: lock.cipher_iv.clone() },
         dek,
@@ -390,6 +390,7 @@ pub fn remove_note_lock(
             let Some(lock) = db.get_note_lock(&id)? else { return Ok(()) };
             let previous = read_cipher(&lock, &dek)?;
             db.remove_note_lock_with_content(&id, &input)?;
+            db.reconcile_reminders(&id, &input.content_html)?;
             let next = db.get_note(&id)?.ok_or(AppError::EntryNotFound)?;
             let revision = (previous == input.content_html).then_some(next.updated_at);
             crate::services::note_draft_service::rewrap_note(&db, &id, &dek, key, false, note.updated_at, revision)

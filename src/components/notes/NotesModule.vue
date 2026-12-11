@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isWebRuntime } from '../../services/runtime'
+import { isTauriRuntime, isWebRuntime } from '../../services/runtime'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { pickBrowserImage } from '../../services/browserImage'
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch, watchEffect } from 'vue'
@@ -15,6 +15,7 @@ import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import NoteLockDialog from './NoteLockDialog.vue'
 import NoteExportController from './NoteExportController.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
+import NoteReminderDialog, { type ReminderRow } from './NoteReminderDialog.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import { formatAbsTime, htmlToLinkText, htmlToText } from '../../utils/format'
@@ -23,12 +24,16 @@ import { sanitizeNoteHtml } from '../../utils/sanitizeNoteHtml'
 import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { attachmentSrc, collectAttachmentNames, srcOf, type SaveImage } from '../../services/attachmentSrc'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { listen } from '@tauri-apps/api/event'
 import type { IconName } from '../../utils/icons'
 import type { Note } from '../../types'
 import { noteMeta, type NoteView } from '../../stores/notes'
 import { usePageHeadStore } from '../../stores/pageHead'
 import type { NoteExportFormat } from '../../utils/noteExport'
 import { useWorkspaceLayout, workspaceToolbarTarget, workspaceSurfaceTarget } from '../layout/workspaceLayout'
+import { noteRemindersApi, REMINDERS_CHANGED, showRemindersRequest, type NoteReminder, type RepeatRule } from '../../services/noteReminders'
+import { noteTaskItems, noteTaskLabel, readNoteTaskHtml } from '../../utils/noteTasks'
+import type { NoteEditorSelection } from '../../utils/noteEditorSelection'
 
 const workspaceLayout = useWorkspaceLayout()
 const pageActive = usePageActive()
@@ -86,6 +91,8 @@ const fsMode = ref<'edit' | 'view'>('edit')
 const canvasTarget = ref<string | null>(null)
 const canvasMode = ref<'edit' | 'view'>('view')
 const canvasRef = ref<InstanceType<typeof NoteFullscreen> | null>(null)
+const canvasSelection = ref<NoteEditorSelection>()
+const fullscreenSelection = ref<NoteEditorSelection>()
 const unlockInput = ref<HTMLInputElement | null>(null)
 const notePassphrase = ref('')
 const confirmPassphrase = ref('')
@@ -251,6 +258,159 @@ const fsAccessLost = computed(() => !!fsTarget.value && fsTarget.value !== 'new'
   && (!fsNote.value || (fsNote.value.encrypted && notePlains.value[fsNote.value.id] == null)))
 const shownCanvasTarget = canvasTarget
 const canvasNote = computed(() => canvasTarget.value ? findNote(canvasTarget.value) : null)
+const remindersEnabled = isTauriRuntime()
+const reminders = ref<NoteReminder[]>([])
+const remindersOpen = ref(false)
+const reminderLoading = ref(false)
+const reminderBusy = ref(false)
+const reminderError = ref('')
+const editReminder = ref<{ noteId: string; index: number; taskId?: string; label: string; checked: boolean; reminder?: NoteReminder }>()
+let reminderRevision = 0
+let stopReminderListener: (() => void) | undefined
+
+const emptyReminders: NoteReminder[] = []
+const remindersByNote = computed(() => {
+  const grouped = new Map<string, NoteReminder[]>()
+  for (const reminder of reminders.value) {
+    const rows = grouped.get(reminder.noteId)
+    if (rows) rows.push(reminder)
+    else grouped.set(reminder.noteId, [reminder])
+  }
+  return grouped
+})
+function remindersFor(note: Note | null) {
+  if (!remindersEnabled || !note) return undefined
+  return remindersByNote.value.get(note.id) ?? emptyReminders
+}
+const reminderRows = computed<ReminderRow[]>(() => {
+  if (!remindersOpen.value) return []
+  const tasks = new Map<string, Map<string, HTMLElement>>()
+  return reminders.value.flatMap(reminder => {
+    const note = findNote(reminder.noteId)
+    if (!note) return []
+    const locked = note.encrypted && notePlains.value[note.id] == null
+    if (!tasks.has(note.id) && !locked) {
+      const items = noteTaskItems(readNoteTaskHtml(note.content_html))
+      tasks.set(note.id, new Map(items.map(item => [item.dataset.taskId ?? '', item])))
+    }
+    const item = tasks.get(note.id)?.get(reminder.taskId)
+    if (!locked && (!item || (item.dataset.checked === 'true' && reminder.rule === 'once'))) return []
+    return [{
+      ...reminder,
+      label: item ? noteTaskLabel(item) || '待办事项' : '已加密待办',
+      noteLabel: note.title || (locked ? '已加密笔记' : '未命名笔记'),
+    }]
+  })
+})
+const activeReminders = computed(() => reminders.value.filter(item => findNote(item.noteId)))
+const overdueReminderCount = computed(() => activeReminders.value.filter(item => item.pendingAt !== null).length)
+
+async function refreshReminders(reportError = remindersOpen.value) {
+  const revision = ++reminderRevision
+  reminderLoading.value = true
+  try {
+    const rows = await noteRemindersApi.list()
+    if (revision === reminderRevision) reminders.value = rows ?? []
+  } catch (error) {
+    if (revision === reminderRevision && reportError) reminderError.value = String(error)
+  } finally {
+    if (revision === reminderRevision) reminderLoading.value = false
+  }
+}
+watch([notes, noteSaveState], ([, state]) => {
+  if (remindersEnabled && state !== 'saving') void refreshReminders(false)
+})
+function showReminderList() {
+  if (!remindersEnabled || remindersOpen.value || reminderBusy.value) return
+  editReminder.value = undefined
+  reminderError.value = ''
+  remindersOpen.value = true
+  void refreshReminders(true)
+}
+watch([pageActive, showRemindersRequest], ([activePage, requested]) => {
+  if (activePage && requested && remindersEnabled) {
+    showRemindersRequest.value = false
+    showReminderList()
+  }
+}, { immediate: true })
+
+function showTaskReminder(note: Note | null, task: number | string) {
+  if (!remindersEnabled || !note) return
+  const items = noteTaskItems(readNoteTaskHtml(note.content_html))
+  const index = typeof task === 'number' ? task : items.findIndex(item => item.dataset.taskId === task)
+  const item = items[index]
+  if (!item) return
+  const taskId = item.dataset.taskId
+  const label = noteTaskLabel(item)
+  const reminder = remindersFor(note)?.find(reminder => reminder.taskId === taskId)
+  if (!label && !reminder) return
+  reminderError.value = ''
+  editReminder.value = {
+    noteId: note.id, index, taskId, label: label || '待办事项',
+    checked: item.dataset.checked === 'true',
+    reminder,
+  }
+}
+function closeReminderDialog() {
+  if (reminderBusy.value) return
+  editReminder.value = undefined
+  remindersOpen.value = false
+  reminderError.value = ''
+}
+async function changeReminder(action: () => Promise<void>, close = false) {
+  if (reminderBusy.value) return
+  reminderBusy.value = true
+  reminderError.value = ''
+  try {
+    await action()
+    await refreshReminders()
+    if (close) editReminder.value = undefined
+  } catch (error) {
+    reminderError.value = String(error)
+  } finally {
+    reminderBusy.value = false
+  }
+}
+function saveReminder(anchor: string, rule: RepeatRule) {
+  const edit = editReminder.value
+  if (!edit) return
+  void changeReminder(async () => {
+    const note = findNote(edit.noteId)
+    if (!note) throw new Error('笔记已移除')
+    const body = readNoteTaskHtml(note.content_html)
+    const items = noteTaskItems(body)
+    const item = edit.taskId ? items.find(task => task.dataset.taskId === edit.taskId) : items[edit.index]
+    if (!item || (!edit.taskId && noteTaskLabel(item) !== edit.label)) throw new Error('待办已更改，请重新打开提醒设置')
+    if (!item.dataset.taskId) {
+      item.dataset.taskId = crypto.randomUUID()
+      edit.taskId = item.dataset.taskId
+      saveNoteContent(note.id, body.innerHTML)
+    }
+    await flushNoteSave()
+    await noteRemindersApi.save(note.id, item.dataset.taskId, anchor, rule)
+  }, true)
+}
+function removeReminder() {
+  const edit = editReminder.value
+  if (edit?.taskId) {
+    const taskId = edit.taskId
+    void changeReminder(() => noteRemindersApi.remove(edit.noteId, taskId), true)
+  }
+}
+function completeReminder(row: ReminderRow) {
+  const pendingAt = row.pendingAt
+  if (pendingAt !== null) void changeReminder(() => noteRemindersApi.complete(row.noteId, row.taskId, pendingAt))
+}
+async function locateReminder(row: ReminderRow) {
+  try { await flushNoteSave() } catch { return }
+  const note = findNote(row.noteId)
+  if (!note) return
+  closeReminderDialog()
+  if (workspaceLayout && fsTarget.value) await closeFullscreen()
+  await selectNoteView(note)
+  await nextTick()
+  await (workspaceLayout ? canvasRef.value : fsRef.value)?.focusTask(row.taskId)
+}
 const compactNotes = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 760px)') : null
 const tagSearch = ref<HTMLInputElement | null>(null)
 const draftPublishing = ref(false)
@@ -299,6 +459,7 @@ async function showCanvas(target: string, mode: 'edit' | 'view') {
   if (target !== canvasTarget.value) {
     canvasReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
+  if (mode !== canvasMode.value || target !== canvasTarget.value) canvasSelection.value = undefined
   canvasMode.value = mode
   canvasTarget.value = target
   if (target !== 'new') void loadAttachments(target)
@@ -307,6 +468,7 @@ async function showCanvas(target: string, mode: 'edit' | 'view') {
 
 async function closeCanvas(returnToList = false) {
   try { await flushNoteSave() } catch { return }
+  canvasSelection.value = undefined
   if (!returnToList && canvasMode.value === 'edit' && canvasNote.value && !canvasLocked.value) {
     canvasMode.value = 'view'
     return
@@ -397,11 +559,13 @@ const openFullscreen = async (target: 'new' | string, mode: 'edit' | 'view' = 'e
     canvasTarget.value = target
     canvasMode.value = mode
   }
+  const selection = fromCanvas && mode === 'edit' ? canvasRef.value?.captureSelection() : undefined
   const focused = document.activeElement
   fullscreenReturnFocus = !fromCanvas && focused instanceof HTMLElement && focused !== document.body ? focused : null
   try { await flushNoteSave() } catch { return }
   if (target !== 'new') void loadAttachments(target)
   editingId.value = null
+  fullscreenSelection.value = selection
   fsMode.value = mode
   fsTarget.value = target
 }
@@ -409,10 +573,18 @@ const closeFullscreen = async () => {
   if (!fsTarget.value) return
   try { await flushNoteSave() } catch { return }
   const wasNew = fsTarget.value === 'new'
+  const returnsToEditor = workspaceLayout && fsTarget.value === canvasTarget.value && fsMode.value === 'edit' && canvasMode.value === 'edit'
+  const selection = returnsToEditor ? fsRef.value?.captureSelection() : undefined
+  canvasSelection.value = selection
+  fullscreenSelection.value = undefined
   fsTarget.value = null
   // 预览画布重新挂载后，再恢复触发按钮的焦点。
   await nextTick()
   if (fsTarget.value) return
+  if (selection && !canvasLocked.value) {
+    fullscreenReturnFocus = null
+    return
+  }
   if (canvasLocked.value) unlockInput.value?.focus({ preventScroll: true })
   else if (wasNew && !workspaceLayout) composerRef.value?.focus()
   else {
@@ -429,6 +601,8 @@ const closeFullscreen = async () => {
 }
 async function finishFullscreenEdit() {
   try { await flushNoteSave() } catch { return }
+  fullscreenSelection.value = undefined
+  canvasSelection.value = undefined
   fsMode.value = 'view'
   if (workspaceLayout) canvasMode.value = 'view'
 }
@@ -590,6 +764,13 @@ let observer: ResizeObserver | null = null
 let unlistenDrag: (() => void) | undefined
 onMounted(() => {
   document.addEventListener('keydown', onKeyDown)
+  if (remindersEnabled) {
+    void listen(REMINDERS_CHANGED, () => { void refreshReminders() }).then(stop => {
+      if (!active) { stop(); return }
+      stopReminderListener = stop
+      void refreshReminders()
+    }).catch(() => { void refreshReminders() })
+  }
   if (!workspaceLayout) document.addEventListener('click', onRailOutsideClick, true)
   if (!isWebRuntime()) {
     // 桌面侧拖进来的文件只有原生层知道路径，与局域网传输吃同一窗口级事件；
@@ -622,6 +803,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeyDown)
   document.removeEventListener('click', onRailOutsideClick, true)
   unlistenDrag?.()
+  stopReminderListener?.()
+  reminderRevision++
   observer?.disconnect()
   observer = null
 })
@@ -666,14 +849,14 @@ watchEffect(() => {
               <template v-if="canvasEditing">
                 <template v-if="canvasTarget === 'new'">
                   <button class="bar-btn" type="button" @click="draftHtml = ''; closeCanvas()">取消</button>
-                  <button ref="stageFullEl" class="bar-btn note-make-full" type="button" title="全屏" @click="openFullscreen('new', 'edit', true)">全屏</button>
+                  <button ref="stageFullEl" class="bar-btn note-make-full" type="button" title="全屏" @mousedown.prevent @click="openFullscreen('new', 'edit', true)">全屏</button>
                   <button class="btn-primary note-stage-primary" type="button" :disabled="draftEmpty || draftPublishing" @click="publishDraft">保存笔记</button>
                 </template>
                 <template v-else-if="canvasNote">
                   <button v-if="canvasNote.encrypted" class="bar-btn note-stage-icon" type="button" title="重新锁定笔记" aria-label="重新锁定笔记" @click="relockNote(canvasNote.id)">
                     <AppIcon name="lock" :size="13" />
                   </button>
-                  <button ref="stageFullEl" class="bar-btn note-make-full" type="button" title="全屏" @click="openFullscreen(canvasNote.id, 'edit', true)">全屏</button>
+                  <button ref="stageFullEl" class="bar-btn note-make-full" type="button" title="全屏" @mousedown.prevent @click="openFullscreen(canvasNote.id, 'edit', true)">全屏</button>
                   <NoteMoreMenu variant="bar" :note="canvasNote" list-row
                     @toggle-pin="togglePin(canvasNote)" @toggle-star="toggleStar(canvasNote)" @toggle-archive="setArchived(canvasNote, !canvasNote.archived)"
                     @export="exportNote(canvasNote, $event)" @encrypt="requestEncrypt(canvasNote.id)" @relock="relockNote(canvasNote.id)"
@@ -690,6 +873,12 @@ watchEffect(() => {
                     <AppIcon name="x" :size="12" />
                   </button>
                 </label>
+                <button v-if="remindersEnabled" class="bar-btn" type="button" @click="showReminderList">
+                  <AppIcon name="bell" :size="14" />提醒
+                  <span v-if="activeReminders.length" class="note-reminder-counter" :data-state="overdueReminderCount ? 'due' : 'scheduled'">
+                    {{ overdueReminderCount ? `${overdueReminderCount} 到期` : activeReminders.length }}
+                  </span>
+                </button>
                 <button class="bar-btn" type="button" :aria-pressed="isBatchMode" @click="toggleBatchMode">{{ isBatchMode ? '完成' : '选择' }}</button>
                 <button class="bar-btn note-domain" type="button" :aria-label="!noteKey.is_set ? '设置笔记口令' : noteKey.is_open ? '锁定全部加密笔记' : '解锁全部加密笔记'" @click="toggleNoteDomain">
                   <AppIcon :name="noteKey.is_open ? 'unlock' : 'lock'" :size="13" />
@@ -881,7 +1070,7 @@ watchEffect(() => {
                     :key="note.id"
                     ref="cardRefs"
                     :note="note"
-                    :list-row="workspaceLayout"
+                    :list-row="workspaceLayout" :reminders="remindersFor(note)"
                     :class="{ 'note-current': shownCanvasTarget === note.id }"
                     :editing="editingId === note.id"
                     :save-image="saveImage"
@@ -981,6 +1170,7 @@ watchEffect(() => {
 
       <NoteFullscreen v-else-if="!fsTarget" :key="`${shownCanvasTarget}:${canvasMode}`" ref="canvasRef" inline redesign :external-actions="canvasEditing" :publishing="draftPublishing"
         :note="canvasNote" :mode="canvasMode" :initial-html="canvasTarget === 'new' ? draftHtml : canvasNote?.content_html ?? ''"
+        :initial-selection="canvasSelection" :reminders="remindersFor(canvasNote)" @remind="showTaskReminder(canvasNote, $event)"
         :save-image="saveImage" :attachments="canvasNote ? noteAttachments[canvasNote.id] ?? [] : []"
         :save-state="canvasNote ? noteSaveState : composerSaveState"
         @update="updateCanvas" @close="closeCanvas()" @back="closeCanvas(true)" @publish="publishDraft"
@@ -1097,6 +1287,7 @@ watchEffect(() => {
       ref="fsRef"
       :redesign="workspaceLayout" :publishing="draftPublishing"
       :note="fsNote"
+      :initial-selection="fullscreenSelection" :reminders="remindersFor(fsNote)" @remind="showTaskReminder(fsNote, $event)"
       :mode="fsMode"
       :save-image="saveImage"
       :initial-html="fsTarget === 'new' ? draftHtml : fsNote?.content_html ?? ''"
@@ -1125,6 +1316,12 @@ watchEffect(() => {
       @tag-click="filterFullscreenTag"
     />
     </Teleport>
+    <NoteReminderDialog
+      v-if="remindersOpen || editReminder"
+      :edit="editReminder" :rows="reminderRows" :loading="reminderLoading" :busy="reminderBusy" :error="reminderError"
+      @close="closeReminderDialog" @refresh="reminderError = ''; refreshReminders(true)"
+      @save="saveReminder" @remove="removeReminder" @complete="completeReminder" @locate="locateReminder"
+    />
 
     <NoteExportController v-if="exportRequest" :ids="exportRequest.ids" :format="exportRequest.format" :scope-label="exportRequest.scopeLabel" :hidden="exportRequest.hidden" @close="exportRequest = null" />
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { noteRemindersApi, useReminderBadge } from '../../../services/noteReminders'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
@@ -22,6 +23,7 @@ import {
 } from '../../../utils/codexHud'
 
 const state = ref<CodexHudState | null>(null)
+const reminderCount = useReminderBadge()
 const expanded = ref(false)
 const renderedExpanded = ref(false)
 type HudOffset = { x: number; y: number } | null
@@ -534,12 +536,14 @@ onUnmounted(() => {
       :animate-panel="animatePanel"
       :pinned="pinned"
       :move="moveId"
+      :reminder-count="reminderCount"
       idle
       react
       @pointerenter="onSpritePointerEnter"
       @toggle="setExpanded(!expanded)"
       @pet="playPetMove"
       @open="openHudSource"
+      @reminders="noteRemindersApi.open().catch(() => {})"
     />
   </div>
 </template>

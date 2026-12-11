@@ -263,6 +263,7 @@ fn main() {
 
             // 自动备份线程：定时/实时两档，都在后台判变更指纹，锁屏或没设备份密码就空转
             services::auto_backup::spawn(app.handle().clone());
+            services::note_reminders::spawn(app.handle().clone());
 
             // 系统锁屏联动：收到会话锁屏广播时按设置把应用一并锁定
             session_lock::spawn(app.handle().clone());
@@ -335,6 +336,12 @@ fn main() {
             commands::cloud::cloud_restore,
             commands::entries::create_test_data,
             commands::notes::list_notes,
+            commands::note_reminders::list_note_reminders,
+            commands::note_reminders::save_note_reminder,
+            commands::note_reminders::remove_note_reminder,
+            commands::note_reminders::complete_note_reminder,
+            commands::note_reminders::note_reminders_badge,
+            commands::note_reminders::open_note_reminders,
             commands::note_export::note_export_images,
             commands::note_export::note_export_write,
             commands::notes::create_note,

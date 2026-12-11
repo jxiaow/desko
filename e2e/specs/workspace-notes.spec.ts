@@ -110,7 +110,7 @@ test('编辑器 Ctrl+B 只处理加粗，不展开目录', async ({ page }) => {
   await bootUnlocked(page, {}, '/notes')
   const editor = (await openDraft(page)).locator('.ProseMirror')
   await editor.fill('加粗文字')
-  await page.getByRole('button', { name: '打开编辑命令', exact: true }).click()
+  await page.getByRole('button', { name: '插入块', exact: true }).click()
   await expect(page.locator('.slash-menu')).toBeVisible()
   await editor.press('Escape')
   await expect(editor).toHaveText('加粗文字')
