@@ -439,9 +439,10 @@ describe('NotesModule', () => {
     await wrapper.find('.bar-btn[aria-label="展开侧栏"]').trigger('click')
     await flushPromises()
 
-    await wrapper.find('input[aria-label="搜索小记"]').setValue('甲')
+    store.noteSearchKeyword = '甲'
+    await flushPromises()
     expect(wrapper.findAll('.memo')).toHaveLength(1)
-    await wrapper.find('.search-clear').trigger('click')
+    await wrapper.find('.applied-filter').trigger('click')
     expect(store.noteSearchKeyword).toBe('')
 
     const clickRail = async (label: string) => {

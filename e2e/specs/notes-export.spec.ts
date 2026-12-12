@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, tipButton } from '../helpers'
 
@@ -58,7 +59,7 @@ test.describe('笔记导出', () => {
 
   test('全库忽略搜索，排除归档；Word ZIP 与 PDF 合并说明随格式更新', async ({ page }) => {
     await bootUnlocked(page, { notes: seeds }, '/notes')
-    await page.locator('.page-bar .search-box input').fill('生活正文')
+    await filterList(page, '生活正文')
     await expect(page.locator('.memo')).toHaveCount(1)
     const dialog = await openAll(page)
     await expect(dialog.getByRole('heading')).toHaveText('导出笔记')

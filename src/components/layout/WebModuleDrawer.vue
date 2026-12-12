@@ -45,7 +45,7 @@ onBeforeUnmount(() => {
       <div class="web-drawer-body">
       <div class="web-drawer-title"><h2>切换模块</h2><p>我的工作台 · {{ enabledModules.length }} 个已启用模块</p></div>
       <button class="web-drawer-item drawer-quick" type="button" aria-haspopup="dialog" @click="emit('navigate')">
-        <AppIcon name="search" :size="16" />快速前往
+        <AppIcon name="search" :size="16" />全局搜索
       </button>
       <nav class="web-drawer-nav" aria-label="模块导航">
         <section v-for="group in webModuleGroups" :key="group.label" class="web-drawer-group" :aria-label="group.label">

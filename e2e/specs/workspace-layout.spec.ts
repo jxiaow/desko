@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, type Page } from '@playwright/test'
 import { bootUnlocked, e2e, openNoteDraft, tipButton, E2E_PASSWORD } from '../helpers'
 import type { E2EConfig } from '../mocks/backend'
@@ -148,9 +149,7 @@ test('收藏分类在页级工作栏可选，搜索与详情仍可操作', async
   await category.click()
   await page.getByRole('menuitemradio', { name: /^全部/ }).click()
   await expect(page.locator('.entry-card')).toHaveCount(5)
-  await page.keyboard.press('Control+k')
-  await expect(page.getByPlaceholder('搜索标题、网址、用户名')).toBeFocused()
-  await page.keyboard.insertText('收藏 2')
+  await filterList(page, '邮箱 2')
   await expect(page.locator('.entry-card')).toHaveCount(1)
   await page.locator('.entry-card').focus()
   await page.keyboard.press('c')

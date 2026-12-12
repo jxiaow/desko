@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { expect, test } from '@playwright/test'
 import { bootUnlocked } from '../helpers'
 import { webApp } from '../web-helpers'
@@ -120,7 +121,7 @@ test('搜索无匹配结果时仍可操作已选目录', async ({ page }) => {
   const directory = page.getByRole('button', { name: '目录筛选', exact: true })
   await directory.click()
   await page.getByRole('menuitemradio', { name: /C:\/Code\/desko/ }).click()
-  await page.getByRole('textbox', { name: '搜索会话标题' }).fill('不存在的标题')
+  await filterList(page, '不存在的标题')
   await expect(page.getByText('当前目录没有匹配的会话', { exact: true })).toBeVisible()
   await expect(directory).toBeVisible()
   const clear = page.getByRole('button', { name: '清空此目录', exact: true })

@@ -149,7 +149,7 @@ const heroSeed = {
         weekly_reset_time: new Date('2026-12-08T09:00:00').getTime() / 1000,
       },
     },
-    { email: 'backup@example.invalid', hourly: 40, weekly: 12, plan_type: 'pro', subscription_until: '2026-12-07T12:00:00' },
+    { email: 'backup@example.invalid', hourly: 40, weekly: 12, plan_type: 'pro', subscription_until: '2026-12-07T12:00:00', quota: { weekly_reset_time: new Date('2026-12-09T18:37:00').getTime() / 1000 } },
     { email: 'expired@example.invalid', hourly: 100, weekly: 20, plan_type: 'plus', subscription_until: '2026-11-28T12:00:00' },
   ] },
 }
@@ -164,7 +164,7 @@ test('桌面五列显示实时额度并支持键盘切换预览账号', async ({
   await expect(hero.locator('.acc-preview-expiry')).toHaveText('12-18 到期 · 剩 14 天')
   await expect(hero.locator('.acc-preview-expiry')).toHaveAttribute('title', /2026-12-18 14:30/)
   await expect(hero.locator('[data-window="hourly"] .q-reset-at')).toHaveText('15:14 重置（3h 12m 后）')
-  await expect(hero.locator('[data-window="weekly"] .q-reset-at')).toHaveText('12-08 重置（3 天后）')
+  await expect(hero.locator('[data-window="weekly"] .q-reset-at')).toHaveText('12-08 09:00 重置（3 天后）')
   await expect(page.locator('.cx-account-head > span')).toHaveText(['账号', '订阅 / 到期', '5H 额度', '7D 额度', '操作'])
   await expect(page.locator('.cx-account-head')).toBeVisible()
   await expect(row(page, 'current@example.invalid').locator('.q-reset-at')).toHaveText(['15:14 重置', '12-08 重置'])
@@ -172,6 +172,7 @@ test('桌面五列显示实时额度并支持键盘切换预览账号', async ({
   const backup = page.locator('.acc-row[data-email="backup@example.invalid"]')
   await backup.getByRole('button', { name: 'backup@example.invalid' }).press('Enter')
   await expect(hero).toContainText('预览账号')
+  await expect(hero.locator('.weekly-window .q-reset-at')).toContainText('12-09 18:37 重置')
   await expect(hero.locator('.acc-preview-expiry.expiring')).toHaveText('12-07 到期 · 剩 3 天')
   await expect(hero.getByRole('meter').first()).toHaveAttribute('aria-valuenow', '40')
   await expect(page.locator('.acc-row.is-current')).toHaveAttribute('data-email', 'current@example.invalid')

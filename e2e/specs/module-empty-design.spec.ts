@@ -61,7 +61,7 @@ test('Web 窄屏空小记仍可直接书写，发布后恢复页头工具', asyn
   await page.getByRole('button', { name: '保存笔记', exact: true }).click()
   await page.getByRole('region', { name: '预览笔记' }).getByRole('button', { name: '‹ 返回', exact: true }).click()
   await expect(page.locator('.memo')).toContainText('窄屏第一条小记')
-  await expect(page.locator('#workspace-page-toolbar .search-box')).toBeVisible()
+  await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
   expect(app.errors).toEqual([])
 })
 

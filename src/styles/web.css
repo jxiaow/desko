@@ -112,7 +112,7 @@
   .app-root.web-runtime .workspace-surface { border-radius: 0; border: 0; }
 
   /* 卡片操作独占一行，避免依赖 hover 或盖住标题与正文。 */
-  .app-root.web-runtime .memo:not(.editing) { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 14px 16px 6px; }
+  .app-root.web-runtime .memo:not(.editing, .note-list-row) { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 14px 16px 6px; }
   .app-root.web-runtime .memo .memo-head,
   .app-root.web-runtime .memo.without-title .memo-head { display: contents; position: static; width: auto; margin: 0; }
   .app-root.web-runtime .memo .memo-title { grid-column: 1; order: 0; margin-bottom: 8px; }
@@ -125,7 +125,7 @@
   .app-root.web-runtime .memo.without-title .memo-locked { padding-right: 0; }
   .app-root.web-runtime .memo.without-title .memo-body > img:first-child,
   .app-root.web-runtime .memo.without-title .memo-body > :first-child img { max-width: 100%; }
-  .app-root.web-runtime .memo .memo-acts {
+  .app-root.web-runtime .memo:not(.note-list-row) .memo-acts {
     position: static;
     transform: none;
     order: 3;
@@ -198,18 +198,6 @@
   .app-root.web-runtime #workspace-page-toolbar .notes-workbar .workspace-workbar-tabs { min-width: 0; overflow-x: auto; }
   .app-root.web-runtime .workspace-main .entries-split { padding: 0; }
   .app-root.web-runtime .workspace-main .notes-split .stream-inner { padding-top: 0; }
-  .app-root.web-runtime .notes-split .memo:not(.editing) {
-    grid-template-rows: auto auto auto;
-    padding-block: 10px 6px;
-  }
-  .app-root.web-runtime .notes-split .memo .memo-title { margin-bottom: 0; }
-  .app-root.web-runtime .notes-split .memo .memo-body { grid-area: 2 / 1 / auto / -1; }
-  .app-root.web-runtime .notes-split .memo .memo-foot { grid-area: 3 / 1; min-width: 0; margin-top: 0; }
-  .app-root.web-runtime .notes-split .memo .memo-time { min-height: 0; }
-  .app-root.web-runtime .notes-split .memo .memo-acts { grid-area: 3 / 2; }
-  .app-root.web-runtime .notes-split .memo.locked .memo-locked { grid-area: 2 / 1; align-self: center; }
-  .app-root.web-runtime .notes-split .memo.locked .memo-acts { grid-area: 2 / 2; }
-  .app-root.web-runtime .notes-split .memo.batchable .memo-foot { grid-column: 1 / -1; }
   .app-root.web-runtime :is(.fs-inline .fs-head, .workspace-surface > .fs .fs-head, .notes-lock-head, .sess-detail-head, .usg-drill-nav) {
     min-height: calc(48px + env(safe-area-inset-top));
     padding-block: env(safe-area-inset-top) 0;

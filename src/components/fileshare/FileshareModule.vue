@@ -24,6 +24,8 @@ import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import OptionSelect from '../shared/OptionSelect.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
+import AppliedFilter from '../shared/AppliedFilter.vue'
+import { onOpenRecord, useRecordFocus } from '../../composables/useRecordNavigation'
 import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import { isWebRuntime } from '../../services/runtime'
@@ -57,13 +59,6 @@ const historyDirections = [
   { value: 'sent', label: '发出' },
 ] as const
 const historyQuery = ref('')
-const historySearchInput = ref<HTMLInputElement | null>(null)
-const historySearchButton = ref<HTMLButtonElement | null>(null)
-function clearHistorySearch() {
-  historyQuery.value = ''
-  historySearchButton.value?.focus()
-}
-
 const historyCounts = computed(() => {
   const sent = messages.value.filter(message => message.dir === selfDir).length
   return { all: messages.value.length, received: messages.value.length - sent, sent }
@@ -119,6 +114,14 @@ const filteredMessages = computed(() => messages.value.filter(message => {
 }))
 const visibleMessages = computed(() => chatLayout.value ? [...filteredMessages.value].reverse() : filteredMessages.value)
 watch([historyDirection, normalizedHistoryQuery, chatLayout], () => void showLatest())
+
+const focusMessage = useRecordFocus(visibleMessages)
+onOpenRecord('fileshare', async id => {
+  historyQuery.value = ''
+  historyDirection.value = 'all'
+  await loadMessages()
+  focusMessage(id)
+})
 
 const peerLabel = webRuntime ? '电脑' : '网页'
 
@@ -498,13 +501,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
           :title="chatLayout ? '切换到列表视图' : '切换到对话视图'" :aria-label="chatLayout ? '切换到列表视图' : '切换到对话视图'"
           @click="chatLayout = !chatLayout"><AppIcon :name="chatLayout ? 'bulletlist' : 'navLan'" :size="16" /></button>
         <div class="stage-actions-right">
-          <div class="history-search">
-            <button ref="historySearchButton" type="button" aria-label="搜索传输记录"
-              aria-controls="lan-history-search" @click="historySearchInput?.focus()"><AppIcon name="search" :size="13" /></button>
-            <input id="lan-history-search" ref="historySearchInput" v-model="historyQuery" type="search"
-              aria-label="按文件名或文字内容搜索" placeholder="搜索传输记录…"
-              @keydown.esc.stop.prevent="clearHistorySearch" />
-          </div>
+          <AppliedFilter module="fileshare" v-model="historyQuery" />
           <button class="btn-secondary bar-btn" type="button" @click="requestOpenSettingsTab('fileshare')">共享设置</button>
           <button v-if="!webRuntime && running && status?.localUrl" class="btn-secondary bar-btn" type="button" @click="openExternal(status.localUrl).catch(error => toastStore.showToast(errText(error), 'error'))">预览独立网页</button>
         </div>
@@ -578,7 +575,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
               <strong>{{ normalizedHistoryQuery ? '没有匹配的记录' : historyDirection === 'sent' ? '还没有发出的记录' : '还没有收到的记录' }}</strong>
               {{ normalizedHistoryQuery ? '试试其他关键词，或切换传输方向。' : '可以切换到「全部」查看其他记录。' }}
             </p>
-            <article v-for="m in visibleMessages" :key="m.id" class="msg"
+            <article v-for="m in visibleMessages" :key="m.id" class="msg" :data-record-id="m.id" tabindex="-1"
               :data-dir="m.dir === selfDir ? 'me' : 'peer'" :data-kind="m.kind">
               <span class="mic" :class="m.kind === 'file' ? (extOf(m.name) === 'PDF' ? 'pdf' : transferIcon(m.name)) : 'text'"
                 :title="m.kind === 'file' ? extOf(m.name) : '文字'">
@@ -794,23 +791,6 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 }
 .seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); box-shadow: var(--rim); }
 .seg button:hover { color: var(--text); }
-.history-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 184px;
-  min-width: 0;
-  height: var(--workspace-button-height, 28px);
-  padding-inline: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  color: var(--text-secondary);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-.history-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.history-search button { display: grid; place-items: center; flex: none; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
-.history-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: var(--text-xs) var(--font-ui); }
 .activity-panel { grid-row: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-top: 10px; }
 .stream { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; overscroll-behavior: contain; padding: 4px 18px 14px; scrollbar-gutter: stable; }
 .stream-empty, .lan-load-error {
@@ -990,7 +970,6 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
   :global(.app-root.web-runtime .workspace-main:has(.lan-stage-actions) .workspace-head) { padding-inline: 14px; }
   :is(.lan-page, .lan-stage-actions) :is(.transfer-button, .seg button, .chat-head .bar-btn, .stage-actions-right .bar-btn) { min-height: 32px; }
   .stage-actions-right { flex: 1 1 255px; }
-  .history-search { flex: 1 1 110px; width: auto; height: 32px; }
   .chat-dir :deep(.select) { min-height: 32px; }
   .lan-page :is(.mget, .mopen, .mact) { min-height: 30px; }
 }

@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { bootUnlocked } from '../helpers'
 
@@ -14,14 +15,14 @@ for (const width of [800, 1280]) {
     await page.setViewportSize({ width, height: 760 })
     await bootUnlocked(page, seed, '/codex')
     await page.getByRole('button', { name: '会话', exact: true }).click()
-    await page.getByRole('textbox', { name: '搜索会话标题', exact: true }).fill('没有匹配的搜索')
+    await filterList(page, '没有匹配的搜索')
     await page.getByRole('button', { name: '用量', exact: true }).click()
     await page.locator('.usg-model-row[data-model="gpt-5.4"]').click()
     await page.locator('[data-session="session-a"]').getByRole('button', { name: '查看会话：同名会话', exact: true }).click()
     await expect(page.locator('.sess-identity dd')).toHaveText('session-a')
     await expect(page.locator('.sess-cwd')).toHaveText('C:\\project-a')
     await expect(page.locator('.sess-row[data-sid="session-a"]')).toBeFocused()
-    await expect(page.getByRole('textbox', { name: '搜索会话标题', exact: true })).toHaveValue('')
+    await expect(page.locator('.applied-filter')).toHaveCount(0)
     await expect(page.locator('.sess-card')).toHaveCount(1)
     await expect(page.locator('.sess-card')).toBeInViewport()
   })

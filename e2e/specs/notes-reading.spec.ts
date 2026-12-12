@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { bootUnlocked, e2e, openNoteEditor, openNoteRead } from '../helpers'
 
@@ -15,7 +16,7 @@ for (const theme of ['paper', 'ink']) {
         ],
       }, '/notes')
       const reading = page.locator('.memo').filter({ hasText: '阅读记录' })
-      await expect(reading.locator('.note-row-meta [title]')).toHaveAttribute('title', /更新于/)
+      await expect(reading.locator('.note-row-title time')).toHaveAttribute('title', /更新于/)
       await openNoteRead(reading)
       await expect(page.locator('.fs-title')).toHaveText('阅读记录')
       await expect(page.locator('.fs-view > :first-child')).toBeHidden()
@@ -60,9 +61,9 @@ for (const theme of ['paper', 'ink']) {
           return r.top >= bar.top && r.bottom <= bar.bottom
         })
       })).toBe(true)
-      await page.getByRole('textbox', { name: '搜索笔记', exact: true }).fill('归档内容')
+      await filterList(page, '归档内容')
       await expect(page.locator('.memo')).toHaveCount(1)
-      await page.getByRole('textbox', { name: '搜索笔记', exact: true }).fill('不匹配')
+      await filterList(page, '不匹配')
       await expect(page.locator('.empty-title')).toHaveText('未找到匹配的笔记')
     })
   }

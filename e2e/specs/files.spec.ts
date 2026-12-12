@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, waitForToastGone, tipButton } from '../helpers'
 import { selectModule, webApp } from '../web-helpers'
@@ -77,14 +78,14 @@ test.describe('Files 文件快捷', () => {
   test('搜索过滤', async ({ page }) => {
     await gotoFiles(page)
     await expect(page.locator('.shortcut-row')).toHaveCount(2)
-    await page.locator('.search-wrap input').fill('报告')
+    await filterList(page, '报告')
     await expect(page.locator('.shortcut-row')).toHaveCount(1)
     await page.getByRole('group', { name: '快捷方式类型' }).getByRole('button', { name: '目录' }).click()
     await expect(page.locator('.shortcut-row')).toHaveCount(0)
     await expect(page.locator('.empty-title')).toHaveText('未找到匹配结果')
     await page.getByRole('button', { name: '清除筛选' }).click()
     await expect(page.locator('.shortcut-row')).toHaveCount(2)
-    await page.locator('.search-wrap input').fill('e2e/report.pdf')
+    await filterList(page, 'e2e/report.pdf')
     await expect(page.locator('.shortcut-row')).toHaveCount(1)
   })
 
@@ -341,7 +342,7 @@ test('Web 目录窄屏筛选、自然排序和刷新，焦点留在弹窗内并�
   await expect(dialog.getByLabel('关闭浏览窗口')).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused()
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+f')
   await expect(search).toBeFocused()
   await search.fill('需求 ＰＤＦ')
   await expect(rows).toHaveText(['需求 2.pdf', '需求 10.pdf'])

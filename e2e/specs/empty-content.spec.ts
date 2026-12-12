@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { bootUnlocked, openNoteDraft, tipButton } from '../helpers'
 
@@ -30,19 +31,18 @@ for (const route of ['notes', 'entries', 'files']) {
     await page.locator(`a.nav-item[href="/${route}"]`).click()
     const rows = page.locator(route === 'notes' ? '.memo' : route === 'entries' ? '.entry-card' : '.shortcut-row')
     await expect(rows).toHaveCount(1)
-    const input = page.locator(route === 'files' ? '.files-stage-bar .search-wrap input' : '#workspace-page-toolbar .search-box input')
-    await input.fill('没有匹配的关键字')
+    await filterList(page, '没有匹配的关键字')
     await expect(page.locator(route === 'files' ? '.files-module .state-box' : '.empty-state')).toBeVisible()
-    await expect(input).toBeVisible()
+    await expect(page.locator('.applied-filter')).toBeVisible()
     if (route === 'notes') {
       await expect(page.getByRole('button', { name: '选择', exact: true })).toBeVisible()
-      await page.getByRole('button', { name: '清空搜索', exact: true }).click()
+      await filterList(page, '')
     } else {
       if (route === 'entries') await expect(page.getByRole('button', { name: '选择条目', exact: true })).toBeDisabled()
-      await tipButton(page.locator('#workspace-page-toolbar'), '清除搜索').click()
+      await filterList(page, '')
     }
     await expect(rows).toHaveCount(1)
-    await expect(input).toHaveValue('')
+    await expect(page.locator('.applied-filter')).toHaveCount(0)
   })
 }
 
@@ -53,10 +53,10 @@ test('创建第一条、删除最后一条笔记时，工作台工具栏仍可�
   await draft.press('Control+Enter')
   const memo = page.locator('.memo')
   await expect(memo).toHaveCount(1)
-  await expect(page.locator('#workspace-page-toolbar .search-box')).toBeVisible()
+  await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
   await expect(page.locator('.notes-segments')).toBeVisible()
   await expect(page.locator('.workspace-directory')).toBeHidden()
-  await page.locator('#workspace-page-toolbar .search-box input').fill('第一条')
+  await filterList(page, '第一条')
   await page.getByRole('button', { name: '选择', exact: true }).click()
   await memo.click()
   await page.locator('.batch-dock').getByRole('button', { name: '删除', exact: true }).click()
@@ -65,7 +65,7 @@ test('创建第一条、删除最后一条笔记时，工作台工具栏仍可�
   await expect(page.locator('.batch-dock')).toHaveCount(0)
   await expect(page.locator('.notes-stage-tools').getByRole('button', { name: '新建笔记', exact: true })).toBeVisible()
   await expect(page.locator('.workspace-page-title')).toBeVisible()
-  await expect(page.locator('#workspace-page-toolbar .search-box')).toBeVisible()
+  await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
   await expect(page.locator('.notes-segments')).toBeVisible()
   await expect(page.locator('.workspace-directory')).toBeHidden()
 })
@@ -73,7 +73,7 @@ test('创建第一条、删除最后一条笔记时，工作台工具栏仍可�
 for (const route of ['entries', 'files']) {
   test(`${route} 从搜索结果删除最后一条后，回到首条内容入口`, async ({ page }) => {
     await bootUnlocked(page, { settings, ...content }, `/${route}`)
-    await page.locator(route === 'files' ? '.files-stage-bar .search-wrap input' : '#workspace-page-toolbar .search-box input').fill('可检索')
+    await filterList(page, '可检索')
     if (route === 'entries') {
       await page.getByRole('button', { name: '选择条目', exact: true }).click()
       await page.locator('.entry-card').click()
@@ -96,14 +96,15 @@ test('Codex 空列表可搜索和刷新，隐藏额外筛选，禁用无数据�
   await page.locator('a.nav-item[href="/codex"]').click()
   await expect(page.locator('.empty-state')).toBeVisible()
   await expect(page.locator('.account-filters')).toHaveCount(0)
-  await expect(page.getByRole('textbox', { name: '搜索 Codex 账号' })).toBeVisible()
+  await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '刷新配额', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '添加第一个账号' })).toBeEnabled()
   await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await page.getByRole('button', { name: '会话', exact: true }).click()
   await expect(page.locator('.empty-state')).toBeVisible()
-  await expect(page.locator('.session-search-mode')).toHaveText('标题')
-  await expect(page.getByRole('textbox', { name: '搜索会话标题' })).toBeVisible()
+  await page.keyboard.press('Control+f')
+  await expect(page.locator('.quick-nav input')).toBeFocused()
+  await page.keyboard.press('Escape')
   await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '用量', exact: true }).click()

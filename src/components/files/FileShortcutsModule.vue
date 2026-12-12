@@ -9,6 +9,7 @@ import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useGridKeys } from '../../composables/useGridKeys'
 import EmptyIllustration from '../shared/EmptyIllustration.vue'
+import AppliedFilter from '../shared/AppliedFilter.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { onOpenRecord } from '../../composables/useRecordNavigation'
@@ -16,7 +17,6 @@ import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import { isWebRuntime } from '../../services/runtime'
 import { writeClipboardText } from '../../utils/clipboard'
-import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { downloadWebFile } from './webFiles'
 import WebFilesDialog from './WebFilesDialog.vue'
 
@@ -316,11 +316,6 @@ const { onGridKeydown } = useGridKeys({
   },
 })
 
-/* ── Ctrl/Cmd+K 聚焦搜索：与收藏/小记页同一条快捷键，仅在本页可见时处理 ── */
-const searchRef = ref<HTMLInputElement | null>(null)
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
-const kbdHint = computed(() => (isMac ? '⌘K' : 'Ctrl K'))
-
 const onGlobalKey = (e: KeyboardEvent) => {
   if (!pageActive.value) return
   if (e.defaultPrevented || e.isComposing) return
@@ -333,13 +328,6 @@ const onGlobalKey = (e: KeyboardEvent) => {
       doAdd()
       if (showAddDialog.value) pathInput?.focus()
     }
-    return
-  }
-  if (isPageShortcutBlocked(e)) return
-  if (searchRef.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault()
-    searchRef.value.focus()
-    searchRef.value.select()
   }
 }
 
@@ -380,21 +368,7 @@ watchEffect(() => {
           </div>
         </div>
         <div class="bar-r">
-          <div class="search-wrap">
-            <AppIcon name="search" :size="14" />
-            <input
-              ref="searchRef"
-              :value="searchKeyword"
-              :title="webRuntime ? '按名称搜索，空格分词' : '搜索名称、路径和备注，空格分词'"
-              :placeholder="webRuntime ? '搜索名称' : '搜索名称、路径'"
-              :aria-label="webRuntime ? '搜索名称' : '搜索名称、路径'"
-              @input="emit('update:searchKeyword', ($event.target as HTMLInputElement).value)"
-            />
-            <kbd v-if="!searchKeyword" class="search-kbd">{{ kbdHint }}</kbd>
-            <button v-if="searchKeyword" type="button" title="清除搜索" aria-label="清除搜索" @click="emit('update:searchKeyword', '')">
-              <AppIcon name="x" :size="13" />
-            </button>
-          </div>
+          <AppliedFilter module="files" :model-value="searchKeyword" @update:model-value="emit('update:searchKeyword', $event)" />
           <button v-if="!webRuntime" class="btn btn-primary" type="button" @click="showAddDialog = true">
             <AppIcon name="plus" :size="14" />添加快捷方式
           </button>
@@ -593,38 +567,7 @@ watchEffect(() => {
 .stage-title { font-size: var(--stage-title-size); font-weight: 650; letter-spacing: -0.01em; margin: 0; white-space: nowrap; }
 .seg { flex-shrink: 0; }
 .seg button { white-space: nowrap; }
-.search-wrap {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: var(--workspace-button-height, 28px);
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  color: var(--text-3);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-@media (min-width: 761px) {
-  .search-wrap { max-width: 232px; }
-}
-.search-wrap:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.search-wrap > svg, .search-wrap > button { flex-shrink: 0; }
-.search-wrap > button { display: grid; place-items: center; padding: 0; color: inherit; }
-.search-wrap > button, .modal-close, .ctx-menu button { border: 0; background: transparent; cursor: pointer; }
-.search-wrap input {
-  width: 148px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text-1);
-  font-size: var(--text-xs);
-}
-.search-kbd { position: static; margin: 0; font-size: 10px; white-space: nowrap; }
+.modal-close, .ctx-menu button { border: 0; background: transparent; cursor: pointer; }
 
 .btn {
   display: inline-flex;

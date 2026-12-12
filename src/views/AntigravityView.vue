@@ -11,6 +11,8 @@ import { useEscapeClose } from '../composables/useEscapeClose'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../components/layout/workspaceLayout'
 import { accountInitials } from '../utils/avatar'
 import { writeClipboardText } from '../utils/clipboard'
+import AppliedFilter from '../components/shared/AppliedFilter.vue'
+import { onOpenRecord, useRecordFocus } from '../composables/useRecordNavigation'
 import AppIcon from '../components/shared/AppIcon.vue'
 import EmptyIllustration from '../components/shared/EmptyIllustration.vue'
 import OptionSelect from '../components/shared/OptionSelect.vue'
@@ -256,6 +258,15 @@ function changeView(next: AgyView) {
 }
 
 function clearFilters() { searching.value = ''; filter.value = 'all'; filterTag.value = '' }
+
+const focusAccount = useRecordFocus(visible)
+onOpenRecord('antigravity', (id, session) => {
+  if (session) return openUsageSession(id)
+  changeView('accounts')
+  clearFilters()
+  previewId.value = id
+  focusAccount(id)
+})
 
 function closeSort(restoreFocus = false) {
   if (restoreFocus) sortAnchor.value?.focus()
@@ -528,18 +539,9 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
           :aria-pressed="view === section.id" type="button" @click="changeView(section.id)">{{ section.label }}</button>
       </nav>
       <div class="cx-band-controls bar-r">
-        <div v-if="view === 'accounts'" class="search-box acc-search-box">
-          <span class="search-icon"><AppIcon name="search" :size="15" /></span>
-          <input v-model="searching" type="text" placeholder="搜索邮箱、名称、标签…" aria-label="搜索 AGY 账号" />
-          <button v-if="searching" class="search-clear" type="button" aria-label="清除账号搜索" @click="searching = ''"><AppIcon name="x" :size="13" /></button>
-        </div>
-        <div v-if="view === 'sessions'" class="search-box acc-search-box agy-session-search">
-          <span class="search-icon"><AppIcon name="search" :size="15" /></span>
-          <input v-model="sessionQuery" type="text" :placeholder="searchBody ? '搜索会话正文…' : '搜索会话标题…'"
-            :aria-label="searchBody ? '搜索会话正文' : '搜索会话标题'" />
-          <button v-if="sessionQuery" class="search-clear" type="button" aria-label="清除会话搜索" @click="sessionQuery = ''"><AppIcon name="x" :size="13" /></button>
-          <button class="agy-search-mode chip" type="button" :aria-pressed="searchBody" aria-label="按正文搜索" @click="searchBody = !searchBody">{{ searchBody ? '正文' : '标题' }}</button>
-        </div>
+        <AppliedFilter v-if="view === 'accounts'" module="antigravity" mode="account" v-model="searching" />
+        <AppliedFilter v-if="view === 'sessions'" module="antigravity" v-model="sessionQuery"
+          :mode="searchBody ? 'content' : 'title'" @mode="searchBody = $event === 'content'" />
         <div class="page-actions">
           <template v-if="view === 'accounts'">
             <button class="btn-secondary bar-btn cx-compact-action" :disabled="!visible.length && !multi" type="button"
@@ -687,7 +689,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
         </div>
         <div v-else class="rcard-list cx-account-list" aria-label="AGY 账号列表">
           <div class="cx-account-head" aria-hidden="true"><span>账号</span><span>登录方式</span><span>5H 额度</span><span>7D 额度</span><span>操作</span></div>
-          <article v-for="row in visible" :key="row.id" class="acc-row"
+          <article v-for="row in visible" :key="row.id" class="acc-row" :data-record-id="row.id" tabindex="-1"
             :class="{ picked: picked.includes(row.id), 'is-current': row.id === current?.id, 'is-previewed': row.id === preview?.id }" @click="onRowClick(row)">
             <div class="acc-main">
               <div class="acc-row-mark">

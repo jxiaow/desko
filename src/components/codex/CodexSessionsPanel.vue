@@ -115,6 +115,11 @@ onMounted(async () => {
   locationReady = true
   void locateRequestedSession()
 })
+watch(() => props.locateSessionId, id => {
+  if (!id) return
+  locationHandled = false
+  void locateRequestedSession()
+}, { flush: 'post' })
 watch([sessionsBusy, sessions, sessionsError], () => { void locateRequestedSession() }, { flush: 'post' })
 usePageAutoRefresh(() => loadSessions({ background: true }), () => sessionsBusy.value || sessionTokensPending.value.size > 0 || !!busyId.value || debounce !== null)
 

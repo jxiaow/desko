@@ -90,7 +90,7 @@ function focusSearch() {
 }
 function onKey(event: KeyboardEvent) {
   if (event.isComposing || event.defaultPrevented || event.altKey) return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'f') {
     event.preventDefault()
     focusSearch()
   }

@@ -18,6 +18,7 @@ import NoteExportController from './NoteExportController.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
 import NoteReminderDialog, { type ReminderRow } from './NoteReminderDialog.vue'
 import EmptyIllustration from '../shared/EmptyIllustration.vue'
+import AppliedFilter from '../shared/AppliedFilter.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import { formatAbsTime, htmlToLinkText, htmlToText } from '../../utils/format'
@@ -70,13 +71,12 @@ const pageEl = ref<HTMLElement | null>(null)
 const streamEl = ref<HTMLElement | null>(null)
 const railEl = ref<HTMLElement | null>(null)
 const railToggleEl = ref<HTMLButtonElement | null>(null)
-const searchEl = ref<HTMLInputElement | null>(null)
 const stageFullEl = ref<HTMLButtonElement | null>(null)
 const moreTagsOpen = ref(false)
 const tagTrigger = ref<HTMLButtonElement | null>(null)
 const moreTagsAnchor = ref<HTMLElement | null>(null)
 const tagQuery = ref('')
-const kbdHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K'
+
 const composerRef = ref<InstanceType<typeof NoteComposer> | null>(null)
 const fsRef = ref<InstanceType<typeof NoteFullscreen> | null>(null)
 const cardRefs = ref<InstanceType<typeof NoteCard>[]>([])
@@ -480,7 +480,7 @@ async function closeCanvas(returnToList = false) {
   canvasMode.value = 'view'
   canvasTarget.value = null
   await nextTick()
-  const focusTarget = canvasReturnFocus?.getClientRects().length ? canvasReturnFocus : searchEl.value
+  const focusTarget = canvasReturnFocus?.getClientRects().length ? canvasReturnFocus : tagTrigger.value
   focusTarget?.focus({ preventScroll: true })
   canvasReturnFocus = null
 }
@@ -500,10 +500,13 @@ onOpenRecord('notes', async id => {
   if (fsTarget.value) await closeFullscreen()
   if (fsTarget.value || !pageActive.value) return
   const note = findNote(id)
-  if (!note || note.encrypted || note.archived) return
+  if (!note) return
   await selectNoteView(note)
   if (!pageActive.value || (canvasTarget.value !== id && fsTarget.value !== id)) return
-  if (!filteredNotes.value.some(item => item.id === id)) clearFilters()
+  if (!filteredNotes.value.some(item => item.id === id)) {
+    clearFilters()
+    if (note.archived) noteView.value = 'archived'
+  }
   await nextTick()
   const card = cardRefs.value.find(card => card.noteId === id)?.$el
   if (card instanceof HTMLElement && card.isConnected) {
@@ -766,12 +769,6 @@ const onKeyDown = (e: KeyboardEvent) => {
     toggleMoreTags(trigger)
     return
   }
-  if (modifier && e.key.toLowerCase() === 'k') {
-    if (fsTarget.value || !searchEl.value) return
-    e.preventDefault()
-    searchEl.value.focus()
-    return
-  }
   if (e.key !== 'Escape' || fsTarget.value) return
   if (editingId.value) closeCard()
   else if (isBatchMode.value) exitNoteBatch()
@@ -889,15 +886,7 @@ watchEffect(() => {
                 </template>
               </template>
               <template v-else>
-                <label class="search-box notes-search" :title="`搜索笔记 (${kbdHint})`">
-                  <AppIcon name="search" :size="13" />
-                  <input ref="searchEl" v-model="noteSearchKeyword" type="text" aria-label="搜索笔记"
-                    placeholder="搜索笔记" />
-                  <kbd v-if="!noteSearchKeyword" class="search-kbd" aria-hidden="true">{{ kbdHint }}</kbd>
-                  <button v-if="noteSearchKeyword" class="search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="noteSearchKeyword = ''">
-                    <AppIcon name="x" :size="12" />
-                  </button>
-                </label>
+                <AppliedFilter module="notes" v-model="noteSearchKeyword" />
                 <button v-if="remindersEnabled" class="bar-btn" type="button" @click="showReminderList">
                   <AppIcon name="bell" :size="14" />提醒
                   <span v-if="activeReminders.length" class="note-reminder-counter" :data-state="overdueReminderCount ? 'due' : 'scheduled'">
@@ -948,28 +937,7 @@ watchEffect(() => {
                 </template>
               </div>
             </div>
-            <div class="search-box">
-              <span class="search-icon"><AppIcon name="search" :size="13" /></span>
-              <input
-                ref="searchEl"
-                v-model="noteSearchKeyword"
-                type="text"
-                :placeholder="isArchivedView ? '搜索归档小记…' : '搜索小记…'"
-                :aria-label="isArchivedView ? '搜索归档小记' : '搜索小记'"
-              />
-              <kbd v-if="!noteSearchKeyword" class="search-kbd">{{ kbdHint }}</kbd>
-              <button
-                v-if="noteSearchKeyword"
-                class="search-clear"
-                type="button"
-                title="清空搜索"
-                aria-label="清空搜索"
-                @click="noteSearchKeyword = ''"
-              >
-                <AppIcon name="x" :size="12" />
-              </button>
-            </div>
-
+            <AppliedFilter module="notes" v-model="noteSearchKeyword" />
             <div class="page-actions">
               <button
                 v-if="filteredNotes.length || isBatchMode"
@@ -1084,10 +1052,10 @@ watchEffect(() => {
           <template v-else>
             <template v-for="group in noteGroups" :key="group.label">
               <div v-if="group.notes.length" class="slip-section">
-                <div v-if="workspaceLayout || group.pinned" class="slip-label" :class="{ 'note-list-grp': workspaceLayout }">
-                  <AppIcon v-if="!workspaceLayout" name="pin" :size="12" />
+                <div v-if="!workspaceLayout && group.pinned" class="slip-label">
+                  <AppIcon name="pin" :size="12" />
                   <span>{{ group.label }}</span>
-                  <span v-if="!workspaceLayout" class="slip-label-count">{{ group.notes.length }}</span>
+                  <span class="slip-label-count">{{ group.notes.length }}</span>
                 </div>
                 <div class="slip-stream">
                   <NoteCard
@@ -1177,9 +1145,6 @@ watchEffect(() => {
         <div class="canvas-actions">
           <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
             <AppIcon name="plus" :size="15" />新建笔记
-          </button>
-          <button v-if="notes.length && searchEl" class="btn-secondary" type="button" @click="searchEl.focus(); searchEl.select()">
-            <AppIcon name="search" :size="15" />搜索笔记
           </button>
         </div>
       </div>
@@ -1384,14 +1349,8 @@ watchEffect(() => {
 .notes-first-use .module-empty-state { flex: 1 0 auto; }
 .notes-split .stream { min-height: 0; overflow-anchor: none; isolation: isolate; }
 :global(.codex-layout .workspace-main .notes-split .stream-inner) { padding: 0 0 16px; }
-.notes-split .slip-stream { gap: var(--list-gap); padding-inline: var(--list-inset); }
-.notes-split .slip-section { margin-top: 0; gap: 0; }
-.notes-split .slip-section .slip-stream { margin: 0; }
-.notes-split .slip-label { height: auto; min-height: 30px; margin: 0; padding: 10px 18px 6px; color: var(--text-3); font-size: var(--text-xs); font-weight: 600; letter-spacing: .04em; }
-.notes-split .slip-stream :deep(.memo) { min-height: 46px; padding: 7px 16px; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; box-shadow: none; background: transparent; }
-.notes-split .slip-stream :deep(.memo:hover) { transform: none; }
-.notes-split .slip-stream :deep(.memo.note-current) { background: var(--selected-bg); }
-.notes-split .slip-stream :deep(.memo:hover:not(.note-current)) { background: var(--hover); }
+.notes-split .slip-stream { gap: 0; margin: 0; padding: 0; }
+.notes-split .slip-section { margin: 0; }
 .note-list-filters {
   display: flex; flex: 0 0 var(--list-filter-height); align-items: center; gap: 6px; box-sizing: border-box;
   padding: 0 12px; background: var(--stage-bg); border-bottom: 1px solid var(--border);
@@ -1734,14 +1693,16 @@ watchEffect(() => {
 .notes-page.notes-split:has(.note-archive-banner) { grid-template-rows: auto minmax(0, 1fr); }
 .notes-split .split-l { background: var(--stage-bg); }
 .notes-split .stream { scrollbar-gutter: auto; }
-.notes-split .slip-stream { padding-bottom: 0; }
 .notes-split .slip-stream :deep(.memo.note-list-row) {
-  padding: var(--list-row-padding) 12px; border-radius: var(--list-radius); border: 1px solid transparent;
-  scroll-margin-block: 6px;
+  display: block; min-height: 48px; padding: max(7px, calc(var(--list-row-padding) - 4px)) 14px;
+  border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0;
+  box-shadow: none; background: transparent; scroll-margin-block: 4px;
 }
-.notes-split .slip-stream :deep(.memo.note-current) { border-color: color-mix(in srgb, var(--accent) 22%, transparent); }
 .notes-split .slip-stream :deep(.memo.note-list-row.batchable) { padding-inline-start: 36px; }
-.notes-split .slip-stream :deep(.memo.note-list-row.is-sel) { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+.notes-split .slip-stream :deep(.memo.note-list-row:is(.note-current,.is-sel)) {
+  background: var(--selected-bg); box-shadow: inset 3px 0 var(--accent);
+}
+.notes-split .slip-stream :deep(.memo.note-list-row:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .notes-split .slip-stream :deep(.memo.note-list-row:hover:not(.note-current):not(.is-sel)) { background: var(--hover-bg); }
 .note-list-filters .btn-secondary {
   display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: var(--radius-sm);
@@ -1769,16 +1730,6 @@ watchEffect(() => {
 .notes-segments button.active { color: var(--text-1); background: var(--surface-2); font-weight: var(--weight-semibold); box-shadow: var(--rim); }
 .notes-segments button span { font-variant-numeric: tabular-nums; }
 .notes-stage-actions { gap: 8px; margin-inline-start: auto; }
-:global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) {
-  flex: 1 1 184px; width: 184px; min-width: 142px; height: var(--workspace-button-height, 28px); margin: 0; gap: 5px;
-  padding-inline: 8px; background: var(--input-bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
-}
-:global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search:focus-within) {
-  border-color: var(--accent); box-shadow: var(--focus-ring);
-}
-.notes-search > svg { flex: none; color: var(--text-3); }
-.notes-search input { flex: 1; min-width: 0; }
-@media (max-width: 1000px) { .notes-search .search-kbd { display: none; } }
 .notes-stage-actions .bar-btn, .notes-stage-actions .note-stage-primary, .notes-split .note-create {
   display: inline-flex; align-items: center; gap: 5px; min-height: var(--workspace-button-height, 28px); height: var(--workspace-button-height, 28px);
   padding: 0 10px; border-radius: var(--radius-sm); white-space: nowrap; font-size: var(--text-xs); flex: none;
@@ -1876,11 +1827,11 @@ watchEffect(() => {
   :global(#workspace-page-toolbar > .page-bar.notes-stage-tools) { display: contents; }
   .notes-segments { justify-self: end; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .notes-stage-actions { grid-column: 1 / -1; width: 100%; gap: 6px; flex-wrap: wrap; }
-  :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) { flex: 1 1 96px; min-width: 0; height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
+
   .notes-stage-actions .bar-btn, .notes-split .note-create { height: var(--workspace-button-height, 40px); min-height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
   .notes-page.notes-split { flex-direction: column; }
   .notes-split.notes-has-detail .note-archive-banner { display: none; }
-  .notes-split .slip-stream :deep(.memo.note-list-row) { padding-block: max(11px, var(--list-row-padding)); }
+  .notes-split .slip-stream :deep(.memo.note-list-row) { padding-block: max(9px, calc(var(--list-row-padding) - 2px)); }
   .notes-locked-view .notes-lock-head {
     grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) minmax(72px, 1fr);
     min-height: 48px; padding: 0 14px; border-bottom: 1px solid var(--border);

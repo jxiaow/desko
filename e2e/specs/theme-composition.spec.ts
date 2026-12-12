@@ -68,8 +68,10 @@ for (const theme of THEMES) {
       notes: [{ title: '示例', content_html: '<p>内容</p>' }],
     }, '/notes')
     await page.addStyleTag({ content: '* { transition: none !important; animation: none !important; }' })
-    const noteTime = await textContrast(page.locator('.memo-foot .memo-time').first())
-    const placeholder = await textContrast(page.locator('.search-box input').first(), '::placeholder')
+    const noteTime = await textContrast(page.locator('.note-row-title time').first())
+    await page.keyboard.press('Control+k')
+    const placeholder = await textContrast(page.locator('.quick-nav input'), '::placeholder')
+    await page.keyboard.press('Escape')
     expect(noteTime, '小记时间').toBeGreaterThanOrEqual(4.5)
     expect(placeholder, '搜索占位文字').toBeGreaterThanOrEqual(4.5)
 
@@ -151,9 +153,8 @@ for (const theme of THEMES) {
 }
 
 for (const width of [800, 1920]) {
-  test(`${width}px 的墨色 Codex 页面：工作区齐边，搜索可见且没有横向溢出`, async ({ page }) => {
+  test(`${width}px 的墨色 Codex 页面：工作区齐边，移除页内搜索且没有横向溢出`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 })
-    // Codex 的搜索框在账号数 >1 时才出现（单账号没有可筛的东西）
     await bootUnlocked(page, { settings: { theme: 'ink', codex_enabled: 'true', background_atmosphere: 'true' }, codex: { accounts: [{ email: 'layout@example.com' }, { email: 'second@example.com' }] } }, '/codex')
     const main = page.locator('.workspace-main')
     expect(await main.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(false)
@@ -161,10 +162,10 @@ for (const width of [800, 1920]) {
     const rail = await page.locator('.sidebar').boundingBox()
     expect(Math.round(surface!.x - (rail!.x + rail!.width))).toBe(0)
     expect(Math.round(width - surface!.x - surface!.width)).toBe(0)
-    await expect(page.locator('.search-box')).toBeInViewport()
+    await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
     await expect(page.locator('.acc-row').first()).toBeInViewport()
     await expect(page.locator('.acc-row').last()).toBeInViewport()
     await expect(page.locator('.workspace-main')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-    await expect(page.locator('.workspace-surface')).toHaveCSS('background-color', 'rgb(18, 20, 26)')
+    await expect(page.locator('.workspace-surface')).toHaveCSS('background-color', 'rgb(24, 24, 27)')
   })
 }

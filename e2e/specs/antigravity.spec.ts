@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { expect, test } from '@playwright/test'
 import { bootUnlocked, e2e } from '../helpers'
 
@@ -21,7 +22,7 @@ test('Antigravity matches the Codex account layout and switches only the selecte
         const { x, y, width, height } = button.getBoundingClientRect()
         return { x, y, width, height }
       }),
-      searchWidth: rect('#workspace-page-toolbar .acc-search-box').width,
+      searchCount: document.querySelectorAll('#workspace-page-toolbar input').length,
       hero: { left: rect('.hero-deck').left, top: rect('.hero-deck').top, padding: style('.hero-deck').padding, radius: style('.hero-deck').borderRadius, background: style('.hero-deck').backgroundColor },
       columns: style('.cx-account-head').gridTemplateColumns,
       rowHeight: rect('.cx-account-list .acc-row').height,
@@ -250,6 +251,7 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   await expect(casey.getByText('日常使用')).toBeVisible()
 
   await casey.getByRole('button', { name: 'casey@example.com', exact: true }).click()
+  await expect(active.locator('.cx-hero-quota .q-reset-at').first()).toContainText(/\d{2}:\d{2} 重置/)
   await active.getByRole('button', { name: '模型组配额' }).click()
   await expect(active.getByRole('heading', { name: 'Gemini Models' })).toBeVisible()
   const expanded = active.locator('#agy-quota-details')
@@ -266,6 +268,7 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   }
   await page.setViewportSize({ width: 1040, height: 670 })
   await capture('antigravity-quota-details')
+  await expect(active.locator('.cx-hero-quota .q-reset-at').first()).toContainText(/\d{2}:\d{2} 重置/)
   await active.getByRole('button', { name: '模型组配额' }).click()
 
   for (const width of [1440, 768, 390]) {
@@ -312,7 +315,8 @@ test('Antigravity matches the Codex account layout and switches only the selecte
     { id: 'Ubuntu', target: 'Ubuntu' }, { id: 'imported', target: 'windows' },
   ])
   await page.evaluate(() => { (window as any).__agyCaptureImportedQuota = false })
-  await page.getByRole('textbox', { name: '搜索 AGY 账号' }).fill('example.com')
+  await expect(add).toHaveCount(0)
+  await filterList(page, 'example.com')
   await page.getByRole('button', { name: '选择', exact: true }).click()
   await page.getByRole('button', { name: '全选筛选结果' }).click()
   await expect(page.getByText('已选 3 条')).toBeVisible()
@@ -368,12 +372,11 @@ test('Antigravity matches the Codex account layout and switches only the selecte
   await sessionSource.click()
   await page.getByRole('menuitemradio', { name: '全部环境', exact: true }).click()
   await expect(sessionProject).toHaveText('全部目录')
-  await page.getByRole('button', { name: '按正文搜索' }).click()
-  await page.getByRole('textbox', { name: '搜索会话正文' }).fill('Searchable request')
+  await filterList(page, 'Searchable request', '会话正文')
   await expect(page.getByRole('button', { name: /Windows history/ })).toHaveCount(0)
   await page.getByRole('button', { name: /WSL history/ }).click()
   await expect(page.getByRole('region', { name: '会话详情' })).toContainText('Searchable request')
-  await page.getByRole('textbox', { name: '搜索会话正文' }).clear()
+  await filterList(page, '')
   await expect(windowsSession).toBeVisible()
   await page.mouse.move(5, 5)
   await capture('antigravity-session-list')

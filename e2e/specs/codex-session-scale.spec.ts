@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { bootUnlocked } from '../helpers'
 
@@ -26,7 +27,7 @@ test('会话列表分批渲染，统计和搜索仍覆盖全部会话', async ({
   await page.getByRole('button', { name: '加载更多会话' }).scrollIntoViewIfNeeded()
   await expect(page.locator('.sess-row')).toHaveCount(160)
 
-  await page.getByRole('textbox', { name: '搜索会话标题' }).fill('Session 0000')
+  await filterList(page, 'Session 0000')
   await expect(page.locator('.sess-row')).toHaveCount(1)
   await expect(page.locator('.sess-title')).toHaveText('Session 0000')
 })

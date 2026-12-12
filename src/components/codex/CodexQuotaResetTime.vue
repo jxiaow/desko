@@ -22,6 +22,13 @@ const absolute = computed(() => {
 })
 const shortTime = computed(() => {
   if (!date.value) return ''
+  if (props.inline && props.unit) {
+    const today = new Date(props.now)
+    const sameDay = date.value.toDateString() === today.toDateString()
+    const time = sameDay ? absolute.value.slice(-5)
+      : date.value.getFullYear() === today.getFullYear() ? absolute.value.slice(5) : absolute.value
+    return time + ' 重置'
+  }
   if (props.unit === 'clock') return `${absolute.value.slice(-5)} 重置`
   if (props.unit === 'date') return `${absolute.value.slice(5, 10)} 重置`
   return absolute.value.slice(5)

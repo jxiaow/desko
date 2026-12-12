@@ -30,20 +30,6 @@ async function expectToolbarFits(page: Page) {
   })).toEqual([])
 }
 
-async function settledWidth(page: Page, selector: string) {
-  // 等几何落定再取值：连续两帧同宽才算稳。
-  return page.locator(selector).evaluate(async (el) => {
-    let prev = -1
-    for (let i = 0; i < 60; i++) {
-      const width = el.getBoundingClientRect().width
-      if (width === prev) return width
-      prev = width
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-    }
-    return prev
-  })
-}
-
 for (const theme of ['paper', 'ink']) {
   test(`${theme} 最小窗口同时显示 Web 与云同步时，标题栏不重叠且操作可用`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 })
@@ -75,8 +61,8 @@ for (const theme of ['paper', 'ink']) {
     })
     await expect(page.locator('.backup-badge')).toBeVisible()
     await expect(page.locator('.web-running')).toBeVisible()
-    await page.getByRole('button', { name: '快速前往' }).click()
-    await expect(page.getByRole('dialog', { name: '快速前往' })).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: '全局搜索' }).click()
+    await expect(page.getByRole('dialog', { name: '全局搜索' })).toBeInViewport({ ratio: 1 })
     await page.keyboard.press('Escape')
 
     for (const [route, label] of [['notes', '笔记'], ['entries', '网址收藏'], ['files', '文件快捷'], ['mfa', '验证码'], ['codex', 'Codex'], ['fileshare', '局域网传输'], ['tunnel', '内网穿透']]) {
@@ -91,9 +77,7 @@ for (const theme of ['paper', 'ink']) {
       }
       await expectToolbarFits(page)
       if (route === 'notes' || route === 'entries') {
-        // 最小窗口这一排要同时装视图页签、搜索和徽标带来的动作钮：搜索框先收到 200px，
-        // 「Ctrl K」字样随之让位（加速键照用），视图页签仍要整排可见。
-        await expect(page.locator('#workspace-page-toolbar .search-kbd')).toBeHidden()
+        await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
         if (route === 'notes') await expect(page.getByRole('navigation', { name: '笔记视图' })).toBeVisible()
         else await expect(page.getByRole('button', { name: '收藏分类', exact: true })).toBeVisible()
         await expectToolbarFits(page)
@@ -119,8 +103,8 @@ for (const theme of ['paper', 'ink']) {
           await views.getByRole('button', { name: view, exact: true }).click()
           await expect(views.getByRole('button', { name: view, exact: true })).toHaveAttribute('aria-pressed', 'true')
           await expectToolbarFits(page)
-          await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(view === '账号' || view === '会话' ? 1 : 0)
-          await expect(page.locator('#workspace-page-toolbar .session-search-mode')).toHaveCount(view === '会话' ? 1 : 0)
+          await expect(page.locator('#workspace-page-toolbar .search-box')).toHaveCount(0)
+          await expect(page.locator('#workspace-page-toolbar .session-search-mode')).toHaveCount(0)
           await expect(page.locator('#workspace-page-toolbar .usage-ranges')).toHaveCount(0)
           const ranges = page.locator('.usg-view .usage-ranges')
           if (view === '用量') await expect(ranges).toBeVisible()
@@ -137,12 +121,7 @@ for (const theme of ['paper', 'ink']) {
     for (const width of [1040, 1280, 800]) {
       await page.setViewportSize({ width, height: 600 })
       await expectToolbarFits(page)
-      if (width >= 1040) {
-        await expect(page.locator('#workspace-page-toolbar .search-kbd')).toBeVisible()
-        const searchWidth = await settledWidth(page, '.files-stage-bar .search-wrap')
-        expect(searchWidth).toBeGreaterThan(138)
-        expect(searchWidth).toBeLessThan(240)
-      }
+      await expect(page.locator('.files-stage-bar .search-wrap')).toHaveCount(0)
     }
     const dragCount = await e2e.count(page, 'window:startDragging')
     await page.locator('.titlebar-drag').click()

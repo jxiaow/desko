@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { bootUnlocked, openNoteDraft, tipButton } from '../helpers'
@@ -447,8 +448,7 @@ test('Web 七个模块：Codex 账号切换、会话搜索、文件查看、用�
   await page.locator('.codex-account-confirm').getByRole('button', { name: '切换', exact: true }).click()
   await expect(backup.locator('.badge', { hasText: '当前' })).toBeVisible()
   await page.getByRole('button', { name: '会话', exact: true }).click()
-  await page.locator('.session-search-box .session-search-mode').click()
-  await page.getByRole('textbox', { name: '搜索会话正文', exact: true }).fill('检索正文')
+  await filterList(page, '检索正文', '会话正文')
   await expect(page.locator('.sess-row')).toHaveCount(1)
   await page.locator('.sess-row').click()
   await page.getByRole('button', { name: '查看会话文件', exact: true }).click()

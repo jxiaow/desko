@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { bootUnlocked, e2e } from '../helpers'
 import { webApp } from '../web-helpers'
@@ -52,19 +53,15 @@ for (const theme of ['paper', 'ink']) {
     await directions.getByRole('button', { name: '收到', exact: true }).click()
     await expect(page.locator('.msg')).toHaveCount(2)
     await expect(page.locator('.msg[data-dir="me"]')).toHaveCount(0)
-    const search = toolbar.getByRole('button', { name: '搜索传输记录' })
-    await search.click()
-    const query = page.getByRole('searchbox', { name: '按文件名或文字内容搜索' })
-    await expect(query).toBeFocused()
-    await query.fill('.JPG')
+    await filterList(page, '.JPG')
     await expect(page.locator('.msg')).toHaveCount(1)
     await directions.getByRole('button', { name: '发出', exact: true }).click()
     await expect(page.getByText('没有匹配的记录')).toBeVisible()
     await directions.getByRole('button', { name: '全部', exact: true }).click()
-    await query.fill('wifi')
+    await filterList(page, 'wifi')
     await expect(page.locator('.msg[data-kind="text"]')).toHaveCount(1)
-    await query.press('Escape')
-    await expect(search).toBeFocused()
+    await filterList(page, '')
+    await expect(page.locator('.applied-filter')).toHaveCount(0)
     await expect(page.locator('.msg')).toHaveCount(4)
   })
 }

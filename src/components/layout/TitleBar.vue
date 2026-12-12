@@ -22,7 +22,7 @@ const emit = defineEmits<{
   navigate: []
 }>()
 
-const navigatorHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘/' : 'Ctrl+/'
+const navigatorHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K'
 const webRuntime = isWebRuntime()
 const appWindow = webRuntime ? null : getCurrentWindow()
 const isMaximized = ref(false)
@@ -150,6 +150,10 @@ onUnmounted(() => {
 
     <div v-if="!isLocked" class="titlebar-brandcell">
       <button ref="appMenuAnchor" class="titlebar-app" type="button" aria-label="Desko 菜单" title="Desko" aria-haspopup="menu" :aria-expanded="appMenuOpen" @click="appMenuOpen = !appMenuOpen" @dblclick.stop><span class="brand-mark" aria-hidden="true"><BrandLogo /></span><span class="titlebar-wordmark">Desko</span></button>
+      <button type="button" class="quick-trigger" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K"
+        aria-haspopup="dialog" :title="'全局搜索 (' + navigatorHint + ')'" @click="emit('navigate')" @dblclick.stop>
+        <AppIcon name="search" :size="16" />
+      </button>
       <PopoverMenu v-if="appMenuOpen" :anchor="appMenuAnchor" align="start" :width="176" @close="appMenuOpen = false">
         <div class="app-menu-title">Desko</div>
         <template v-if="webRuntime">
@@ -176,10 +180,6 @@ onUnmounted(() => {
         @click="toggleSidebar"
       >
         <AppIcon :name="sidebarCollapsed ? 'sidebarClosed' : 'sidebarOpen'" :size="16" />
-      </button>
-      <button v-if="!isLocked" type="button" class="quick-trigger" aria-label="快速前往"
-        aria-keyshortcuts="Control+/ Meta+/" aria-haspopup="dialog" :title="'快速前往 (' + navigatorHint + ')'" @click="emit('navigate')">
-        <AppIcon name="search" :size="14" /><span>快速前往</span><kbd>{{ navigatorHint }}</kbd>
       </button>
       <button
         v-if="!isLocked && webRuntime"
@@ -410,18 +410,9 @@ onUnmounted(() => {
 }
 
 .quick-trigger {
-  pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px;
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--chip-bg);
-  color: var(--text-secondary); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap;
-}
-.quick-trigger kbd {
-  color: var(--text-muted);
-  font: 11px/16px var(--font-ui);
-  margin-inline-start: auto;
-  padding-inline: 5px;
-  background: var(--stage-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  pointer-events: auto; display: grid; place-items: center; width: 30px; height: 30px; flex: none;
+  margin-left: 2px; padding: 0; border: none; border-radius: 6px; background: transparent;
+  color: var(--text-secondary); cursor: pointer;
 }
 @media (min-width: 900px) {
   .app-root:not(.sidebar-hidden, .sidebar-collapsed) .titlebar-outer .titlebar-brandcell {
@@ -430,14 +421,10 @@ onUnmounted(() => {
   .app-root.web-runtime:not(.sidebar-hidden, .sidebar-collapsed) .titlebar-outer .titlebar-brandcell {
     width: calc(var(--sidebar-rail-w) - 4px);
   }
-  .quick-trigger { width: clamp(210px, 23vw, 320px); height: 28px; border-radius: 8px; background: var(--surface); }
 }
 
 .quick-trigger:hover { background: var(--hover-chrome); color: var(--text); }
 .quick-trigger:focus-visible { outline: 2px solid var(--accent); }
-@media (max-width: 899px) {
-  .quick-trigger kbd, .quick-trigger span { display: none; }
-}
 .web-modules-toggle { display: none; }
 
 @media (max-width: 899px) {

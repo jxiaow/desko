@@ -11,6 +11,7 @@ import { useFileShortcutsStore } from './stores/fileShortcuts'
 import { useNotesStore } from './stores/notes'
 import { useAutoLock, type LockRequest } from './composables/useAutoLock'
 import { useClipboard } from './composables/useClipboard'
+import { provideListFilter } from './composables/useListFilter'
 import { provideRecordNavigation } from './composables/useRecordNavigation'
 import type { RecordModule } from './components/layout/workspaceSearch'
 import { useWorkspaceDirectory } from './composables/useWorkspaceDirectory'
@@ -98,7 +99,13 @@ const onOpenSettingsTab = (e: Event) => {
 let lockInFlight: Promise<void> | null = null
 let lockGeneration = 0
 const recordHandlers = provideRecordNavigation()
-async function openRecord(module: RecordModule, id: string) {
+const listFilter = provideListFilter()
+const searchCurrent = ref(false)
+function openSearch(current = false) {
+  searchCurrent.value = current
+  showNavigator.value = true
+}
+async function openRecord(module: RecordModule, id: string, session?: boolean) {
   if (lockInFlight) return
   const generation = lockGeneration
   try {
@@ -106,7 +113,7 @@ async function openRecord(module: RecordModule, id: string) {
     await nextTick()
     if (generation !== lockGeneration || appState.value !== 'unlocked' || router.currentRoute.value.name !== module
       || !enabledModules.value.some(item => item.id === module)) return
-    await recordHandlers.get(module)?.(id)
+    await recordHandlers.get(module)?.(id, session)
   } catch {
     if (generation === lockGeneration) toastStore.showToast('无法定位该项目，请稍后重试', 'error')
   }
@@ -270,10 +277,11 @@ function onGlobalKey(e: KeyboardEvent) {
   }
 
   if (appState.value !== 'unlocked' || isPageShortcutBlocked(e)) return
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === '/' || e.code === 'Slash')) {
+  const current = e.key.toLowerCase() === 'f' && !!listFilter.value
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || current)) {
     if (showSettings.value || showWebModules.value || document.querySelector('[aria-modal="true"], dialog[open]')) return
     e.preventDefault()
-    if (!e.repeat) showNavigator.value = true
+    if (!e.repeat) openSearch(current)
     return
   }
 
@@ -307,8 +315,8 @@ function onGlobalKey(e: KeyboardEvent) {
     <UnlockPage v-else-if="appState === 'locked' || appState === 'idle-locked'" @unlock-complete="bootModules" />
 
     <template v-else>
-      <TitleBar @navigate="showNavigator = true" :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
-      <QuickNavigator v-if="showNavigator" @record="openRecord" @close="showNavigator = false" @settings="openSettings" @reminders="openRemindersFromHud" />
+      <TitleBar @navigate="openSearch()" :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
+      <QuickNavigator v-if="showNavigator" :filter="listFilter" :current="searchCurrent" @record="openRecord" @close="showNavigator = false" @settings="openSettings" @reminders="openRemindersFromHud" />
       <div class="app-layout win-body">
         <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" :compact="sidebarIsCompact" @open-settings="openSettings('appearance')" @lock="doLock" />
         <CodexWorkspace :directory-visible="directoryVisible" :directory-compact="directoryCompact" :directory-pinned="directoryPinned" @close-directory="closeDirectory" @toggle-directory="toggleDirectory" @toggle-directory-pin="toggleDirectoryPin"><ModuleRouterView /></CodexWorkspace>
@@ -319,7 +327,7 @@ function onGlobalKey(e: KeyboardEvent) {
     <WebModuleDrawer
       v-if="showWebModules && appState === 'unlocked' && isWebRuntime()"
       @close="showWebModules = false"
-      @navigate="showWebModules = false; showNavigator = true"
+      @navigate="showWebModules = false; openSearch()"
       @open-settings="showWebModules = false; openSettings('appearance')"
       @lock="doLock"
     />

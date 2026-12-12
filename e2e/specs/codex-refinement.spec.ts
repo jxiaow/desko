@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { bootUnlocked, e2e } from '../helpers'
 
@@ -67,7 +68,7 @@ for (const width of [390, 800, 1040]) {
 test('目录与关键词共同筛选，空结果仍可切回全部目录', async ({ page }) => {
   await boot(page)
   await chooseDirectory(page, 'Other — C:/Work/Other')
-  await page.getByRole('textbox', { name: '搜索会话标题', exact: true }).fill('调整')
+  await filterList(page, '调整')
   await expect(page.getByText('当前目录没有匹配的会话', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '查看全部目录', exact: true }).click()
   await expect(page.locator('.sess-row')).toHaveCount(1)

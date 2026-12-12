@@ -56,8 +56,8 @@ for (const [width, height] of [[1040, 670], [800, 600], [390, 844]]) {
       await expect(nav.getByRole('button')).toHaveText(['账号', '会话', '用量', '回收站'])
 
       for (const [tab, actions, search, visible] of [
-        ['账号', ['选择', '刷新配额', '添加账号'], 1, '.hero-deck'],
-        ['会话', ['刷新'], 1, '.sess-list'],
+        ['账号', ['选择', '刷新配额', '添加账号'], 0, '.hero-deck'],
+        ['会话', ['刷新'], 0, '.sess-list'],
         ['用量', ['重新统计', '分享图片'], 0, '.usg-overview'],
         ['回收站', ['刷新'], 0, '.thr-view'],
       ] as const) {

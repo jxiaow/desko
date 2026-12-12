@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, openSettings, visiblePane, waitForToastGone } from '../helpers'
 
@@ -659,10 +660,10 @@ test.describe('Codex 会话档', () => {
 
   test('搜索结果直接可见，清空恢复全部会话', async ({ page }) => {
     await gotoSessions(page)
-    await page.getByRole('textbox', { name: '搜索会话标题', exact: true }).fill('图标')
+    await filterList(page, '图标')
     await expect(page.locator('.sess-row')).toHaveCount(1)
     await expect(page.locator('.sess-row[data-sid="sess-k1l2m3n4o5"]')).toBeVisible()
-    await page.locator('.search-clear').click()
+    await filterList(page, '')
     await expect(page.locator('.sess-row')).toHaveCount(4)
   })
 
@@ -699,7 +700,7 @@ test.describe('Codex 会话档', () => {
     await expect(environment).toHaveText('WSL · Ubuntu')
     await expect(directory).toContainText('wsl-tools')
 
-    await page.getByRole('textbox', { name: '搜索会话标题', exact: true }).fill('图标')
+    await filterList(page, '图标')
     await expect(page.locator('.sess-row')).toHaveCount(0)
     await environment.click()
     await expect(page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', checked: true })).toBeVisible()
@@ -743,7 +744,7 @@ test.describe('Codex 会话档', () => {
     await gotoSessions(page)
     await expect(page.locator('.sess-row')).toHaveCount(4)
 
-    await page.getByRole('textbox', { name: '搜索会话标题', exact: true }).fill('  查配额  ')
+    await filterList(page, '  查配额  ')
     await expect(page.locator('.sess-row')).toHaveCount(1)
     await expect(page.locator('.sess-row', { hasText: 'demo-notes' })).toBeVisible()
     expect(await e2e.count(page, LIST_CMD)).toBe(2)
@@ -753,7 +754,7 @@ test.describe('Codex 会话档', () => {
     await expect(page.locator('.sess-title')).toHaveCount(1)
     await expect(page.locator('.sess-title')).toHaveText('查配额刷新链路')
 
-    await page.locator('.search-clear').click()
+    await filterList(page, '')
     await expect(page.locator('.sess-row')).toHaveCount(4)
     expect(await argOf(page, LIST_CMD, 'titleQuery')).toBeNull()
   })

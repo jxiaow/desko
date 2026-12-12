@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, Page, Locator } from '@playwright/test'
 import type { Editor } from '@tiptap/core'
 import { bootUnlocked, e2e, expectToast, openNoteDraft, openNoteEditor, openNoteRead, openSettings, tipButton, visiblePane, waitForToastGone } from '../helpers'
@@ -741,11 +742,10 @@ test.describe('Notes 小记', () => {
   })
 
   test('搜索过滤与页级视图筛选', async ({ page }) => {    await gotoNotes(page)
-    const search = page.locator('.page-bar .search-box input')
-    await search.fill('采购')
+    await filterList(page, '采购')
     await expect(page.locator('.memo')).toHaveCount(1)
     await expect(page.locator('.memo')).toHaveCount(1)
-    await page.locator('button[aria-label="清空搜索"]').click()
+    await filterList(page, '')
     await expect(page.locator('.memo')).toHaveCount(3)
 
     await page.locator('.notes-segments button', { hasText: '收藏' }).click()
@@ -1073,9 +1073,9 @@ test.describe('Notes 小记', () => {
     // 这次加密的小记在锁的时候就留了真标题，锁回照样认得出
     await expect(plain.locator('.note-row-title strong')).toHaveText('机密事')
     // 锁回的正文不进搜索
-    await page.locator('.page-bar .search-box input').fill('要加密的正文')
+    await filterList(page, '要加密的正文')
     await expect(page.locator('.memo')).toHaveCount(0)
-    await page.locator('.page-bar .search-box input').fill('')
+    await filterList(page, '')
     await expect(page.locator('.memo')).toHaveCount(2)
 
     // 全库仍处于解锁状态，但重锁的条目要重新验证笔记口令。
@@ -1114,9 +1114,9 @@ test.describe('Notes 小记', () => {
     await expect(page.locator('.memo.locked')).toHaveCount(2)
     // 解锁时回填的标题留了下来：老数据锁回去也认得出是哪条，还搜得着
     await expect(sealed.locator('.note-row-title strong')).toHaveText('封存')
-    await page.locator('.page-bar .search-box input').fill('封存')
+    await filterList(page, '封存')
     await expect(page.locator('.memo')).toHaveCount(1)
-    await page.locator('.page-bar .search-box input').fill('')
+    await filterList(page, '')
     await sealed.click()
     await expect(unlock).toBeVisible()
     await expect(unlock.locator('input[type="password"]')).toHaveCount(1)

@@ -232,7 +232,7 @@ const kindStat = computed(() => {
 const timeTitle = computed(() =>
   `创建于 ${formatAbsTime(props.note.created_at)}${edited.value ? ` · 更新于 ${formatAbsTime(props.note.updated_at)}` : ''}`)
 
-/** 列表标签只在底部展示，与筛选、分类共用 noteMeta 的派生结果。 */
+/** 摘要跳过已提升为标题的首段。 */
 const rowExcerpt = computed(() => {
   if (locked.value) return '内容已加密锁定 · 点击输入笔记口令解锁'
   const fragment = new DOMParser().parseFromString(bodyHtml.value, 'text/html').body
@@ -341,13 +341,14 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
       :checked="props.isSelected" :aria-label="`选择笔记：${titleText}`" @click.stop @change="emit('select')" />
     <template v-if="props.listRow">
       <div class="note-row-title">
+        <AppIcon v-if="props.note.pinned" class="note-row-pin" name="pin" :size="12" title="置顶" />
         <AppIcon v-if="locked" name="lock" :size="13" />
         <strong>{{ locked ? props.note.title || '已加密笔记' : titleText }}</strong>
         <AppIcon v-if="props.note.starred" name="star" :size="12" filled />
+        <time :title="timeTitle">{{ formatRelativeTime(props.note.created_at) }}</time>
       </div>
-      <p v-if="rowExcerpt" class="note-row-excerpt">{{ rowExcerpt }}</p>
       <div class="note-row-meta">
-        <span :title="timeTitle">{{ formatRelativeTime(props.note.created_at) }}<template v-if="locked"> · 已加密</template><template v-else-if="noteTags.length"> · #{{ noteTags[0] }}</template></span>
+        <p class="note-row-excerpt">{{ rowExcerpt || (rowStats ? '' : '暂无正文') }}</p>
         <div v-if="rowStats || noteReminderCount" class="note-row-indicators">
           <span v-if="noteReminderCount" class="note-reminder-counter" :data-state="noteOverdueCount ? 'due' : 'scheduled'"
             :title="noteOverdueCount ? `${noteOverdueCount} 条提醒已到期` : `${noteReminderCount} 条提醒`">
@@ -527,20 +528,29 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
   padding: 11px 14px;
   cursor: pointer;
 }
-.note-list-row .note-row-title { display: flex; align-items: center; gap: 6px; padding-right: 26px; font-size: var(--text-content); }
-.note-row-title strong, .note-row-excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-row-title strong { font-size: 15px; line-height: 21px; font-weight: 550; color: var(--text-1); }
+.note-row-title, .note-row-meta { display: flex; align-items: center; gap: 5px; }
+.note-row-title strong, .note-row-excerpt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-row-title strong { font-size: var(--text-content); line-height: 21px; font-weight: 550; color: var(--text-1); }
 .note-list-row.note-current .note-row-title strong { color: var(--text-brand); font-weight: 600; }
 .note-row-title svg { flex: none; color: var(--text-3); }
-.note-row-excerpt { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--text-description); line-height: 20px; }
-.note-row-meta { display: flex; justify-content: space-between; gap: 5px; margin-top: 6px; font-family: var(--font-ui); font-size: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--text-3); }
+.note-row-title .note-row-pin { color: var(--text-brand); }
+.note-row-title time { flex: none; margin-left: auto; color: var(--text-3); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.note-row-meta { margin-top: 3px; color: var(--text-3); font-size: var(--text-caption); }
+.note-row-excerpt { flex: 1; margin: 0; color: var(--text-secondary); font-size: var(--text-description); line-height: 19px; }
 .note-row-indicators { display: flex; align-items: center; gap: 6px; flex: none; }
-.note-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-list-row.memo.batchable { padding-inline-start: 36px; }
-.note-row-checkbox { position: absolute; left: 14px; top: 13px; margin: 0; accent-color: var(--accent); }
+.note-row-checkbox { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); margin: 0; accent-color: var(--accent); }
 .note-list-row.memo .memo-acts {
-  position: absolute; inset: calc(var(--list-row-padding) - 2px) 8px auto auto; display: flex;
-  opacity: 1; visibility: visible; pointer-events: auto; background: transparent;
+  position: absolute; inset: max(5px, calc(var(--list-row-padding) - 6px)) 10px auto auto;
+  background: transparent; transition: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .memo.note-list-row:not(.batchable):is(:hover, :focus-within, :has([aria-expanded="true"])) .note-row-title time { visibility: hidden; }
+  .memo.note-list-row:has([aria-expanded="true"]) .memo-acts { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none), (pointer: coarse) {
+  .memo.note-list-row:not(.batchable) .note-row-title, .memo.note-list-row:not(.batchable) .note-row-meta { padding-right: 36px; }
+  .note-list-row.memo .memo-acts { opacity: 1; pointer-events: auto; inset: 50% 4px auto auto; transform: translateY(-50%); }
+  .note-list-row.memo .memo-acts :deep(.note-row-more) { width: 42px; height: 44px; }
 }
 
 .memo-acts .copy-confirmed { width: auto; padding-inline: 5px; white-space: nowrap; }

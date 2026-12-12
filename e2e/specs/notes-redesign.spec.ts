@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { expect, test } from '@playwright/test'
 import { bootUnlocked, e2e } from '../helpers'
 import { webApp } from '../web-helpers'
@@ -23,8 +24,9 @@ for (const [width, height] of [[1040, 670], [800, 600]]) {
       await expect(right.getByRole('heading', { name: '未选择笔记' })).toBeVisible()
       await expect(page.locator('.workspace-head')).toHaveCSS('height', '54px')
       await expect(page.locator('.notes-segments button').first()).toHaveCSS('cursor', 'pointer')
-      await page.keyboard.press('Control+k')
-      await expect(page.getByRole('textbox', { name: '搜索笔记', exact: true })).toBeFocused()
+      await page.keyboard.press('Control+f')
+      await expect(page.locator('.quick-nav input')).toBeFocused()
+      await page.keyboard.press('Escape')
       await left.getByRole('button', { name: /^标签筛选/ }).click()
       const tags = page.locator('.tag-popover')
       await expect(tags).toHaveCSS('width', '248px')
@@ -93,13 +95,12 @@ for (const [width, height] of [[1040, 670], [800, 600]]) {
 
       await page.locator('.stage-bar').getByRole('button', { name: /^归档/ }).click()
       await expect(page.locator('.note-archive-banner')).toContainText('共 1 条')
-      const search = page.getByRole('textbox', { name: '搜索笔记', exact: true })
-      await search.fill('没有匹配的归档')
+      await filterList(page, '没有匹配的归档')
       await expect(left.locator('.note-list-row')).toHaveCount(0)
       await page.getByRole('button', { name: '全部取消归档' }).click()
       await page.getByRole('dialog').getByRole('button', { name: '确定' }).last().click()
       await expect(page.locator('.note-archive-banner')).toContainText('共 0 条')
-      await search.clear()
+      await filterList(page, '')
 
       await page.locator('.stage-bar').getByRole('button', { name: '新建笔记', exact: true }).click()
       await expect(left.locator('.note-draft-row small')).toHaveText('未发布')

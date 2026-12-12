@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, cardByName, tipButton } from '../helpers'
 
@@ -55,20 +56,19 @@ test.describe('Entries 网址收藏', () => {
 
   test('搜索过滤与清除', async ({ page }) => {
     await bootEntries(page, SEED)
-    const search = page.locator('.search-box input')
-    await search.fill('git')
+    await filterList(page, 'git')
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(entryCard(page, 'GitHub')).toBeVisible()
 
-    await search.fill('USER@COMPANY.COM')
+    await filterList(page, 'USER@COMPANY.COM')
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(entryCard(page, '钉钉')).toBeVisible()
 
-    await search.fill('不存在的关键字')
+    await filterList(page, '不存在的关键字')
     await expect(page.locator('.empty-title')).toHaveText('未找到匹配结果')
     await expect(page.getByRole('button', { name: '查看全部收藏', exact: true })).toBeVisible()
 
-    await tipButton(page, '清除搜索').click()
+    await filterList(page, '')
     await expect(page.locator('.entry-card')).toHaveCount(3)
   })
 
@@ -308,7 +308,7 @@ test.describe('Entries 网址收藏', () => {
     await page.locator('.page-bar .bar-btn[aria-label="选择条目"]').click()
     await entryCard(page, 'GitHub').click()
     // 搜索生效：GitHub 被筛出屏幕，但不许被抹掉
-    await page.locator('.search-box input').fill('mail')
+    await filterList(page, 'mail')
     await expect(entryCard(page, 'Gmail')).toBeVisible()
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(page.locator('.dock-count')).toHaveText('已选 1 项')
@@ -325,7 +325,7 @@ test.describe('Entries 网址收藏', () => {
     await expectToast(page, '已删除 2 条记录')
     // 本屏那条也删了，清掉搜索才看见没被选中的钉钉
     await expect(page.locator('.entry-card')).toHaveCount(0)
-    await tipButton(page, '清除搜索').click()
+    await filterList(page, '')
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(entryCard(page, '钉钉')).toBeVisible()
     const snap = await e2e.snapshot(page)
@@ -500,7 +500,7 @@ test.describe('Entries 网址收藏', () => {
     const head = (await page.locator('.workspace-head').boundingBox())!
     const content = (await page.locator('.content-inner').boundingBox())!
     expect(content.y).toBe(head.y + head.height)
-    await page.locator('.search-box input').fill('条目 12')
+    await filterList(page, '条目 12')
     await expect(page.locator('.entry-card')).toHaveCount(1)
   })
 })

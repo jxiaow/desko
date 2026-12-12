@@ -90,6 +90,8 @@ import CodexPlanBadge from './CodexPlanBadge.vue'
 import CodexQuotaPanel from './CodexQuotaPanel.vue'
 import ResetCreditDialog from './ResetCreditDialog.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
+import AppliedFilter from '../shared/AppliedFilter.vue'
+import { onOpenRecord, useRecordFocus } from '../../composables/useRecordNavigation'
 import { usePageActive } from '../../composables/usePageActive'
 import { usePageAutoRefresh } from '../../composables/usePageAutoRefresh'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
@@ -276,6 +278,15 @@ function clearAccountFilters() {
 watch(showAccountFilters, show => { if (!show) clearAccountFilters() })
 watch(sessionTotalCount, (count, previous) => {
   if (count <= 1 && previous > count) sessionQuery.value = ''
+})
+
+const focusAccount = useRecordFocus(visibleAccounts)
+onOpenRecord('codex', (id, session) => {
+  if (session) return openUsageSession(id)
+  view.value = 'accounts'
+  clearAccountFilters()
+  previewAccountId.value = id
+  focusAccount(id)
 })
 
 const picked = (id: string) => selected.value.has(id)
@@ -667,12 +678,7 @@ watchEffect(() => {
 
     <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
       <div class="cx-band-controls bar-r">
-        <div v-if="view === 'accounts'" id="codex-view-filters" class="search-box acc-search-box">
-          <span class="search-icon"><AppIcon name="search" :size="15" /></span>
-          <input v-model="accountQuery" type="text" placeholder="搜索邮箱、名称、标签…" aria-label="搜索 Codex 账号" />
-          <button v-if="accountQuery" class="search-clear" type="button" aria-label="清除账号搜索" @click="accountQuery = ''"><AppIcon name="x" :size="13" /></button>
-        </div>
-
+        <AppliedFilter v-if="view === 'accounts'" module="codex" mode="account" v-model="accountQuery" />
         <div v-if="view === 'accounts'" class="page-actions">
           <button class="btn-secondary bar-btn cx-compact-action" :disabled="!visibleAccounts.length && !isBatchMode" type="button" :title="isBatchMode ? '退出选择' : '选择'" :aria-label="isBatchMode ? '退出选择' : '选择'" @click="togglePick">
             <span class="cx-action-label">{{ isBatchMode ? '完成' : '选择' }}</span>
@@ -687,28 +693,8 @@ watchEffect(() => {
         </div>
 
         <template v-else-if="view === 'sessions'">
-          <div class="session-search-group">
-            <div class="search-box session-search-box">
-              <span class="search-icon">
-                <AppIcon name="search" :size="13" />
-              </span>
-              <input
-                v-model="sessionQuery"
-                type="text"
-                :placeholder="sessionSearchMode === 'title' ? '搜索会话标题…' : '搜索会话正文…'"
-                :aria-label="sessionSearchMode === 'title' ? '搜索会话标题' : '搜索会话正文'"
-                @keydown.esc="sessionQuery ? sessionQuery = '' : undefined"
-              />
-              <button v-if="sessionQuery" class="search-clear" type="button" title="清除搜索" @click="sessionQuery = ''">
-                <AppIcon name="x" :size="13" />
-              </button>
-              <button class="session-search-mode chip" type="button"
-                :aria-label="sessionSearchMode === 'title' ? '当前按标题搜索，切换至正文' : '当前按正文搜索，切换至标题'" title="切换搜索范围：标题 / 正文"
-                @click="sessionSearchMode = sessionSearchMode === 'title' ? 'content' : 'title'">
-                {{ sessionSearchMode === 'title' ? '标题' : '正文' }}
-              </button>
-            </div>
-          </div>
+          <AppliedFilter module="codex" v-model="sessionQuery" :mode="sessionSearchMode"
+            @mode="sessionSearchMode = $event === 'content' ? 'content' : 'title'" />
         <div class="page-actions">
           <button class="btn-secondary bar-btn cx-refresh" type="button" aria-label="刷新" title="每 30 秒自动刷新" :disabled="sessionsBusy" @click="reloadSessions()">
             <AppIcon name="refresh" :size="13" />
@@ -908,7 +894,7 @@ watchEffect(() => {
           <div
             v-for="{ account: a, expiry } in accountRows"
             :key="a.id"
-            class="acc-row"
+            class="acc-row" :data-record-id="a.id" tabindex="-1"
             :class="{ picked: picked(a.id), 'is-current': a.id === currentId, 'is-previewed': a.id === previewAccount?.id }"
             :data-email="a.email"
             @click="onRowClick(a)"

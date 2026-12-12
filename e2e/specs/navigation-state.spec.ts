@@ -5,7 +5,6 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
   await bootUnlocked(page, {
     notes: [{ title: '正在编辑', content_html: '<p>原有正文</p>' }],
     entries: [{ name: '示例收藏', url: 'https://example.com', password: '' }],
-    // 三页的搜索框都只在有内容时挂载，空库那一轮 .search-box 直接不存在
     fileShortcuts: [{ name: 'demo.txt', path: 'C:/Work/demo.txt', shortcut_type: 'file' }],
   })
   const editor = await openNoteEditor(page.locator('.memo'))
@@ -14,16 +13,16 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
   for (const module of ['entries', 'files', 'notes']) {
     await page.locator(`a.nav-item[href="/${module}"]`).click()
     await expect(page).toHaveURL(new RegExp(`/${module}$`))
-    // 笔记编辑态占用搜索框的位置，Ctrl+K 不应切走当前编辑面。
-    await page.keyboard.press('Control+k')
+    await page.keyboard.press('Control+f')
     if (module === 'notes') {
       await expect(editor).toBeVisible()
       await expect(page.locator('#workspace-page-toolbar .notes-stage-actions')).toHaveClass(/is-editing/)
       continue
     }
-    const search = page.locator('#workspace-page-toolbar .search-wrap input, #workspace-page-toolbar .search-box input')
+    const search = page.locator('.quick-nav input')
     await expect(search).toHaveCount(1)
     await expect(search).toBeFocused()
+    await page.keyboard.press('Escape')
   }
 
   await expect(editor).toBeVisible()
@@ -32,8 +31,9 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
   await expect(page.locator('#workspace-page-toolbar .page-bar')).toHaveCount(1)
   await expect(page.locator('#workspace-directory-content .directory-list')).toHaveCount(0)
   await page.getByRole('button', { name: '完成', exact: true }).click()
-  await page.keyboard.press('Control+k')
-  await expect(page.getByLabel('搜索笔记', { exact: true })).toBeFocused()
+  await page.keyboard.press('Control+f')
+  await expect(page.locator('.quick-nav input')).toBeFocused()
+  await page.keyboard.press('Escape')
   await expect.poll(async () => (await e2e.snapshot(page)).notes[0].content_html).toContain('切换模块后继续编辑')
 })
 

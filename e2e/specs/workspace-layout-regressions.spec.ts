@@ -147,22 +147,17 @@ test('800px Codex 长标签和排序不会溢出，筛选与账号操作仍可�
     它会带着件儿从右缘向左溢出、直接压在页签上（见 4df44b0 的回归）；搜索若被拖进溢出的那一段，
     同样会盖住页签。 */
 for (const width of [800, 1040, 1440]) {
-  test(`${width}px Codex 账号页页签、搜索与页级动作同排且互不交叠`, async ({ page }) => {
+  test(`${width}px Codex 账号页页签与页级动作同排且互不交叠`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await bootUnlocked(page, seed, '/codex')
     const tabs = await bounds(page.locator('.cx-header-tabs'))
-    const search = await bounds(page.locator('#codex-view-filters'))
+    await expect(page.locator('#workspace-page-toolbar input')).toHaveCount(0)
     const actions = await bounds(page.locator('#workspace-page-toolbar .page-actions'))
-    // 三段同排：搜索与动作组都落在页签那一行的高度里
-    for (const box of [search, actions]) {
-      expect(box.y).toBeGreaterThanOrEqual(tabs.y - 1)
-      expect(box.y + box.height).toBeLessThanOrEqual(tabs.y + tabs.height + 1)
-    }
-    // 横向顺序：页签 < 搜索 < 动作，两两不交叠
-    expect(search.x).toBeGreaterThanOrEqual(tabs.x + tabs.width)
-    expect(search.x + search.width).toBeLessThanOrEqual(actions.x)
+    expect(actions.y).toBeGreaterThanOrEqual(tabs.y - 1)
+    expect(actions.y + actions.height).toBeLessThanOrEqual(tabs.y + tabs.height + 1)
+    expect(actions.x).toBeGreaterThanOrEqual(tabs.x + tabs.width)
     for (const button of await page.locator('#workspace-page-toolbar .page-actions > *').all()) {
-      expect((await bounds(button)).x).toBeGreaterThanOrEqual(search.x + search.width)
+      expect((await bounds(button)).x).toBeGreaterThanOrEqual(tabs.x + tabs.width)
     }
     // 页头不再为搜索单独长出第二排：一条 56px 带子装下全部
     const head = await bounds(page.locator('.workspace-head'))

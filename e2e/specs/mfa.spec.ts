@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect, Page } from '@playwright/test'
 import { bootUnlocked, e2e, expectToast, openSettings, tipButton, visiblePane } from '../helpers'
 
@@ -94,20 +95,19 @@ test.describe('MFA 验证码', () => {
     await expect(card(page, 'GitHub').locator('.card-copy')).toHaveText('点击复制')
   })
 
-  test('按服务名与账号筛选，清除无结果筛选后焦点回到搜索框', async ({ page }) => {
+  test('按服务名与账号筛选，清除无结果筛选后焦点回到添加按钮', async ({ page }) => {
     await gotoMfa(page)
     const stage = page.locator('.stage-bar')
-    const search = stage.getByRole('searchbox', { name: '按服务名或账号搜索' })
     await expect(stage.getByRole('heading', { name: '验证码', exact: true })).toBeVisible()
-    await search.fill('  google  ')
+    await filterList(page, '  google  ')
     await expect(page.locator('.card-issuer')).toHaveText(['Google'])
-    await search.fill('EXAMPLE.COM')
+    await filterList(page, 'EXAMPLE.COM')
     await expect(page.locator('.card-issuer')).toHaveText(['GitHub'])
-    await search.fill('missing')
+    await filterList(page, 'missing')
     await expect(page.getByRole('heading', { name: '没有匹配的验证码' })).toBeVisible()
     await expect(stage.getByText('2 个令牌')).toBeVisible()
     await page.getByRole('button', { name: '清除筛选' }).click()
-    await expect(search).toBeFocused()
+    await expect(stage.getByRole('button', { name: '添加验证码' })).toBeFocused()
     await expect(page.locator('.mfa-token')).toHaveCount(2)
   })
 
@@ -196,10 +196,7 @@ test('验证码按服务和账号组合搜索，休眠跨过有效期后重新�
   await page.clock.install({ time: new Date('2026-12-04T10:00:18Z') })
   await page.clock.pauseAt(new Date('2026-12-04T10:00:19Z'))
   await gotoMfa(page)
-  await page.keyboard.press('Control+k')
-  const search = page.getByRole('searchbox', { name: '按服务名或账号搜索' })
-  await expect(search).toBeFocused()
-  await search.fill('ＡＬＩＣＥ git')
+  await filterList(page, 'ＡＬＩＣＥ git')
   await expect(page.locator('.card-issuer')).toHaveText(['GitHub'])
   const before = await e2e.count(page, 'mfa_codes')
   await page.clock.fastForward(42_000)

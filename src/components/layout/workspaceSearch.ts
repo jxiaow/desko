@@ -3,10 +3,11 @@ import type { Entry, FileShortcut, Note } from '../../types'
 import type { IconName } from '../../utils/icons'
 import { normalizeSearch } from '../../utils/search'
 
-export type RecordModule = 'notes' | 'entries' | 'files'
+export type RecordModule = 'notes' | 'entries' | 'files' | 'mfa' | 'fileshare' | 'codex' | 'antigravity'
 export interface WorkspaceHit {
   module: RecordModule
-  kind: '笔记' | '收藏' | '文件' | '目录'
+  kind: '笔记' | '收藏' | '文件' | '目录' | '归档' | '已加密' | '验证码' | '传输' | 'Codex 账号' | 'Codex 会话' | 'AGY 账号' | 'AGY 会话'
+  session?: boolean
   id: string
   title: string
   caption: string
@@ -17,6 +18,7 @@ interface Sources {
   notes?: Note[]
   entries?: Entry[]
   files?: FileShortcut[]
+  scoped?: boolean
   web: boolean
 }
 
@@ -46,23 +48,27 @@ interface SearchRow extends Omit<WorkspaceHit, 'caption'> {
 export function indexWorkspace(sources: Sources) {
   const rows: SearchRow[] = []
   for (const note of sources.notes ?? []) {
-    if (note.encrypted || note.archived) continue
-    const meta = noteMeta(note)
-    rows.push({ module: 'notes', kind: '笔记', icon: 'navNotes', id: note.id,
-      title: note.title, name: normalizeSearch(note.title), text: meta.text, searchable: meta.searchable })
+    if (!sources.scoped && (note.encrypted || note.archived)) continue
+    const meta = note.encrypted ? undefined : noteMeta(note)
+    rows.push({ module: 'notes', kind: note.encrypted ? '已加密' : note.archived ? '归档' : '笔记',
+      icon: note.encrypted ? 'lock' : 'navNotes', id: note.id, title: note.title,
+      name: normalizeSearch(note.title), text: meta?.text ?? '', searchable: meta?.searchable ?? '' })
   }
   for (const entry of sources.entries ?? []) {
-    // 避免把账号、备注、路径参数或带凭据的原始网址带进全局搜索。
+    // 指定收藏范围后可按更多字段查找，摘要仍只显示公开字段。
     const fields = [hostname(entry.url), entry.category || '未分类', ...(entry.paths ?? []).map(p => p.label)].filter(Boolean)
     const text = fields.join(' · ')
+    const searchable = sources.scoped ? [text, entry.username, entry.notes, entry.url,
+      ...(entry.paths ?? []).flatMap(p => [p.path, p.notes])].join(' ') : text
     rows.push({ module: 'entries', kind: '收藏', icon: 'globe', id: entry.id,
-      title: entry.name, name: normalizeSearch(entry.name), text, searchable: normalizeSearch(text) })
+      title: entry.name, name: normalizeSearch(entry.name), text, searchable: normalizeSearch(searchable) })
   }
   for (const file of sources.files ?? []) {
     const text = sources.web ? '' : file.path
     const folder = file.shortcut_type === 'folder'
     rows.push({ module: 'files', kind: folder ? '目录' : '文件', icon: folder ? 'folder' : 'file',
-      id: file.id, title: file.name, name: normalizeSearch(file.name), text, searchable: normalizeSearch(text) })
+      id: file.id, title: file.name, name: normalizeSearch(file.name), text,
+      searchable: normalizeSearch(sources.scoped && !sources.web ? text + ' ' + (file.notes || '') : text) })
   }
   return rows
 }

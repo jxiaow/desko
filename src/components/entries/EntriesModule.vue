@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useClipboard } from '../../composables/useClipboard'
-import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, ref, watch, watchEffect } from 'vue'
 import type { Entry, Tab } from '../../types'
 import { splitUrlHostPath } from '../../utils/format'
-import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { useGridKeys } from '../../composables/useGridKeys'
 import { usePageActive } from '../../composables/usePageActive'
+import AppliedFilter from '../shared/AppliedFilter.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
@@ -55,21 +55,6 @@ const emit = defineEmits<{
   retryLoad: []
 }>()
 
-/* ── Ctrl/Cmd+K 聚焦搜索：与小记页同一条快捷键，仅在本页可见时处理 ── */
-const searchRef = ref<HTMLInputElement | null>(null)
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
-const kbdHint = isMac ? '⌘K' : 'Ctrl+K'
-
-const onGlobalKey = (e: KeyboardEvent) => {
-  if (!pageActive.value || !searchRef.value?.getClientRects().length) return
-  if (isPageShortcutBlocked(e)) return
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault()
-    searchRef.value.focus()
-    searchRef.value.select()
-  }
-}
-
 const listPane = ref<HTMLElement | null>(null)
 watch(() => props.newDraft, isDraft => {
   if (isDraft && listPane.value) listPane.value.scrollTop = 0
@@ -103,7 +88,6 @@ const onCardClick = (item: Entry, isBatchMode: boolean) => {
   else emit('openDetail', item)
 }
 
-onMounted(() => { window.addEventListener('keydown', onGlobalKey) })
 const { copyToClipboard } = useClipboard()
 function copyUrl(item: Entry) {
   if (item.url) void copyToClipboard(item.url, '网址')
@@ -118,10 +102,6 @@ const { onGridKeydown } = useGridKeys({
   },
 })
 
-onUnmounted(() => {
-  window.removeEventListener('keydown', onGlobalKey)
-})
-
 const pageHead = usePageHeadStore()
 watchEffect(() => {
   if (pageActive.value) pageHead.setHead('网址收藏')
@@ -133,15 +113,7 @@ watchEffect(() => {
     <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
     <div class="page-bar entries-workbar" :class="{ 'stage-bar': !workspaceLayout }">
       <h1 v-if="!workspaceLayout" class="stage-title">网址收藏</h1>
-      <div class="search-box search-wrap" :title="`搜索标题、网址、用户名、分类、备注及子路径，空格分词（${kbdHint}）`">
-        <span class="search-icon">
-          <AppIcon name="search" :size="14" />
-        </span>
-        <input ref="searchRef" :value="searchKeyword" aria-label="搜索标题、网址、用户名" placeholder="搜索标题、网址、用户名" @input="emit('update:searchKeyword', ($event.target as HTMLInputElement).value)" />
-        <button v-if="searchKeyword" class="search-clear" @click="emit('update:searchKeyword', '')" title="清除搜索" aria-label="清除搜索">
-          <AppIcon name="x" :size="13" />
-        </button>
-      </div>
+      <AppliedFilter module="entries" :model-value="searchKeyword" @update:model-value="emit('update:searchKeyword', $event)" />
       <div class="page-actions">
         <button
           :disabled="formBusy || !isBatchMode && !filteredEntries.length"

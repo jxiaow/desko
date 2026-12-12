@@ -88,13 +88,12 @@ for (const [width, columns, theme] of [[390, 1, 'ink'], [600, 2, 'paper']] as co
     const stage = page.locator('.stage-bar')
     await expect(stage).toHaveCSS('width', `${width}px`)
     const trigger = stage.getByRole('button', { name: '添加验证码', exact: true })
-    const [title, search, add] = await Promise.all([
+    const [title, add] = await Promise.all([
       stage.getByRole('heading', { name: '验证码' }).boundingBox(),
-      stage.getByRole('searchbox').boundingBox(),
       trigger.boundingBox(),
     ])
-    expect(search!.y).toBeGreaterThan(title!.y + title!.height)
-    expect(search!.x + search!.width).toBeLessThan(add!.x)
+    await expect(stage.getByRole('searchbox')).toHaveCount(0)
+    expect(add!.x >= title!.x + title!.width || add!.y >= title!.y + title!.height).toBe(true)
     expect(add!.x + add!.width).toBeLessThanOrEqual(width)
     expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.screenshot({ path: `.tmp/mfa-layout/${width}.png`, animations: 'disabled' })

@@ -2,7 +2,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog'
 import { matchesFields, searchTerms } from '../../utils/search'
-import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { mfaApi, type MfaCode } from '../../services/api/mfa'
 import { avatarHue } from '../../utils/avatar'
 import { errText } from '../../services/api/backup'
@@ -13,6 +12,8 @@ import { useDialogFocus } from '../../composables/useDialogFocus'
 import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import EmptyIllustration from '../shared/EmptyIllustration.vue'
+import { onOpenRecord, useRecordFocus } from '../../composables/useRecordNavigation'
+import AppliedFilter from '../shared/AppliedFilter.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { isWebRuntime } from '../../services/runtime'
@@ -29,7 +30,6 @@ const codes = ref<MfaCode[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
 const search = ref('')
-const searchInput = ref<HTMLInputElement | null>(null)
 const addButton = ref<HTMLButtonElement | null>(null)
 const emptyAddButton = ref<HTMLButtonElement | null>(null)
 const filteredCodes = computed(() => {
@@ -38,18 +38,15 @@ const filteredCodes = computed(() => {
   return codes.value.filter(({ issuer, label }) => matchesFields(terms, issuer, label))
 })
 
-function focusSearch(event: KeyboardEvent) {
-  if (!pageActive.value || isPageShortcutBlocked(event) || event.altKey || event.shiftKey) return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && searchInput.value) {
-    event.preventDefault()
-    searchInput.value.focus()
-    searchInput.value.select()
-  }
-}
+const focusToken = useRecordFocus(filteredCodes)
+onOpenRecord('mfa', id => {
+  search.value = ''
+  focusToken(id)
+})
 
 const clearSearch = () => {
   search.value = ''
-  searchInput.value?.focus()
+  addButton.value?.focus()
 }
 
 let timer: number | undefined
@@ -127,7 +124,6 @@ onMounted(() => {
   void refresh()
   timer = window.setInterval(tick, 1000)
   document.addEventListener('visibilitychange', tick)
-  window.addEventListener('keydown', focusSearch)
 })
 
 watch(pageActive, visible => {
@@ -140,7 +136,6 @@ watch(pageActive, visible => {
 onUnmounted(() => {
   generation++
   document.removeEventListener('visibilitychange', tick)
-  window.removeEventListener('keydown', focusSearch)
   if (timer !== undefined) window.clearInterval(timer)
   if (copiedTimer) window.clearTimeout(copiedTimer)
   if (flashTimer) window.clearTimeout(flashTimer)
@@ -359,10 +354,7 @@ watchEffect(() => {
           <span v-if="!loading && (!loadFailed || codes.length)">{{ tokenCount }}</span>
         </div>
         <div class="mfa-controls">
-          <label class="search-wrap">
-            <AppIcon name="search" :size="13" />
-            <input ref="searchInput" v-model="search" type="search" aria-label="按服务名或账号搜索" placeholder="搜索服务名或账号" />
-          </label>
+          <AppliedFilter module="mfa" v-model="search" />
           <button ref="addButton" class="btn btn-primary" type="button" @click="openAdd">
             <AppIcon name="plus" :size="13" /> 添加验证码
           </button>
@@ -382,7 +374,7 @@ watchEffect(() => {
         <div
           v-for="c in filteredCodes"
           :key="c.id"
-          class="mfa-card mfa-token"
+          class="mfa-card mfa-token" :data-record-id="c.id" tabindex="-1"
           :class="{ expiring: c.remaining < 10, flash: flashedIds.has(c.id) }"
         >
           <button class="card-copy-target" type="button" :disabled="!c.remaining" :aria-label="`复制 ${c.issuer || c.label} 的验证码`" @click="copyCode(c)"></button>
@@ -493,31 +485,6 @@ watchEffect(() => {
 .mfa-stage-identity { color: var(--text-3); font-size: var(--text-xs); white-space: nowrap; }
 .mfa-stage-identity .stage-title { margin: 0; color: var(--text-1); font-size: var(--text-base); font-weight: var(--weight-semibold); letter-spacing: -.01em; }
 
-.search-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: var(--workspace-button-height, 28px);
-  padding: 0 8px;
-  background: var(--input-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-3);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-.search-wrap:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.search-wrap > svg { flex-shrink: 0; }
-.search-wrap input {
-  width: 148px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text-1);
-  font-size: var(--text-xs);
-}
 
 .mfa-module .btn, .mfa-stage-actions .btn {
   display: inline-flex;

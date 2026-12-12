@@ -1,3 +1,4 @@
+import { filterList } from '../search'
 import { test, expect } from '@playwright/test'
 import { webApp, selectModule } from '../web-helpers'
 
@@ -12,7 +13,7 @@ for (const width of [1100, 1440, 1920]) {
     ] })
     await app.login()
     const sidebar = page.locator('.sidebar')
-    await expect(sidebar).toHaveCSS('width', '204px')
+    await expect(sidebar).toHaveCSS('width', '208px')
     await expect(sidebar.getByRole('group', { name: '日常工具', exact: true }).getByRole('link')).toHaveCount(4)
     await expect(sidebar.getByRole('group', { name: '开发与连接', exact: true }).getByRole('link')).toHaveCount(3)
     await expect(page.locator('.titlebar-wordmark')).toHaveText('Desko')
@@ -34,7 +35,7 @@ for (const width of [1100, 1440, 1920]) {
       expect(await page.locator('.app-root').evaluate(el => el.scrollWidth > el.clientWidth + 1), module).toBe(false)
     }
     await selectModule(page, '网址收藏')
-    await page.getByPlaceholder('搜索标题、网址、用户名').fill('GitHub')
+    await filterList(page, 'GitHub')
     await expect(page.locator('.entry-card')).toHaveCount(1)
     await expect(page.locator('.entry-card')).toContainText('GitHub')
     await sidebar.getByRole('button', { name: '设置', exact: true }).click()
@@ -100,7 +101,7 @@ test('800px 浏览器使用紧凑轨，调整到默认窗后显示模块名称',
   await expect(page.locator('.sidebar .nav-text').first()).toBeHidden()
   await expect(page.locator('.web-sidebar-logout')).toBeVisible()
   await page.setViewportSize({ width: 1280, height: 844 })
-  await expect(page.locator('.sidebar')).toHaveCSS('width', '204px')
+  await expect(page.locator('.sidebar')).toHaveCSS('width', '208px')
   await expect(page.locator('.sidebar .nav-text').first()).toBeVisible()
   await expect(page.locator('.web-sidebar-logout')).toBeVisible()
   expect(app.errors).toEqual([])

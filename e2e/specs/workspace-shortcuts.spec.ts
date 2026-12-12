@@ -18,8 +18,9 @@ for (const path of ['/notes', '/entries', '/files']) {
     await expect(page.locator('.workspace-directory')).toBeHidden()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
-    await page.keyboard.press('Control+k')
-    await expect(page.locator(path === '/files' ? '.files-stage-bar .search-wrap input' : '.page-bar .search-box input')).toBeFocused()
+    await page.keyboard.press('Control+f')
+    await expect(page.locator('.quick-nav input')).toBeFocused()
+    await page.keyboard.press('Escape')
   })
 }
 
