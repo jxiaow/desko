@@ -90,10 +90,10 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   gap: 6px;
 }
 .sidebar-nav::-webkit-scrollbar { display: none; }
-.sidebar-group { display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 100%; }
+.sidebar-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--nav-row-gap); width: 100%; }
 .sidebar-group-title {
   display: block;
-  padding: 10px 8px 4px;
+  padding: 10px 11px 5px;
   color: var(--text-3);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
@@ -109,9 +109,9 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   justify-content: flex-start;
   gap: 9px;
   width: 100%;
-  height: 32px;
-  flex: 0 0 32px;
-  padding: 0 9px;
+  height: var(--nav-row-height);
+  flex: 0 0 var(--nav-row-height);
+  padding: 0 11px;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   cursor: pointer;
@@ -125,8 +125,8 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--nav-label-size);
+  font-weight: 450;
   line-height: 20px;
 }
 .nav-text { flex: 1 1 auto; }
@@ -136,7 +136,12 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   font-size: var(--text-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  line-height: 20px;
+  min-width: 21px;
+  text-align: center;
+  padding: 0 5px;
+  border-radius: 6px;
+  line-height: 19px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
 }
 .nav-item:hover:not(.active), .foot-item:hover:not(.active) { background: var(--bg-hover, var(--hover-chrome)); color: var(--text); }
 /* 激活项：沉稳实体微岛，图标承接强调色 */
@@ -146,7 +151,7 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   box-shadow: var(--sidebar-active-shadow);
   border-radius: var(--radius-md);
 }
-:is(.nav-item, .foot-item).active :is(.nav-text, .foot-text) { font-weight: 500; color: var(--text); }
+:is(.nav-item, .foot-item).active :is(.nav-text, .foot-text) { font-weight: 600; color: var(--text); }
 :is(.nav-item, .foot-item).active::before {
   content: '';
   position: absolute;
@@ -154,14 +159,14 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   top: 50%;
   transform: translateY(-50%);
   width: 3px;
-  height: 14px;
+  height: 18px;
   border-radius: 99px;
   background: var(--accent);
 }
 .nav-item.active .nav-count {
-  color: var(--text-muted);
-  background: transparent;
-  padding: 0;
+  color: var(--text-brand);
+  background: var(--accent-soft);
+  font-weight: 600;
 }
 :is(.nav-item, .foot-item).active :is(.nav-icon, .foot-icon) { color: var(--accent); }
 :is(.nav-item, .foot-item).active:hover { background: var(--sidebar-active); color: var(--text); }
@@ -171,14 +176,14 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   color: var(--text-muted);
   transition: color 140ms;
 }
 .nav-icon { position: relative; }
 .nav-item:hover:not(.active) .nav-icon, .foot-item:hover:not(.active) .foot-icon { color: var(--text-secondary); }
-.nav-icon svg, .foot-icon svg { width: 16px; height: 16px; }
+.nav-icon svg, .foot-icon svg { width: 18px; height: 18px; }
 .nav-live {
   position: absolute;
   top: 0;
@@ -219,8 +224,8 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   justify-content: center;
   gap: 0;
   width: 100%;
-  height: 30px;
-  flex-basis: 30px;
+  height: var(--nav-row-height);
+  flex-basis: var(--nav-row-height);
   padding: 0;
   border-radius: 7px;
 }

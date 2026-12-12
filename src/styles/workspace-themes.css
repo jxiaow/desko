@@ -40,6 +40,19 @@
   --card-line-hover: color-mix(in srgb, var(--text) 13%, transparent);
   --radius-slip: 10px;
   --workspace-button-height: 28px;
+  --nav-row-height: 38px;
+  --nav-row-gap: 2px;
+  --nav-label-size: 14px;
+  --stage-header-height: 54px;
+  --stage-title-size: clamp(15px, 1.45vw, 17px);
+  --list-row-padding: 14px;
+  --entry-row-height: 68px;
+  --table-row-height: 56px;
+  --list-inset: 8px;
+  --list-gap: 3px;
+  --list-radius: 9px;
+  --list-filter-height: 48px;
+  --list-filter-control: 28px;
   --workspace-search-width: 224px;
   --text-meta: var(--text-muted);
   --weight-card-title: var(--weight-semibold);
@@ -702,6 +715,42 @@
   border-color: rgba(255, 255, 255, 0.1);
 }
 
+/* 控件保留原有点击区域，列表可在小窗口内切换密度。 */
+:root[data-layout="workspace"][data-density="compact"] {
+  --nav-row-height: 32px;
+  --nav-row-gap: 0px;
+  --nav-label-size: 13px;
+  --stage-header-height: 44px;
+  --list-row-padding: 9px;
+  --entry-row-height: 56px;
+  --table-row-height: 46px;
+  --list-inset: 4px;
+  --list-gap: 1px;
+  --list-radius: 6px;
+  --list-filter-height: 40px;
+  --list-filter-control: 24px;
+}
+@media (min-width: 900px) {
+  :root[data-density="comfortable"] :is(.workspace-head, .network-direct .stage-bar) {
+    --workspace-button-height: 32px;
+    --workspace-toolbar-height: 32px;
+  }
+  :root[data-density="comfortable"] #workspace-page-toolbar :is(.search-wrap, .search-box, .bar-btn, .btn-primary, .btn-secondary, .create-action) {
+    min-height: 32px;
+    border-radius: 8px;
+  }
+  :root[data-density="comfortable"] #workspace-page-toolbar .seg:not(.session-search-mode) > button { height: 26px; }
+}
+@media (min-width: 1080px) {
+  :root[data-density="comfortable"] #workspace-page-toolbar :is(.btn-primary, .btn-secondary, .create-action, .bar-btn, .search-box input, .search-wrap input, .seg > button) {
+    font-size: var(--text-sm);
+  }
+}
+@media (max-width: 760px) {
+  :root[data-layout="workspace"][data-density] { --table-row-height: 58px; --list-filter-height: 48px; --list-filter-control: 34px; }
+  :root[data-layout="workspace"][data-density="compact"] { --table-row-height: 50px; }
+}
+
 /* 全局及弹窗分段选择控制器 (.seg) */
 :root[data-layout="workspace"] .seg:not(.session-search-mode) {
   display: inline-flex;
@@ -732,10 +781,10 @@
   color: var(--text-1);
 }
 :root[data-layout="workspace"] .seg:not(.session-search-mode) > :is(button, .seg-btn):is(.on, .active, [aria-selected="true"]) {
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--text-1);
-  font-weight: var(--weight-medium);
-  box-shadow: var(--rim);
+  font-weight: 600;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--text) 9%, transparent), var(--rim);
 }
 
 /* 强调色选择胶囊 (Accent Pills) 现代卡片化 */
@@ -1009,6 +1058,12 @@
   color: var(--text-2);
 }
 :root[data-layout="workspace"] .btn-ghost:hover { border-color: var(--border-hi); color: var(--text-1); }
+:root[data-layout="workspace"] button.ghost-danger:enabled {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+:root[data-layout="workspace"] button.ghost-danger:enabled:hover { color: var(--danger-hover); }
 :root[data-layout="workspace"] .btn-danger-soft { background: var(--danger-bg); color: var(--danger); }
 :root[data-layout="workspace"] .chip {
   height: 24px;

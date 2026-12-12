@@ -20,6 +20,7 @@ import {
   requestOpenSettingsTab,
 } from '../../services/fileshareSettings'
 import { useToastStore } from '../../stores/toast'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import OptionSelect from '../shared/OptionSelect.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
@@ -536,6 +537,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
             </div>
             <p v-else-if="!textPolled" class="stream-empty" role="status">正在读取传输记录…</p>
             <p v-else-if="!messages.length" class="stream-empty">
+              <EmptyIllustration icon="navLan" />
               <strong>{{ running ? '等候接收' : '暂无传输记录' }}</strong>
               {{ running ? emptyHint : '启动共享服务后，即可与同一网络的设备收发文件和文字。' }}
             </p>
@@ -667,7 +669,6 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .head-actions { flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
 .status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .chat-head .bar-btn, .qr-close { height: 24px; min-height: 24px; padding-inline: 8px; font-size: var(--text-xs); }
-.service-toggle.ghost-danger:enabled { color: var(--danger); }
 .qr-btn[aria-expanded="true"] { color: var(--accent); }
 .banner-url, .qr-content .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qr-content button:hover { background: var(--hover-bg); }

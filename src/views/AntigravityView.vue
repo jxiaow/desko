@@ -12,6 +12,7 @@ import { useWorkspaceLayout, workspaceToolbarTarget } from '../components/layout
 import { accountInitials } from '../utils/avatar'
 import { writeClipboardText } from '../utils/clipboard'
 import AppIcon from '../components/shared/AppIcon.vue'
+import EmptyIllustration from '../components/shared/EmptyIllustration.vue'
 import OptionSelect from '../components/shared/OptionSelect.vue'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import CreateAction from '../components/shared/CreateAction.vue'
@@ -669,7 +670,8 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
         </section>
 
         <div v-if="!saved.length" class="empty-state module-empty-state compact-empty-state">
-          <div class="empty-icon"><AppIcon name="terminal" :size="24" /></div>
+          <div v-if="error" class="empty-icon"><AppIcon name="alert" :size="24" /></div>
+          <EmptyIllustration v-else icon="terminal" />
           <div class="empty-title">{{ error ? '无法加载 Antigravity 账号' : '还没有 Antigravity 账号' }}</div>
           <div class="empty-desc">{{ error || '登录或导入已有凭据，集中管理账号与配额。' }}</div>
           <div class="empty-actions">

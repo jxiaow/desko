@@ -185,7 +185,7 @@ const exec = (action: () => void) => {
 <style scoped>
 :global(.popover.note-context-menu) {
   display: flex; flex-direction: column; gap: 2px;
-  padding: 5px; border-radius: 9px; max-height: calc(100dvh - 16px); overflow-y: auto;
+  padding: 5px; border-radius: var(--radius-lg); max-height: calc(100dvh - 16px); overflow-y: auto;
   background: var(--surface-2); border: 1px solid var(--border-hi);
   box-shadow: 0 16px 40px rgba(0,0,0,.52), var(--rim);
   backdrop-filter: none; -webkit-backdrop-filter: none;

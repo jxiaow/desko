@@ -395,14 +395,14 @@ function trapFocus(event: KeyboardEvent) {
           @add-image="emit('addImage')" @insert-tag="insertTag" @undo="editorRef?.undo()" @redo="editorRef?.redo()"
         >
           <template #commands>
-            <OptionSelect class="note-style-select" aria-label="段落样式"
+            <OptionSelect class="note-style-select" aria-label="段落样式" :disabled="!editorRef"
               :model-value="editorRef?.blockStyle ?? 'paragraph'" :options="editorRef?.blockStyleOptions ?? []"
               :menu-width="156" @mousedown.prevent @open="rememberStyleSelection" @update:model-value="changeStyle" />
             <button class="eb" type="button" aria-label="插入或编辑链接" title="插入或编辑链接"
-              :disabled="editorRef?.blockStyle === 'codeBlock'" @mousedown.prevent @click="editorRef?.startLinkEdit()">
+              :disabled="!editorRef || editorRef.blockStyle === 'codeBlock'" @mousedown.prevent @click="editorRef?.startLinkEdit()">
               <AppIcon name="link" :size="14" />
             </button>
-            <button ref="commandButton" class="eb fs-command" type="button" aria-label="插入块" title="插入块"
+            <button ref="commandButton" class="eb fs-command" type="button" :disabled="!editorRef" aria-label="插入块" title="插入块"
               @mousedown.prevent @click="editorRef?.openCommands(commandButton)">
               <AppIcon name="plus" :size="13" /><span>插入块</span>
             </button>
@@ -518,7 +518,7 @@ function trapFocus(event: KeyboardEvent) {
           @redo="editorRef?.redo()"
         >
           <template #commands>
-            <button ref="commandButton" class="eb fs-command" type="button" aria-label="打开编辑命令" @mousedown.prevent @click="editorRef?.openCommands()">/ 命令</button>
+            <button ref="commandButton" class="eb fs-command" type="button" :disabled="!editorRef" aria-label="打开编辑命令" @mousedown.prevent @click="editorRef?.openCommands()">/ 命令</button>
           </template>
           <template #hint>
             <span v-if="props.inline || compactWeb" class="fs-save-status" :class="props.saveState">
@@ -865,11 +865,11 @@ function trapFocus(event: KeyboardEvent) {
 .note-surface .fs-scroll { padding-inline: var(--notes-gutter); scrollbar-gutter: auto; }
 .note-surface .fs-inner { max-width: var(--note-measure); padding-block: 8px 18px; }
 .note-surface .fs-doc { min-height: 100%; display: flex; flex-direction: column; }
-.note-surface .fs-doc .fs-view { flex: 1; font-size: 14px; line-height: 1.85; }
+.note-surface .fs-doc .fs-view { flex: 1; font-size: 15px; line-height: 1.85; }
 .note-surface .fs-doc :is(.fs-title, .inline-doc-title), .note-title-input {
-  font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.02em;
+  font-size: clamp(21px, 2vw, 25px); line-height: 1.45; font-weight: 650; letter-spacing: -.02em;
 }
-.note-surface .fs-doc :is(.fs-title, .inline-doc-title) { margin: 0 0 10px; }
+.note-surface .fs-doc :is(.fs-title, .inline-doc-title) { margin: 0 0 16px; }
 .note-title-input {
   display: block; width: 100%; padding: 0; margin: 0 0 8px;
   border: 0; border-radius: 0; background: transparent; color: var(--text-1); box-shadow: none;
@@ -882,12 +882,12 @@ function trapFocus(event: KeyboardEvent) {
 .note-surface .fs-col :deep(.note-editor) { flex: 1; display: flex; flex-direction: column; }
 .note-surface .fs-col :deep(.note-editor > div:has(> .ProseMirror)) { flex: 1; display: flex; flex-direction: column; }
 .note-surface .fs-col :deep(.ProseMirror) {
-  flex: 1; min-height: 120px; padding: 0; font-size: 14px; line-height: 1.85;
+  flex: 1; min-height: 120px; padding: 0; font-size: 15px; line-height: 1.85;
 }
 .note-surface .note-editor-bar {
   flex: none;
   min-height: 36px;
-  padding: 4px var(--notes-gutter);
+  padding: 3px var(--notes-gutter);
   border-block: 1px solid var(--border);
   background: var(--stage-bg, var(--bg-surface));
   container-type: inline-size;

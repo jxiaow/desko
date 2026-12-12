@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useAuthStore } from '../../stores/auth'
+import AuthLandscape from './AuthLandscape.vue'
+import BrandLogo from '../shared/BrandLogo.vue'
 import AppIcon from '../shared/AppIcon.vue'
 
 const emit = defineEmits<{ setupComplete: [] }>()
@@ -37,9 +39,10 @@ const doSetup = async () => {
 
 <template>
   <main class="setup-page auth-page">
+    <AuthLandscape />
     <section class="setup-stack">
       <header class="setup-header">
-        <span class="brand-mark setup-brand" aria-hidden="true">D</span>
+        <span class="brand-mark setup-brand" aria-hidden="true"><BrandLogo /></span>
         <h1>初始化案头 Desko</h1>
         <p>为本地加密库设置主密码（至少 6 位）</p>
       </header>

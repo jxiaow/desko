@@ -3,6 +3,8 @@
   --border-navigation: color-mix(in srgb, var(--text) 3%, transparent);
   --border-search: var(--border);
 
+  --bg-auth: radial-gradient(ellipse at 50% 90%, var(--accent-soft), transparent 72%);
+  --auth-landscape-display: block;
   --bg-app: var(--sunken);
   --bg-toolbar: var(--bg-app);
   --bg-sidebar: var(--sidebar-bg);
@@ -91,4 +93,9 @@ html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="
     background: Canvas !important;
     backdrop-filter: none !important;
   }
+}
+
+html[data-atmosphere="off"] {
+  --bg-auth: none;
+  --auth-landscape-display: none;
 }

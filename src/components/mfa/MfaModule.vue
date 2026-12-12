@@ -12,6 +12,7 @@ import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { isWebRuntime } from '../../services/runtime'
@@ -393,14 +394,14 @@ watchEffect(() => {
             </div>
             <span class="timer-text" :aria-label="`剩余 ${Math.max(c.remaining, 0)} 秒`">{{ Math.max(c.remaining, 0) }}s</span>
             <button class="card-del" type="button" title="删除" :aria-label="`删除 ${c.issuer || c.label} 的验证码`" @click="confirmDelete(c)">
-              <AppIcon name="x" :size="12" />
+              <AppIcon name="trash" :size="14" />
             </button>
           </div>
           <div class="card-code">{{ c.remaining ? grouped(c) : '··· ···' }}</div>
           <div class="card-copy" :class="{ copied: copiedId === c.id }" aria-live="polite">
             <template v-if="!c.remaining">{{ loadFailed ? '刷新失败，稍后重试' : '正在刷新' }}</template>
             <template v-else-if="copiedId === c.id"><AppIcon name="check" :size="13" /> 已复制</template>
-            <template v-else>点击复制</template>
+            <template v-else><AppIcon name="copy" :size="13" />点击复制</template>
           </div>
           <div class="mfa-progress" aria-hidden="true">
             <div class="mfa-progress-fill" :style="{ width: `${progress(c)}%` }"></div>
@@ -420,8 +421,9 @@ watchEffect(() => {
           <button class="btn btn-primary" type="button" @click="refresh">重试</button>
         </div>
         <div v-else class="state-inner">
+          <EmptyIllustration icon="shield" />
           <h2>还没有验证码</h2>
-          <p>创建第一条记录后，内容将显示在这里。</p>
+          <p>扫描二维码或输入密钥，添加第一个账号。</p>
           <button ref="emptyAddButton" class="btn btn-primary" type="button" @click="openAdd">
             <AppIcon name="plus" :size="13" /> 添加第一条
           </button>
@@ -547,7 +549,7 @@ watchEffect(() => {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--rim);
-  padding: 16px 18px 18px;
+  padding: calc(var(--list-row-padding) + 2px) 18px;
   transition: border-color var(--transition), background-color var(--transition);
 }
 .mfa-grid .mfa-token:hover { border-color: var(--border-hi); }
@@ -558,10 +560,12 @@ watchEffect(() => {
 .card-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; flex: 1; min-width: 0; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .card-issuer, .card-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-issuer { color: var(--text-1); font-weight: 600; line-height: 20px; }
+.card-issuer { font-size: var(--text-content); color: var(--text-1); font-weight: 600; line-height: 20px; }
 .card-label { grid-column: 2; color: var(--text-2); font-size: var(--text-label); }
-.timer-text { align-self: flex-start; flex: none; font: var(--text-xs)/20px var(--font-mono); color: var(--text-3); }
-.card-del { display: grid; place-items: center; position: relative; z-index: 2; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); cursor: pointer; }
+.timer-text { align-self: flex-start; flex: none; font: 500 var(--text-xs)/24px var(--font-mono); color: var(--text-brand); padding: 0 7px; background: var(--accent-soft); border-radius: 7px; }
+.expiring .timer-text { background: var(--danger-bg); }
+.card-del { display: grid; place-items: center; position: relative; z-index: 2; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); cursor: pointer; }
+@media (max-width: 760px) { .card-del { width: 34px; height: 34px; } }
 .card-del:hover { background: var(--hover-bg); color: var(--danger); }
 .card-code {
   width: fit-content;

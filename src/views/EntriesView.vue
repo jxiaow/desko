@@ -6,7 +6,7 @@ import { useBatch } from '../composables/useBatch'
 import type { Entry } from '../types'
 import EntriesModule from '../components/entries/EntriesModule.vue'
 import EntryFormDialog from '../components/entries/EntryFormDialog.vue'
-import AppIcon from '../components/shared/AppIcon.vue'
+import EmptyIllustration from '../components/shared/EmptyIllustration.vue'
 import DetailDialog from '../components/entries/DetailDialog.vue'
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useToastStore } from '../stores/toast'
@@ -263,7 +263,7 @@ const duplicateEntry = async (entry: Entry) => {
     @open-url="openUrl"
   />
   <div v-else class="detail-empty-state entries-empty-detail">
-    <div class="detail-empty-icon"><AppIcon name="navEntries" :size="20" /></div>
+    <EmptyIllustration icon="navEntries" />
     <h2 class="detail-empty-title">未选择条目</h2>
     <p class="detail-empty-desc">选择左侧的收藏查看详情。</p>
   </div>

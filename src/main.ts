@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import router from './router'
 import { setupGlobalTips } from './utils/tooltip'
+import { initializeDensity } from './services/density'
 import { initializeAppearance } from './services/theme'
 import { initializeWindowMaterial } from './services/windowMaterial'
 import { initializeSidebar } from './services/sidebar'
@@ -17,6 +18,7 @@ async function bootstrap() {
   document.documentElement.setAttribute('data-layout', 'workspace')
   // 挂载前落 Web 标记：首屏还没有文字，字体档在这一步就位就不会去要那 2.7 MB。
   markWebRuntimeRoot()
+  initializeDensity()
   // 先把主题挂上再挂载：否则墨色主题会先闪一屏纸色
   await initializeAppearance({ workspaceLayout: true })
   // 侧栏状态在挂载前就位，避免先画展开再跳收起。

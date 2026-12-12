@@ -58,7 +58,7 @@ for (const [width, height, theme] of [[800, 600, 'paper'], [1040, 670, 'ink']] a
     await page.mouse.move(0, 0)
     await page.screenshot({ path: `.tmp/mfa-layout/${width}.png`, animations: 'disabled' })
     const stage = page.locator('.stage-bar')
-    await expect(stage).toHaveCSS('height', '44px')
+    await expect(stage).toHaveCSS('height', '54px')
     const trigger = stage.getByRole('button', { name: '添加验证码', exact: true })
     await trigger.click()
     const dialog = page.getByRole('dialog', { name: '添加验证码' })

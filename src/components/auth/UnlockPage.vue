@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { isWebRuntime } from '../../services/runtime'
 import { useAuthStore } from '../../stores/auth'
+import AuthLandscape from './AuthLandscape.vue'
+import BrandLogo from '../shared/BrandLogo.vue'
 import AppIcon from '../shared/AppIcon.vue'
 
 const emit = defineEmits<{ unlockComplete: [] }>()
@@ -124,6 +126,7 @@ onUnmounted(() => {
 
 <template>
   <main class="unlock-page auth-page">
+    <AuthLandscape />
     <div class="lock-stack" ref="stackEl">
       <header v-if="!webRuntime" class="lock-clock">
         <div class="lock-time" aria-label="当前时间">{{ currentTime }}</div>
@@ -173,7 +176,7 @@ onUnmounted(() => {
         <div class="unlock-error-slot auth-error-slot" aria-live="polite"><span id="unlock-error" class="unlock-error">{{ unlockErr }}</span></div>
       </form>
 
-      <footer v-if="webRuntime" class="lock-brand"><span class="brand-mark" aria-hidden="true">D</span><span>案头 Desko · 本地加密保护</span></footer>
+      <footer v-if="webRuntime" class="lock-brand"><span class="brand-mark" aria-hidden="true"><BrandLogo /></span><span>案头 Desko · 本地加密保护</span></footer>
     </div>
   </main>
 </template>
@@ -189,7 +192,7 @@ onUnmounted(() => {
   text-align: center;
 }
 .lock-time {
-  font: 600 64px/1 var(--font-mono);
+  font: 550 clamp(60px, 7vw, 82px)/1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.04em;
 }
@@ -208,12 +211,12 @@ onUnmounted(() => {
   text-wrap: balance;
 }
 .auth-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.lock-form { width: min(300px, 100%); display: grid; gap: 10px; }
+.lock-form { width: min(320px, 100%); display: grid; gap: 12px; }
 .lock-quote + .lock-form { margin-top: 6px; }
-.unlock-btn { height: 36px; font-size: var(--text-sm); }
+.unlock-btn { font-size: var(--text-content); }
 .lock-title + .lock-form .auth-error-slot { position: static; min-height: 18px; margin-top: 0; }
 .lock-brand { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
-.lock-brand .brand-mark { width: 16px; height: 16px; font-size: 10px; }
+.lock-brand .brand-mark { width: 24px; height: 24px; }
 .quote-ch {
   display: inline-block;
   opacity: 0;

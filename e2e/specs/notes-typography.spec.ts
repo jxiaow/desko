@@ -31,11 +31,11 @@ async function openRead(page: Page, width = 1440, height = 900) {
   await expect(page.locator('.fs-title')).toHaveText('设计稿评审')
 }
 
-/** 正文列左缘 vs 底栏工具列左缘：书写面上两者必须落在同一条竖直线上 */
+/** 正文列左缘 vs 编辑工具列左缘：书写面上两者必须落在同一条竖直线上 */
 function columnGeometry(page: Page) {
   return page.evaluate(() => {
     const doc = document.querySelector('.fs .note-editor.v-full .ProseMirror') as HTMLElement
-    const toolbar = document.querySelector('.fs-foot .note-toolbar') as HTMLElement
+    const toolbar = document.querySelector('.note-editor-bar .note-toolbar') as HTMLElement
     const button = toolbar.querySelector('button') as HTMLElement
     const scroll = document.querySelector('.fs-scroll') as HTMLElement
     const d = doc.getBoundingClientRect()
@@ -51,13 +51,13 @@ function columnGeometry(page: Page) {
 }
 
 test.describe('Notes 排版尺度', () => {
-  test('阅读层：14px 正文、20px 标题、顶行元信息', async ({ page }) => {
+  test('阅读层：15px 正文、宽屏 25px 标题、顶行元信息', async ({ page }) => {
     await openRead(page)
     const view = page.locator('.fs-view')
-    await expect(view).toHaveCSS('font-size', '14px')
-    await expect(view).toHaveCSS('line-height', '25.9px')
-    await expect(page.locator('.fs-title')).toHaveCSS('font-size', '20px')
-    await expect(page.locator('.fs-title')).toHaveCSS('line-height', '28px')
+    await expect(view).toHaveCSS('font-size', '15px')
+    await expect(view).toHaveCSS('line-height', '27.75px')
+    await expect(page.locator('.fs-title')).toHaveCSS('font-size', '25px')
+    await expect(page.locator('.fs-title')).toHaveCSS('line-height', '36.25px')
     await expect(page.locator('.inline-note-meta time')).toBeVisible()
 
     // 首块被提升为阅读标题并藏掉，正文里的第二个标题按次级尺度排
@@ -117,7 +117,7 @@ test.describe('Notes 排版尺度', () => {
     await expect(pm.locator('s')).toHaveCount(1)
   })
 
-  test('全屏书写：首块标题与阅读同尺度，底栏与正文列同左缘', async ({ page }) => {
+  test('全屏书写：首块标题与阅读同尺度，工具栏与正文列同左缘', async ({ page }) => {
     await openRead(page)
     await page
       .locator('.workspace-surface > .fs > .fs-head')
@@ -128,17 +128,17 @@ test.describe('Notes 排版尺度', () => {
 
     const first = page.getByRole('textbox', { name: '笔记标题' })
     await expect(first).toHaveValue('设计稿评审')
-    await expect(first).toHaveCSS('font-size', '20px')
-    await expect(first).toHaveCSS('line-height', '28px')
+    await expect(first).toHaveCSS('font-size', '25px')
+    await expect(first).toHaveCSS('line-height', '36.25px')
     // 书写面与阅读面共用同一条上下留白
     const topInset = await page.evaluate(() => {
       const scroll = document.querySelector('.fs-scroll')!.getBoundingClientRect()
       const block = document.querySelector('.note-title-input')!.getBoundingClientRect()
       return block.top - scroll.top
     })
-    expect(Math.abs(topInset - 6)).toBeLessThanOrEqual(1)
+    expect(Math.abs(topInset - 8)).toBeLessThanOrEqual(1)
 
-    // 1440 列宽顶满 680；1040 与 800 让列宽跟着收缩，底栏仍要贴住同一条左缘
+    // 大屏和窄窗下，工具栏都要和正文左对齐
     for (const width of [1440, 1040, 800]) {
       await page.setViewportSize({ width, height: 900 })
       await expect
@@ -151,7 +151,7 @@ test.describe('Notes 排版尺度', () => {
         })
         .toEqual({ aligned: true, overflowX: 0 })
       const g = await columnGeometry(page)
-      expect(g.buttonHeight).toBe(22)
+      expect(g.buttonHeight).toBe(24)
     }
   })
 
@@ -168,8 +168,8 @@ test.describe('Notes 排版尺度', () => {
 
     const hangs = view.locator(':scope > p.tp-hang')
     await expect(hangs).toHaveCount(2)
-    await expect(hangs.first()).toHaveCSS('padding-left', '23.625px')
-    await expect(hangs.first()).toHaveCSS('text-indent', '-23.625px')
+    await expect(hangs.first()).toHaveCSS('padding-left', '26.25px')
+    await expect(hangs.first()).toHaveCSS('text-indent', '-26.25px')
 
     // 段距 12；手写列表同组 6、组后回正文 20
     const ps = view.locator(':scope > p')
@@ -185,8 +185,8 @@ test.describe('Notes 排版尺度', () => {
     await expect(pm).toBeVisible()
     const folded = pm.locator(':scope > p.tp-blank').first()
     await expect(folded).toHaveCSS('margin-top', '0px')
-    expect(await folded.evaluate(el => parseFloat(getComputedStyle(el).minHeight))).toBeCloseTo(24.975, 1)
+    expect(await folded.evaluate(el => parseFloat(getComputedStyle(el).minHeight))).toBeCloseTo(27.75, 1)
     expect(await folded.evaluate(el => getComputedStyle(el.nextElementSibling!).marginTop)).toBe('0px')
-    await expect(pm.locator(':scope > p.tp-hang').first()).toHaveCSS('padding-left', '23.625px')
+    await expect(pm.locator(':scope > p.tp-hang').first()).toHaveCSS('padding-left', '26.25px')
   })
 })

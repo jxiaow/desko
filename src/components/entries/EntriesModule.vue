@@ -7,6 +7,7 @@ import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { useGridKeys } from '../../composables/useGridKeys'
 import { usePageActive } from '../../composables/usePageActive'
 import AppIcon from '../shared/AppIcon.vue'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import EntryBrandTile from './EntryBrandTile.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
@@ -37,6 +38,8 @@ const props = defineProps<{
 
 /** 批量钮的口径只等于屏幕上这一屏：筛选生效时钮名换成本屏方言，语义随之收窄 */
 const filtersActive = computed(() => !!props.searchKeyword || props.activeTab !== 'all')
+const firstEntry = computed(() => !props.loading && !props.loadError && !props.filteredEntries.length
+  && !filtersActive.value && !props.detailOpen && !props.isBatchMode)
 
 const emit = defineEmits<{
   'update:searchKeyword': [value: string]
@@ -126,7 +129,7 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="content-inner entries-split" :class="{ 'entries-has-detail': detailOpen, 'entries-standalone': !workspaceLayout }">
+  <div class="content-inner entries-split" :class="{ 'entries-has-detail': detailOpen, 'entries-first-use': firstEntry, 'entries-standalone': !workspaceLayout }">
     <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
     <div class="page-bar entries-workbar" :class="{ 'stage-bar': !workspaceLayout }">
       <h1 v-if="!workspaceLayout" class="stage-title">网址收藏</h1>
@@ -184,7 +187,7 @@ watchEffect(() => {
     </PopoverMenu>
 
     <div ref="listPane" class="split-l entries-list-pane" :inert="formBusy">
-      <div class="entry-list-filter">
+      <div v-if="!firstEntry" class="entry-list-filter">
         <button class="btn-secondary" type="button" aria-label="收藏分类" :aria-expanded="moreOpen" aria-haspopup="menu"
           @click="toggleMore($event.currentTarget as HTMLElement)">
           <span>分类：{{ activeCategory?.name || '全部' }}</span><AppIcon name="chevDown" :size="12" />
@@ -255,7 +258,8 @@ watchEffect(() => {
       <button class="btn-secondary retry-btn" @click="emit('retryLoad')">重试</button>
     </div>
     <div v-else class="empty-state module-empty-state" :class="{ 'is-filter': filtersActive }">
-      <div class="empty-icon"><AppIcon :name="filtersActive ? 'searchEmpty' : 'navEntries'" :size="24" /></div>
+      <EmptyIllustration v-if="firstEntry" icon="navEntries" />
+      <div v-else class="empty-icon"><AppIcon :name="filtersActive ? 'searchEmpty' : 'navEntries'" :size="24" /></div>
       <h2 class="empty-title">{{ filtersActive ? '未找到匹配结果' : '暂无条目' }}</h2>
       <p class="empty-desc">{{ filtersActive ? '换个关键词，或清除筛选查看全部收藏。' : '把常用网站收在一起，下次一键打开。' }}</p>
       <div class="empty-actions">
@@ -291,9 +295,12 @@ watchEffect(() => {
 
 <style scoped>
 .content-inner.entries-split { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; scrollbar-gutter: auto; min-width: 0; width: 100%; }
+.entries-first-use .entries-list-pane { grid-column: 1 / -1; display: flex; flex-direction: column; border: 0; }
+.entries-first-use .module-empty-state { flex: 1 0 auto; }
+.entries-first-use .entries-detail-pane { display: none; }
 .entries-list-pane { min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--border-subtle); }
-.entry-list-filter { display: flex; align-items: center; gap: 10px; position: sticky; z-index: 2; top: 0; height: 40px; padding: 0 12px; color: var(--text-muted); background: var(--stage-bg); border-bottom: 1px solid var(--border-subtle); }
-.entry-list-filter button { min-height: 24px; height: 24px; padding-inline: 9px; font-size: var(--text-label); border-radius: 6px; min-width: 0; white-space: nowrap; }
+.entry-list-filter { display: flex; align-items: center; gap: 10px; position: sticky; z-index: 2; top: 0; height: var(--list-filter-height); padding: 0 12px; margin-bottom: var(--list-inset); color: var(--text-muted); background: var(--stage-bg); border-bottom: 1px solid var(--border-subtle); }
+.entry-list-filter button { min-height: var(--list-filter-control); height: var(--list-filter-control); padding-inline: 9px; font-size: var(--text-label); border-radius: 6px; min-width: 0; white-space: nowrap; }
 .entry-list-filter .btn-secondary { background: var(--surface); border: 1px solid var(--border); }
 .entry-list-filter button span { overflow: hidden; text-overflow: ellipsis; }
 .entries-list-pane .entry-card {
@@ -303,11 +310,13 @@ watchEffect(() => {
   column-gap: 12px;
   row-gap: 0;
   align-items: center;
-  min-height: 57px;
-  padding: 10px 12px;
-  border: 0;
-  border-bottom: 1px solid var(--border-subtle);
-  border-radius: 0;
+  min-height: var(--entry-row-height);
+  margin: var(--list-gap) var(--list-inset);
+  width: auto;
+  scroll-margin-block-start: calc(var(--list-filter-height) + var(--list-gap));
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--list-radius);
   box-shadow: none;
   background: transparent;
 }
@@ -341,8 +350,9 @@ watchEffect(() => {
   white-space: nowrap;
   transition: color var(--transition);
 }
-.entries-list-pane .entry-card.entry-current .ec-name { color: var(--text); font-weight: 600; }
-.entries-list-pane .entry-card:last-child { border-bottom-color: transparent; }
+.entries-list-pane .entry-card.entry-current .ec-name { color: var(--text-brand); font-weight: 600; }
+.entries-list-pane .entry-card.entry-current { border-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+
 .entries-list-pane .entry-card .ec-domain .u-host { color: inherit; }
 .entries-list-pane .entry-card:not(.selected):not(.entry-current):hover { background-color: var(--hover); }
 .entries-list-pane .entry-card.entry-current, .entry-draft-row { background: var(--selected-bg); }
@@ -404,7 +414,7 @@ watchEffect(() => {
   .entries-split:has(.batch-dock) .entries-list-pane { padding-bottom: 118px; }
   .entries-list-pane, .entries-detail-pane { flex: 1; }
   .entries-list-pane { border-right: 0; }
-  .entries-list-pane .entry-card, .entry-draft-row { padding: 14px 16px; }
+  .entries-list-pane .entry-card, .entry-draft-row { padding: 10px 12px; }
   .entries-split:not(.entries-has-detail) .entries-detail-pane, .entries-has-detail .entries-list-pane { display: none; }
   :global(.workspace-main:has(.entries-has-detail) .workspace-head),
   :global(.app-root:has(.entries-has-detail) .titlebar-outer),

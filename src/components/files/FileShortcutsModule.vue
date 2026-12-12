@@ -8,6 +8,7 @@ import { useConfirmStore } from '../../stores/confirm'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useGridKeys } from '../../composables/useGridKeys'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { onOpenRecord } from '../../composables/useRecordNavigation'
@@ -420,8 +421,9 @@ watchEffect(() => {
         <button class="btn btn-ghost" type="button" @click="clearFilters">清除筛选</button>
       </div>
       <div v-else class="state-inner">
+        <EmptyIllustration icon="folderOpen" />
         <h2 class="empty-title">还没有文件快捷方式</h2>
-        <p>{{ webRuntime ? '请在桌面端添加文件快捷方式，之后可在这里访问。' : '创建第一条快捷方式后，内容将显示在这里。' }}</p>
+        <p>{{ webRuntime ? '请在桌面端添加文件快捷方式，之后可在这里访问。' : '添加常用文件或目录，随时打开或复制路径。' }}</p>
         <button v-if="!webRuntime" class="btn btn-primary" type="button" @click="showAddDialog = true">
           <AppIcon name="plus" :size="14" />添加第一条
         </button>
@@ -447,13 +449,14 @@ watchEffect(() => {
           @contextmenu="openContextMenu($event, shortcut)"
         >
           <div class="row-identity">
-            <span v-if="shortcut.shortcut_type === 'folder'" class="avatar folder-avatar" aria-label="目录">DIR</span>
-            <span v-else class="avatar" :title="getFileExt(webRuntime ? shortcut.name : shortcut.path).toUpperCase()">
+            <span v-if="shortcut.shortcut_type === 'folder'" class="avatar folder-avatar" aria-label="目录"><AppIcon name="folder" :size="18" /></span>
+            <span v-else class="avatar file-avatar" :data-ext="getFileExt(webRuntime ? shortcut.name : shortcut.path)" :title="getFileExt(webRuntime ? shortcut.name : shortcut.path).toUpperCase()">
               {{ getFileExt(webRuntime ? shortcut.name : shortcut.path).toUpperCase() || 'FILE' }}
             </span>
             <span class="row-name" :title="shortcut.name">{{ shortcut.name }}</span>
           </div>
-          <span v-if="!webRuntime" class="mono shortcut-path" :title="shortcut.path">{{ shortcut.path }}</span>
+          <AppIcon v-if="webRuntime" class="browser-action" :name="shortcut.shortcut_type === 'folder' ? 'chevRight' : 'download'" :size="16" />
+          <span v-else class="mono shortcut-path" :title="shortcut.path">{{ shortcut.path }}</span>
           <div v-if="!webRuntime" class="row-acts" @click.stop>
             <button class="btn btn-ghost" type="button" @click="openShortcut(shortcut)">打开</button>
             <button
@@ -580,14 +583,14 @@ watchEffect(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  min-height: 44px;
+  min-height: var(--stage-header-height);
   padding: 6px 18px;
   border-bottom: 1px solid var(--border);
   pointer-events: auto;
 }
 .files-module > .files-stage-bar { flex: 0 0 auto; }
 .bar-l, .bar-r { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.stage-title { font-size: var(--text-base); font-weight: var(--weight-semibold); letter-spacing: -0.01em; margin: 0; white-space: nowrap; }
+.stage-title { font-size: var(--stage-title-size); font-weight: 650; letter-spacing: -0.01em; margin: 0; white-space: nowrap; }
 .seg { flex-shrink: 0; }
 .seg button { white-space: nowrap; }
 .search-wrap {
@@ -663,11 +666,12 @@ watchEffect(() => {
   font-weight: var(--weight-medium);
 }
 .t-head > :last-child { text-align: right; }
-.t-row { min-height: 46px; padding-block: 7px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.t-row { min-height: var(--table-row-height); padding-block: 7px; border-bottom: 1px solid var(--border); cursor: pointer; }
 .t-row:last-child { border-bottom: 0; }
 .t-row:hover { background: var(--hover-bg); }
 .t-row:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
-.browser-list .t-row { grid-template-columns: minmax(0, 1fr); }
+.browser-list .t-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.browser-action { color: var(--text-muted); }
 .row-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .avatar {
   display: block;
@@ -683,14 +687,21 @@ watchEffect(() => {
   color: var(--text-2);
   font: 600 11px/30px var(--font-mono);
 }
-.folder-avatar { background: var(--accent-soft); color: var(--accent); }
+.folder-avatar { display: grid; place-items: center; background: var(--accent-soft); color: var(--text-brand); }
+.file-avatar { font-size: 10px; }
+.file-avatar[data-ext="pdf"] { background: var(--danger-bg); color: var(--danger); }
+.file-avatar:is([data-ext="xlsx"], [data-ext="xls"], [data-ext="csv"]) { background: var(--accent-soft); color: var(--text-brand); }
+.file-avatar:is([data-ext="doc"], [data-ext="docx"], [data-ext="md"]) { background: color-mix(in srgb, var(--usage-fresh) 12%, transparent); color: color-mix(in srgb, var(--usage-fresh) 65%, var(--text)); }
 .row-name, .shortcut-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-name { font-weight: 500; color: var(--text-1); }
 .mono { font-family: var(--font-mono), var(--font-ui); font-variant-numeric: tabular-nums; }
 .mono::placeholder { font-family: var(--font-ui); }
-.shortcut-path { font-size: 12px; color: var(--text-2); }
+.shortcut-path { font-size: var(--text-sm); color: var(--text-muted); }
 .row-acts { display: flex; justify-content: flex-end; gap: 4px; }
-.row-acts .btn { height: 24px; padding-inline: 8px; }
+.row-acts .btn { height: 28px; padding-inline: 8px; }
+.shortcut-list .row-acts .btn-ghost { background: none; border-color: transparent; }
+.shortcut-list .row-acts .btn-ghost:hover, .shortcut-list .row-acts .btn-ghost[aria-expanded="true"] { background: var(--surface); border-color: var(--border-hi); }
+.shortcut-list .row-acts .btn-ghost:first-child { color: var(--text-brand); }
 .copy-button { min-width: 60px; }
 .copied { color: var(--success); }
 @container file-list (max-width: 510px) {

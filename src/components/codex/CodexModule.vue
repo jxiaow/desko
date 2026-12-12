@@ -61,6 +61,7 @@ import {
 } from '../../services/codexState'
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import CreateAction from '../shared/CreateAction.vue'
 import OptionSelect from '../shared/OptionSelect.vue'
@@ -834,7 +835,7 @@ watchEffect(() => {
       </div>
 
       <div v-if="view === 'accounts' && !accounts.length" class="empty-state module-empty-state">
-        <div class="empty-icon"><AppIcon name="navCodex" :size="24" /></div>
+        <EmptyIllustration :icon="accountsError ? 'alert' : 'navCodex'" />
         <div class="empty-title">{{ accountsError ? '无法加载 Codex 账号' : '还没有 Codex 账号' }}</div>
         <div class="empty-desc">{{ accountsError || '登录或导入已有凭据，集中管理账号与配额。' }}</div>
         <div class="empty-actions">

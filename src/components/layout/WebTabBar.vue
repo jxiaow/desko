@@ -21,11 +21,11 @@ const moreSelected = computed(() => !visible.value.some(item => modulePath(item.
   <nav class="web-tabbar" aria-label="底部导航">
     <router-link v-for="item in visible" :key="item.id" :to="modulePath(item.id)" class="web-tabbar-item"
       :aria-current="route.path === modulePath(item.id) ? 'page' : undefined">
-      <AppIcon :name="moduleById(item.id).icon" :size="16" /><span>{{ item.label }}</span>
+      <AppIcon :name="moduleById(item.id).icon" :size="19" /><span>{{ item.label }}</span>
     </router-link>
     <button class="web-tabbar-item" type="button" :class="{ 'more-selected': moreSelected || moreOpen }"
       aria-haspopup="dialog" aria-controls="web-module-navigation" :aria-expanded="moreOpen" @click="emit('more')">
-      <AppIcon name="navMenu" :size="16" /><span>更多</span>
+      <AppIcon name="navMenu" :size="19" /><span>更多</span>
     </button>
   </nav>
 </template>
@@ -48,8 +48,9 @@ const moreSelected = computed(() => !visible.value.some(item => modulePath(item.
     flex-direction: column;
     justify-content: center;
     align-items: center;
+    position: relative;
     min-width: 0;
-    gap: 3px;
+    gap: 4px;
     padding: 0 4px;
     border: 0;
     background: transparent;
@@ -60,7 +61,16 @@ const moreSelected = computed(() => !visible.value.some(item => modulePath(item.
     text-decoration: none;
     cursor: pointer;
   }
-  .web-tabbar-item:is([aria-current="page"], .more-selected) { color: var(--accent); font-weight: 600; }
+  .web-tabbar-item:is([aria-current="page"], .more-selected) { color: var(--text-brand); font-weight: 600; }
+  .web-tabbar-item:is([aria-current="page"], .more-selected)::before {
+    content: '';
+    position: absolute;
+    inset-block-start: 0;
+    width: 32px;
+    height: 3px;
+    background: var(--accent);
+    border-radius: 0 0 4px 4px;
+  }
   .web-tabbar-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 }
 </style>

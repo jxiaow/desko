@@ -261,7 +261,7 @@ for (const theme of ['paper', 'ink']) {
         await expect(row).toHaveCSS('flex-direction', 'column')
       } else {
         await expect(header).toHaveCSS('height', '34px')
-        await expect(row).toHaveCSS('min-height', '46px')
+        await expect(row).toHaveCSS('min-height', '56px')
       }
       await expect(row.locator('.avatar')).toHaveCSS('width', '30px')
       await expect(row.locator('.shortcut-path')).toHaveCSS('white-space', 'nowrap')

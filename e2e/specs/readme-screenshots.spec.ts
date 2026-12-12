@@ -20,7 +20,8 @@ for (const theme of ['paper', 'ink']) {
   test(`notes ${theme}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await bootUnlocked(page, { settings: { ...settings, theme }, notes: notes.map(note => ({ ...note, content_html: `<h2>${note.title}</h2>${note.content_html}` })) }, '/notes')
-    await expect(page.getByText('把灵感留在手边', { exact: true }).first()).toBeVisible()
+    await page.locator('.note-list-row').filter({ hasText: '把灵感留在手边' }).click()
+    await expect(page.locator('.fs-view')).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
     await page.mouse.move(0, 0)
     await page.screenshot({ path: `docs/images/notes-${theme}.png`, animations: 'disabled' })

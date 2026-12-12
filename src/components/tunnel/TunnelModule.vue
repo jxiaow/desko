@@ -196,7 +196,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
     </Teleport>
     <Teleport v-if="loaded && pageActive" :to="workspaceToolbarTarget" :disabled="!workspaceLayout" defer>
       <div class="tunnel-toolbar">
-        <button v-if="canToggle || services.length" class="btn-secondary toggle-btn" :class="{ 'stop-btn': status?.alive }"
+        <button v-if="canToggle || services.length" class="btn-secondary toggle-btn" :class="{ 'ghost-danger': status?.alive }"
           type="button" :disabled="busy || !canToggle || servicesCard?.acting" :aria-busy="busy" @click="toggle">
           {{ busy ? '处理中…' : status?.alive ? '停止隧道' : '启动隧道' }}
         </button>
@@ -335,8 +335,6 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
 .tunnel-heading.stage-bar + .tunnel-toolbar { margin-bottom: 12px; }
 .tunnel-toolbar { justify-content: flex-end; flex: 1 1 auto; flex-wrap: wrap; min-width: 0; pointer-events: auto; }
 .tunnel-toolbar button { flex: none; height: 28px; padding-inline: 10px; font-size: var(--text-label); white-space: nowrap; }
-.tunnel-toolbar .stop-btn { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
-.tunnel-toolbar .stop-btn:hover:not(:disabled) { color: var(--danger-hover); }
 .tunnel-status { gap: 5px; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
 .status-dot.ok, .txt-ok { color: var(--ok); }

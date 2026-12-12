@@ -51,8 +51,13 @@ const FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI
 const MONO = '"Cascadia Code", "JetBrains Mono", "SF Mono", Consolas, "Microsoft YaHei UI", monospace'
 
 /** 预览、复制和保存共享同一份本地 PNG。 */
-export async function renderUsagePoster(data: UsagePosterData, theme: UsagePosterTheme, showCost: boolean, accent?: string): Promise<Blob> {
-  const canvas = document.createElement('canvas')
+export async function renderUsagePoster(
+  data: UsagePosterData,
+  theme: UsagePosterTheme,
+  showCost: boolean,
+  accent?: string,
+  canvas = document.createElement('canvas'),
+): Promise<Blob> {
   const { width, height } = USAGE_POSTER_SIZE
   canvas.width = width
   canvas.height = height

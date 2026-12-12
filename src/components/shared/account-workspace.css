@@ -97,7 +97,7 @@
 }
 .cx-account-head > :last-child { text-align: right; }
 .codex-content .cx-account-list .acc-row {
-  min-height: 48px;
+  min-height: max(48px, var(--table-row-height));
   padding-block: 7px;
   margin: 0;
   border: 0;
@@ -214,7 +214,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: 'identity identity' 'quota quota' 'plan actions';
     gap: 7px 6px;
-    padding: 12px 14px;
+    padding: var(--list-row-padding) 14px;
   }
   :global(:is(.app-root.web-runtime, .agy-page) .cx-account-list .acc-main) { grid-area: identity; padding-inline-end: 48px; }
   :global(:is(.app-root.web-runtime, .agy-page) .cx-account-list .acc-quota) { grid-area: quota; }

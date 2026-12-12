@@ -120,7 +120,7 @@ function onDirectoryClick(event: MouseEvent) {
   position: relative;
   z-index: 26;
   flex: 0 0 auto;
-  min-height: 44px;
+  min-height: var(--stage-header-height);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -132,7 +132,7 @@ function onDirectoryClick(event: MouseEvent) {
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  margin-inline-end: 8px;
+  margin-inline-end: 12px;
 }
 .workspace-page-count {
   color: var(--text-muted);
@@ -143,8 +143,8 @@ function onDirectoryClick(event: MouseEvent) {
 .workspace-page-title {
   margin: 0;
   color: var(--text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
+  font-size: var(--stage-title-size);
+  font-weight: 650;
   letter-spacing: -0.01em;
   white-space: nowrap;
 }

@@ -4,8 +4,8 @@ import { lab } from '../../scripts/lib/theme-tokens.mjs'
 
 // 正式桌面使用纸/墨两套底色和十二种强调色；通过真实设置入口验证全部组合。
 const BASES = {
-  paper: { name: '瓷白浅色', pol: 'light', bg: 'rgb(255, 255, 255)', text: 'rgb(16, 19, 24)' },
-  ink: { name: '曜石深色', pol: 'dark', bg: 'rgb(18, 20, 26)', text: 'rgb(244, 246, 251)' },
+  paper: { name: '瓷白浅色', pol: 'light', bg: 'rgb(255, 255, 255)', text: 'rgb(15, 23, 42)' },
+  ink: { name: '曜石深色', pol: 'dark', bg: 'rgb(24, 24, 27)', text: 'rgb(241, 245, 249)' },
 } as const
 const ACCENT_HEX = {
   light: { ink: '#2563ab', celadon: '#059669', clay: '#ad4c16', plum: '#7e40a9', rose: '#ae315c', amber: '#96620b', graphite: '#526276', indigo: '#4f46ba', brick: '#b23a34', olive: '#577623', teal: '#087870', sand: '#80644b' },
@@ -190,7 +190,7 @@ test.describe('主题', () => {
     }
   })
 
-  test('toast 随当前主题切换反色背景', async ({ page }) => {
+  test('toast 随主题切换为对应的表面和文字颜色', async ({ page }) => {
     // 自动锁定行要有值才可用，否则数字框跟着开关一起禁用
     await bootUnlocked(page, { settings: { theme: 'ink', accent: 'plum', auto_lock_timeout: '5' } })
     const dialog = await openSettings(page, 'security')
@@ -211,8 +211,8 @@ test.describe('主题', () => {
     }
 
     const EXPECT: Record<'paper' | 'ink', { bg: string; color: string }> = {
-      ink: { bg: BASES.ink.text, color: BASES.ink.bg },
-      paper: { bg: BASES.paper.text, color: BASES.paper.bg },
+      ink: { bg: 'rgb(40, 40, 45)', color: BASES.ink.text },
+      paper: { bg: BASES.paper.bg, color: BASES.paper.text },
     }
     const order: Array<'paper' | 'ink'> = ['ink', 'paper']
     for (const [i, base] of order.entries()) {
@@ -224,13 +224,12 @@ test.describe('主题', () => {
     }
   })
 
-  test('标题栏品牌使用原型的 18px 渐变方标', async ({ page }) => {
+  test('标题栏显示与手机导航一致的 Desko 渐变标识', async ({ page }) => {
     await bootUnlocked(page, { settings: { theme: 'paper', accent: 'plum' } })
     const mark = page.locator('.titlebar-app .brand-mark')
-    await expect(mark).toHaveCSS('width', '18px')
-    await expect(mark).toHaveCSS('height', '18px')
-    await expect(mark).toHaveCSS('border-radius', '5px')
-    await expect(mark).toHaveCSS('background-image', /linear-gradient/)
-    await expect(mark).toHaveText('D')
+    await expect(mark).toHaveCSS('width', '32px')
+    await expect(mark).toHaveCSS('height', '32px')
+    await expect(mark.locator('svg.brand-logo')).toBeVisible()
+    await expect(mark.locator('linearGradient stop')).toHaveCount(3)
   })
 })

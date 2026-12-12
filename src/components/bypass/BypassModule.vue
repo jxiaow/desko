@@ -13,6 +13,7 @@ import {
 import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
 import AppIcon from '../shared/AppIcon.vue'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import BypassProbeDialog from './BypassProbeDialog.vue'
 import BypassApplyDialogs from './BypassApplyDialogs.vue'
@@ -837,7 +838,7 @@ watchEffect(() => {
         </section>
 
         <div v-if="!targets.length" class="panel empty-state">
-          <div class="empty-icon"><AppIcon name="navBypass" :size="24" /></div>
+          <EmptyIllustration icon="navBypass" />
           <div class="empty-title">清单为空</div>
           <div class="empty-desc bypass-empty-desc">仅桌面版可用。先探测并加入清单，再选择网卡并应用配置。</div>
         </div>
@@ -898,8 +899,8 @@ watchEffect(() => {
 }
 :global(.workspace-main:has(.network-direct) > .workspace-head) { display: none; }
 .stage-bar, .bar-l, .bar-r { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; white-space: nowrap; }
-.stage-bar { min-height: 44px; flex-shrink: 0; justify-content: space-between; padding: 6px 18px; border-bottom: 1px solid var(--border); }
-.stage-title { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+.stage-bar { min-height: var(--stage-header-height); flex-shrink: 0; justify-content: space-between; padding: 6px 18px; border-bottom: 1px solid var(--border); }
+.stage-title { margin: 0; font-size: var(--stage-title-size); font-weight: 650; letter-spacing: -0.01em; }
 .stage-count, .stage-status { color: var(--text-2); font-size: 12px; }
 .stage-status.bad { color: var(--warn); }
 .bar-r { flex-shrink: 0; }

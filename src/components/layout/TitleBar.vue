@@ -4,6 +4,7 @@ import { isWebRuntime } from '../../services/runtime'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { releaseHover, suppressHover } from '../../utils/hoverGuard'
 import { sidebarCollapsed, setSidebarCollapsed } from '../../services/sidebar'
+import BrandLogo from '../shared/BrandLogo.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import BackupBadge from './BackupBadge.vue'
@@ -144,11 +145,11 @@ onUnmounted(() => {
     <div class="titlebar-drag" @mousedown="startDrag" @dblclick="toggleMaximize"></div>
 
     <div v-if="isLocked && !webRuntime" class="titlebar-brandcell locked-brand" aria-hidden="true">
-      <span class="brand-mark" aria-hidden="true">D</span><span class="titlebar-wordmark">Desko</span>
+      <span class="brand-mark" aria-hidden="true"><BrandLogo /></span><span class="titlebar-wordmark">Desko</span>
     </div>
 
     <div v-if="!isLocked" class="titlebar-brandcell">
-      <button ref="appMenuAnchor" class="titlebar-app" type="button" aria-label="Desko 菜单" title="Desko" aria-haspopup="menu" :aria-expanded="appMenuOpen" @click="appMenuOpen = !appMenuOpen" @dblclick.stop><span class="brand-mark" aria-hidden="true">D</span><span class="titlebar-wordmark">Desko</span></button>
+      <button ref="appMenuAnchor" class="titlebar-app" type="button" aria-label="Desko 菜单" title="Desko" aria-haspopup="menu" :aria-expanded="appMenuOpen" @click="appMenuOpen = !appMenuOpen" @dblclick.stop><span class="brand-mark" aria-hidden="true"><BrandLogo /></span><span class="titlebar-wordmark">Desko</span></button>
       <PopoverMenu v-if="appMenuOpen" :anchor="appMenuAnchor" align="start" :width="176" @close="appMenuOpen = false">
         <div class="app-menu-title">Desko</div>
         <template v-if="webRuntime">
@@ -244,11 +245,11 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  padding: 0 0 0 10px;
+  padding: 0 0 0 7px;
   z-index: 2;
   pointer-events: none;
 }
-.titlebar-brandcell.locked-brand { padding-left: 18px; }
+.titlebar-brandcell.locked-brand { padding-left: 14px; }
 .titlebar-outer .sidebar-toggle {
   position: relative;
   z-index: 2;
@@ -296,12 +297,12 @@ onUnmounted(() => {
 .app-root:not(.web-runtime) .locked-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 3px;
 }
 .titlebar-app {
   width: auto;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 7px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -313,8 +314,9 @@ onUnmounted(() => {
 .titlebar-wordmark {
   display: block;
   color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  font-weight: 650;
   line-height: 20px;
 }
 .locked-brand .titlebar-wordmark { letter-spacing: -0.01em; }
@@ -412,7 +414,25 @@ onUnmounted(() => {
   border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--chip-bg);
   color: var(--text-secondary); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap;
 }
-.quick-trigger kbd { color: var(--text-muted); font: inherit; margin-left: 8px; }
+.quick-trigger kbd {
+  color: var(--text-muted);
+  font: 11px/16px var(--font-ui);
+  margin-inline-start: auto;
+  padding-inline: 5px;
+  background: var(--stage-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+@media (min-width: 900px) {
+  .app-root:not(.sidebar-hidden, .sidebar-collapsed) .titlebar-outer .titlebar-brandcell {
+    width: calc(var(--sidebar-rail-w) - 40px);
+  }
+  .app-root.web-runtime:not(.sidebar-hidden, .sidebar-collapsed) .titlebar-outer .titlebar-brandcell {
+    width: calc(var(--sidebar-rail-w) - 4px);
+  }
+  .quick-trigger { width: clamp(210px, 23vw, 320px); height: 28px; border-radius: 8px; background: var(--surface); }
+}
+
 .quick-trigger:hover { background: var(--hover-chrome); color: var(--text); }
 .quick-trigger:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 899px) {

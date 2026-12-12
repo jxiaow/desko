@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useClipboard } from '../../composables/useClipboard'
@@ -19,6 +19,7 @@ const theme = ref<UsagePosterTheme>(document.documentElement.dataset.base === 'd
 const showCost = ref(!props.hideCost)
 const image = shallowRef<Blob | null>(null)
 const preview = ref('')
+const previewCanvas = ref<HTMLCanvasElement | null>(null)
 const rendering = ref(false)
 const action = ref<'save' | 'copy' | ''>('')
 const error = ref('')
@@ -30,11 +31,15 @@ let active = true
 useEscapeClose(() => emit('close'), () => !action.value)
 
 async function generate() {
+  const canvas = previewCanvas.value
+  if (!canvas) return
   const current = ++generation
   rendering.value = true
   error.value = ''
   try {
-    const blob = await renderUsagePoster(props.data, theme.value, showCost.value, getComputedStyle(document.documentElement).getPropertyValue('--accent').trim())
+    // 绘制完成即可预览，导出仍要等待当前版本的 PNG 编码完成。
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()
+    const blob = await renderUsagePoster(props.data, theme.value, showCost.value, accent, canvas)
     if (!active || current !== generation) return
     if (preview.value) URL.revokeObjectURL(preview.value)
     image.value = blob
@@ -48,7 +53,8 @@ async function generate() {
     if (active && current === generation) rendering.value = false
   }
 }
-watch([theme, showCost], generate, { immediate: true })
+onMounted(generate)
+watch([theme, showCost], generate)
 onBeforeUnmount(() => {
   active = false
   generation++
@@ -120,12 +126,13 @@ async function copyImage() {
           <label v-if="!hideCost" class="poster-cost-toggle"><input v-model="showCost" type="checkbox" :disabled="!!action">展示估算金额</label>
         </div>
         <div class="poster-preview" :aria-busy="rendering">
-          <img v-if="preview && !error" :src="preview" :alt="summary" :width="USAGE_POSTER_SIZE.width" :height="USAGE_POSTER_SIZE.height">
+          <canvas ref="previewCanvas" v-show="rendering" role="img" :aria-label="summary"></canvas>
+          <img v-if="preview && !error && !rendering" :src="preview" :alt="summary" :width="USAGE_POSTER_SIZE.width" :height="USAGE_POSTER_SIZE.height">
           <div v-if="error" class="poster-message" role="alert"><p>{{ error }}</p><button class="btn-secondary" type="button" @click="generate">重试</button></div>
-          <span v-else-if="rendering" class="poster-generating" role="status">正在生成图片…</span>
         </div>
         <p id="usage-share-summary" class="poster-summary">{{ summary }}</p>
-        <p class="poster-image-info">PNG · {{ USAGE_POSTER_SIZE.width }} × {{ USAGE_POSTER_SIZE.height }} · 截至 {{ data.asOf }}</p>
+        <p v-if="rendering" class="poster-image-info" role="status">正在生成 PNG…</p>
+        <p v-else class="poster-image-info">PNG · {{ USAGE_POSTER_SIZE.width }} × {{ USAGE_POSTER_SIZE.height }} · 截至 {{ data.asOf }}</p>
       </div>
       <footer class="dialog-footer">
         <button v-if="canCopy" class="btn-secondary" type="button" :disabled="busy || !image" @click="copyImage"><AppIcon name="copy" :size="14" />{{ action === 'copy' ? '正在复制…' : '复制图片' }}</button>
@@ -140,8 +147,7 @@ async function copyImage() {
 .usage-share-body { display:flex; flex-direction:column; gap:12px; min-height:0; overflow:auto; }
 .usage-share-body > * { flex-shrink:0; }
 .poster-preview { position:relative; display:flex; align-items:center; justify-content:center; min-width:0; aspect-ratio:1200 / 840; background:var(--sunken); border-radius:var(--radius-sm); overflow:hidden; }
-.poster-preview img { display:block; width:100%; height:auto; }
-.poster-generating { position:absolute; inset:0; display:grid; place-items:center; background:color-mix(in srgb,var(--bg-surface) 75%,transparent); color:var(--text-secondary); font-size:var(--text-sm); }
+.poster-preview :is(img, canvas) { display:block; width:100%; height:auto; }
 .poster-message { padding:20px; text-align:center; font-size:var(--text-sm); color:var(--text-secondary); }
 .poster-options { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; min-width:0; font-size:var(--text-sm); }
 .poster-summary { margin:0; font-weight:500; line-height:1.7; color:var(--text-secondary); }

@@ -91,24 +91,26 @@ for (const route of ['entries', 'files']) {
   })
 }
 
-test('Codex 空账号、会话与用量隐藏对应搜索筛选，保留刷新入口', async ({ page }) => {
+test('Codex 空列表可搜索和刷新，隐藏额外筛选，禁用无数据的操作', async ({ page }) => {
   await bootUnlocked(page, { settings })
   await page.locator('a.nav-item[href="/codex"]').click()
   await expect(page.locator('.empty-state')).toBeVisible()
   await expect(page.locator('.account-filters')).toHaveCount(0)
-  await expect(page.locator('.cx-band-controls')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '搜索 Codex 账号' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '刷新配额', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '添加第一个账号' })).toBeEnabled()
   await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await page.getByRole('button', { name: '会话', exact: true }).click()
   await expect(page.locator('.empty-state')).toBeVisible()
-  await expect(page.locator('.session-search-mode')).toHaveCount(0)
-  await expect(page.locator('.cx-band-controls .search-box')).toHaveCount(0)
+  await expect(page.locator('.session-search-mode')).toHaveText('标题')
+  await expect(page.getByRole('textbox', { name: '搜索会话标题' })).toBeVisible()
   await expect(page.locator('.workspace-page-count')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '用量', exact: true }).click()
   await expect(page.locator('.usg-view .empty-title')).toHaveText('还没有用量记录')
   await expect(page.locator('.usg-sum, .usage-chart-stage, .usg-foot')).toHaveCount(0)
   await expect(page.locator('.usage-ranges')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '分享', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '分享', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '重新统计', exact: true })).toBeVisible()
 })
 

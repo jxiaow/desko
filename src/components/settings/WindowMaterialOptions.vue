@@ -23,7 +23,7 @@ async function select(material: typeof windowMaterial.value) {
   <div class="panel window-material-options">
     <div class="setting-info">
       <h4 class="setting-name">窗口材质</h4>
-      <span class="setting-desc">Win11 优先原生 Mica，不支持时依次降级为淡化壁纸 / 4% 纸感微噪点</span>
+      <span class="setting-desc">Windows 11 优先使用云母效果，不支持时自动切换</span>
     </div>
     <div class="seg" role="group" aria-label="窗口材质">
       <button v-for="item in WINDOW_MATERIALS" :key="item.id" type="button"

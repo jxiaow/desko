@@ -17,6 +17,7 @@ import NoteLockDialog from './NoteLockDialog.vue'
 import NoteExportController from './NoteExportController.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
 import NoteReminderDialog, { type ReminderRow } from './NoteReminderDialog.vue'
+import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import { formatAbsTime, htmlToLinkText, htmlToText } from '../../utils/format'
@@ -258,6 +259,8 @@ const fsNote = computed(() => fsTarget.value ? findNote(fsTarget.value) : null)
 const fsAccessLost = computed(() => !!fsTarget.value && fsTarget.value !== 'new'
   && (!fsNote.value || (fsNote.value.encrypted && notePlains.value[fsNote.value.id] == null)))
 const shownCanvasTarget = canvasTarget
+const firstNote = computed(() => workspaceLayout && !showFilters.value && !notesLoading.value && !notesLoadError.value
+  && !canvasTarget.value && !isBatchMode.value && noteView.value === 'all')
 const canvasNote = computed(() => canvasTarget.value ? findNote(canvasTarget.value) : null)
 const remindersEnabled = isTauriRuntime()
 const reminders = ref<NoteReminder[]>([])
@@ -842,13 +845,13 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div ref="pageEl" class="notes-page" :class="{ 'rail-over': railOverlay, 'notes-split': workspaceLayout, 'notes-has-detail': !!canvasTarget }" @dragover="onDomDragOver" @drop="onDomDrop">
+  <div ref="pageEl" class="notes-page" :class="{ 'rail-over': railOverlay, 'notes-split': workspaceLayout, 'notes-has-detail': !!canvasTarget, 'notes-first-use': firstNote }" @dragover="onDomDragOver" @drop="onDomDrop">
     <div v-if="workspaceLayout && isArchivedView" class="archive-bar note-archive-banner">
       <span>归档笔记不会出现在「全部」中，仍可搜索（共 {{ viewCounts.archived }} 条）</span>
       <button class="ab-btn" type="button" :disabled="!viewCounts.archived" @click="unarchiveAllFiltered(true)">全部取消归档</button>
     </div>
     <div class="notes-list-pane" :class="{ 'split-l': workspaceLayout }">
-      <div v-if="workspaceLayout" class="note-list-filters">
+      <div v-if="workspaceLayout && !firstNote" class="note-list-filters">
         <button ref="tagTrigger" class="btn-secondary" type="button" :aria-label="`标签筛选，共 ${visibleTagCounts.length} 个标签`" :aria-expanded="moreTagsOpen"
           @click="toggleMoreTags($event.currentTarget as HTMLElement)">
           <span :class="{ on: activeTags.size }">标签：{{ tagLabel }}</span><AppIcon name="chevDown" :size="11" />
@@ -886,10 +889,11 @@ watchEffect(() => {
                 </template>
               </template>
               <template v-else>
-                <label class="search-box notes-search">
+                <label class="search-box notes-search" :title="`搜索笔记 (${kbdHint})`">
                   <AppIcon name="search" :size="13" />
                   <input ref="searchEl" v-model="noteSearchKeyword" type="text" aria-label="搜索笔记"
-                    :placeholder="`搜索笔记 (${kbdHint})`" />
+                    placeholder="搜索笔记" />
+                  <kbd v-if="!noteSearchKeyword" class="search-kbd" aria-hidden="true">{{ kbdHint }}</kbd>
                   <button v-if="noteSearchKeyword" class="search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="noteSearchKeyword = ''">
                     <AppIcon name="x" :size="12" />
                   </button>
@@ -1137,6 +1141,17 @@ watchEffect(() => {
               <button class="btn-secondary retry-btn" @click="fetchNotes()">重试</button>
             </div>
 
+            <div v-else-if="firstNote" class="empty-state module-empty-state notes-empty-state">
+              <EmptyIllustration icon="navNotes" />
+              <h2 class="empty-title">还没有笔记</h2>
+              <p class="empty-desc">记录想法、待办事项或会议内容，输入 # 添加标签。</p>
+              <div class="empty-actions">
+                <button class="btn-primary" type="button" @click="showCanvas('new', 'edit')">
+                  <AppIcon name="plus" :size="15" />写下第一条笔记
+                </button>
+              </div>
+            </div>
+
             <div v-else-if="!filteredNotes.length" class="empty-state notes-empty-state" :class="{ 'is-filter': hasQueryFilter }">
               <div class="empty-icon">
                 <AppIcon :name="emptyState.icon" :size="24" />
@@ -1154,14 +1169,19 @@ watchEffect(() => {
       </div>
     </div>
 
-    <section v-if="workspaceLayout" class="notes-canvas split-r" aria-label="笔记工作区">
+    <section v-if="workspaceLayout && !firstNote" class="notes-canvas split-r" aria-label="笔记工作区">
       <div v-if="!shownCanvasTarget" class="detail-empty-state notes-canvas-empty">
-        <div class="detail-empty-icon"><AppIcon name="navNotes" :size="20" /></div>
+        <EmptyIllustration icon="navNotes" />
         <h2 class="detail-empty-title">未选择笔记</h2>
-        <p class="detail-empty-desc">点击左侧列表查看内容，或直接写一条新笔记。</p>
-        <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
-          <AppIcon name="plus" :size="14" />新建笔记
-        </button>
+        <p class="detail-empty-desc">从左侧选择一条笔记，或写下新的想法。</p>
+        <div class="canvas-actions">
+          <button class="btn-primary note-create" type="button" @click="exitNoteBatch(); showCanvas('new', 'edit')">
+            <AppIcon name="plus" :size="15" />新建笔记
+          </button>
+          <button v-if="notes.length && searchEl" class="btn-secondary" type="button" @click="searchEl.focus(); searchEl.select()">
+            <AppIcon name="search" :size="15" />搜索笔记
+          </button>
+        </div>
       </div>
 
       <div v-else-if="canvasLocked && canvasNote" class="notes-locked-view" role="region" aria-label="解锁笔记">
@@ -1359,25 +1379,28 @@ watchEffect(() => {
 .notes-page.notes-split { display: grid; grid-template-columns: var(--split-list-width, 280px) minmax(0, 1fr); --memo-max-h: 46px; }
 .notes-list-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .notes-split .split-l { border-right: 1px solid var(--border); }
+.notes-split.notes-first-use .split-l { grid-column: 1 / -1; border-right: 0; }
+.notes-first-use .stream-inner { min-height: 100%; display: flex; flex-direction: column; }
+.notes-first-use .module-empty-state { flex: 1 0 auto; }
 .notes-split .stream { min-height: 0; overflow-anchor: none; isolation: isolate; }
 :global(.codex-layout .workspace-main .notes-split .stream-inner) { padding: 0 0 16px; }
-.notes-split .slip-stream { gap: 0; }
+.notes-split .slip-stream { gap: var(--list-gap); padding-inline: var(--list-inset); }
 .notes-split .slip-section { margin-top: 0; gap: 0; }
 .notes-split .slip-section .slip-stream { margin: 0; }
-.notes-split .slip-label { margin: 0; padding: 8px 14px 4px; border-bottom: 1px solid var(--border); background: var(--head-bg); color: var(--text-3); font-size: var(--text-label); font-weight: 600; letter-spacing: .04em; }
+.notes-split .slip-label { height: auto; min-height: 30px; margin: 0; padding: 10px 18px 6px; color: var(--text-3); font-size: var(--text-xs); font-weight: 600; letter-spacing: .04em; }
 .notes-split .slip-stream :deep(.memo) { min-height: 46px; padding: 7px 16px; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; box-shadow: none; background: transparent; }
 .notes-split .slip-stream :deep(.memo:hover) { transform: none; }
 .notes-split .slip-stream :deep(.memo.note-current) { background: var(--selected-bg); }
 .notes-split .slip-stream :deep(.memo:hover:not(.note-current)) { background: var(--hover); }
 .note-list-filters {
-  display: flex; flex: 0 0 41px; align-items: center; gap: 6px; box-sizing: border-box;
+  display: flex; flex: 0 0 var(--list-filter-height); align-items: center; gap: 6px; box-sizing: border-box;
   padding: 0 12px; background: var(--stage-bg); border-bottom: 1px solid var(--border);
 }
-.note-list-filters button { min-width: 0; margin: 0; min-height: 24px; white-space: nowrap; }
+.note-list-filters button { min-width: 0; margin: 0; min-height: var(--list-filter-control); white-space: nowrap; }
 .note-filter-tail { margin-inline-start: auto; font-family: var(--font-ui); font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--text-3); }
 .notes-canvas { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .notes-canvas-empty, .notes-unlock-form { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; padding: 16px; color: var(--text-muted); text-align: center; }
-.notes-canvas-empty h2 { margin: 0; font-size: var(--text-base); color: var(--text); }
+.notes-canvas-empty h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
 .notes-locked-view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .notes-lock-head { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); }
 .notes-lock-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1712,7 +1735,11 @@ watchEffect(() => {
 .notes-split .split-l { background: var(--stage-bg); }
 .notes-split .stream { scrollbar-gutter: auto; }
 .notes-split .slip-stream { padding-bottom: 0; }
-.notes-split .slip-stream :deep(.memo.note-list-row) { padding: 11px 14px; }
+.notes-split .slip-stream :deep(.memo.note-list-row) {
+  padding: var(--list-row-padding) 12px; border-radius: var(--list-radius); border: 1px solid transparent;
+  scroll-margin-block: 6px;
+}
+.notes-split .slip-stream :deep(.memo.note-current) { border-color: color-mix(in srgb, var(--accent) 22%, transparent); }
 .notes-split .slip-stream :deep(.memo.note-list-row.batchable) { padding-inline-start: 36px; }
 .notes-split .slip-stream :deep(.memo.note-list-row.is-sel) { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
 .notes-split .slip-stream :deep(.memo.note-list-row:hover:not(.note-current):not(.is-sel)) { background: var(--hover-bg); }
@@ -1750,7 +1777,8 @@ watchEffect(() => {
   border-color: var(--accent); box-shadow: var(--focus-ring);
 }
 .notes-search > svg { flex: none; color: var(--text-3); }
-.notes-search input { min-width: 0; }
+.notes-search input { flex: 1; min-width: 0; }
+@media (max-width: 1000px) { .notes-search .search-kbd { display: none; } }
 .notes-stage-actions .bar-btn, .notes-stage-actions .note-stage-primary, .notes-split .note-create {
   display: inline-flex; align-items: center; gap: 5px; min-height: var(--workspace-button-height, 28px); height: var(--workspace-button-height, 28px);
   padding: 0 10px; border-radius: var(--radius-sm); white-space: nowrap; font-size: var(--text-xs); flex: none;
@@ -1787,7 +1815,8 @@ watchEffect(() => {
 .note-draft-row div span { flex: none; padding: 1px 6px; background: var(--accent-soft); border-radius: var(--radius-xs); font-size: var(--text-xs); }
 .note-draft-row p { margin: 3px 0 0; font-size: var(--text-xs); color: var(--text-3); }
 .note-draft-row small { display: block; margin-top: 6px; font: var(--text-xs) var(--note-mono); color: var(--text-3); }
-.notes-canvas-empty .note-create { margin-top: 6px; }
+.canvas-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px; }
+.canvas-actions button { min-height: 34px; padding-inline: 14px; border-radius: 8px; font-size: var(--text-sm); }
 .notes-locked-view { min-height: 0; overflow-y: auto; }
 .notes-locked-view .notes-lock-head {
   min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
@@ -1847,11 +1876,11 @@ watchEffect(() => {
   :global(#workspace-page-toolbar > .page-bar.notes-stage-tools) { display: contents; }
   .notes-segments { justify-self: end; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .notes-stage-actions { grid-column: 1 / -1; width: 100%; gap: 6px; flex-wrap: wrap; }
-  :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) { flex: 1 1 140px; min-width: 0; height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
+  :global(#workspace-page-toolbar .notes-stage-tools .search-box.notes-search) { flex: 1 1 96px; min-width: 0; height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
   .notes-stage-actions .bar-btn, .notes-split .note-create { height: var(--workspace-button-height, 40px); min-height: var(--workspace-button-height, 40px); border-radius: var(--radius-md); }
   .notes-page.notes-split { flex-direction: column; }
   .notes-split.notes-has-detail .note-archive-banner { display: none; }
-  .notes-split .slip-stream :deep(.memo.note-list-row) { padding-block: 14px; }
+  .notes-split .slip-stream :deep(.memo.note-list-row) { padding-block: max(11px, var(--list-row-padding)); }
   .notes-locked-view .notes-lock-head {
     grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) minmax(72px, 1fr);
     min-height: 48px; padding: 0 14px; border-bottom: 1px solid var(--border);

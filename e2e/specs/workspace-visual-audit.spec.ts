@@ -36,7 +36,9 @@ for (const theme of ['paper', 'ink']) {
       await page.keyboard.down('Space')
       await expectDanger(button, '--danger')
       await page.keyboard.up('Space')
-      await expect(button).toContainText(id === 'fileshare' ? '启动服务' : '启动隧道')
+      const restart = page.getByRole('button', { name: id === 'fileshare' ? '启动服务' : '启动隧道', exact: true })
+      await expect(restart).toBeEnabled()
+      await expect(restart).not.toHaveClass(/ghost-danger/)
       expect(await e2e.count(page, `${id}_stop`)).toBe(1)
     }
   })
