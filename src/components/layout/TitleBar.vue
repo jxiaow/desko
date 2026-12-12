@@ -18,8 +18,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   lock: []
   showModules: []
+  navigate: []
 }>()
 
+const navigatorHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘/' : 'Ctrl+/'
 const webRuntime = isWebRuntime()
 const appWindow = webRuntime ? null : getCurrentWindow()
 const isMaximized = ref(false)
@@ -39,6 +41,7 @@ let statusGeneration = 0
 let active = true
 let statusPoll: ReturnType<typeof setInterval> | undefined
 async function refreshWebStatus() {
+  if (document.hidden) return
   const generation = ++statusGeneration
   try {
     const status = await webAccessApi.status()
@@ -107,6 +110,7 @@ onMounted(async () => {
   }
   if (!appWindow) return
   if (!props.isLocked) {
+    document.addEventListener('visibilitychange', refreshWebStatus)
     window.addEventListener('desko:web-access-status', onWebStatus)
     void refreshWebStatus()
     statusPoll = setInterval(() => void refreshWebStatus(), 3000)
@@ -128,6 +132,7 @@ onUnmounted(() => {
   controlsObserver?.disconnect()
   active = false
   clearInterval(statusPoll)
+  document.removeEventListener('visibilitychange', refreshWebStatus)
   window.removeEventListener('desko:web-access-status', onWebStatus)
   if (unlisten) unlisten()
   if (unlistenFocus) unlistenFocus()
@@ -170,6 +175,10 @@ onUnmounted(() => {
         @click="toggleSidebar"
       >
         <AppIcon :name="sidebarCollapsed ? 'sidebarClosed' : 'sidebarOpen'" :size="16" />
+      </button>
+      <button v-if="!isLocked" type="button" class="quick-trigger" aria-label="快速前往"
+        aria-keyshortcuts="Control+/ Meta+/" aria-haspopup="dialog" :title="'快速前往 (' + navigatorHint + ')'" @click="emit('navigate')">
+        <AppIcon name="search" :size="14" /><span>快速前往</span><kbd>{{ navigatorHint }}</kbd>
       </button>
       <button
         v-if="!isLocked && webRuntime"
@@ -398,6 +407,17 @@ onUnmounted(() => {
   color: #ffffff;
 }
 
+.quick-trigger {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--chip-bg);
+  color: var(--text-secondary); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap;
+}
+.quick-trigger kbd { color: var(--text-muted); font: inherit; margin-left: 8px; }
+.quick-trigger:hover { background: var(--hover-chrome); color: var(--text); }
+.quick-trigger:focus-visible { outline: 2px solid var(--accent); }
+@media (max-width: 899px) {
+  .quick-trigger kbd, .quick-trigger span { display: none; }
+}
 .web-modules-toggle { display: none; }
 
 @media (max-width: 899px) {

@@ -54,10 +54,11 @@ const tasks = '<p>清单</p><ul data-type="taskList"><li data-type="taskItem" da
 
 test('快速勾选两条小记，两条任务状态都会保存', async ({ page }) => {
   await bootUnlocked(page, { notes: [{ title: '甲', content_html: tasks }, { title: '乙', content_html: tasks }] }, '/notes')
-  await expect(page.locator('.memo input[type="checkbox"]')).toHaveCount(2)
-  await page.evaluate(() => {
-    document.querySelectorAll('.memo input[type="checkbox"]').forEach(el => (el as HTMLInputElement).click())
-  })
+  // 摘要行不含任务控件，切换右侧阅读面，连续勾选两条笔记。
+  for (const row of await page.locator('.memo').all()) {
+    await row.press('Enter')
+    await page.locator('.fs-view').getByRole('checkbox').check()
+  }
   await expect.poll(() => e2e.count(page, 'update_note')).toBe(2)
   const snapshot = await e2e.snapshot(page)
   expect(snapshot.notes.filter((n: { content_html: string }) => n.content_html.includes('data-checked="true"'))).toHaveLength(2)
@@ -68,9 +69,10 @@ test('编辑加密小记后立即锁定，待保存内容先写入再收回密�
     notes: [{ title: '清单', content_html: tasks, encrypted: true }],
     notePassphrase: 'note-pass-123', noteOpen: true,
   }, '/notes')
-  await expect(page.locator('.memo input[type="checkbox"]')).toHaveCount(1)
+  await page.locator('.memo').press('Enter')
+  await expect(page.locator('.fs-view input[type="checkbox"]')).toHaveCount(1)
   await page.evaluate(() => {
-    ;(document.querySelector('.memo input[type="checkbox"]') as HTMLInputElement).click()
+    ;(document.querySelector('.fs-view input[type="checkbox"]') as HTMLInputElement).click()
     ;(window as any).__E2E__.emitEvent('tray-lock')
   })
   await auth.expectUnlockPage()

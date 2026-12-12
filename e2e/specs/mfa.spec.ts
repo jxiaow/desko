@@ -191,3 +191,41 @@ test.describe('MFA 验证码', () => {
     expect(args).toEqual(['C:/e2e/qr.png'])
   })
 })
+
+test('验证码按服务和账号组合搜索，休眠跨过有效期后重新取码', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-04T10:00:18Z') })
+  await page.clock.pauseAt(new Date('2026-12-04T10:00:19Z'))
+  await gotoMfa(page)
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('searchbox', { name: '按服务名或账号搜索' })
+  await expect(search).toBeFocused()
+  await search.fill('ＡＬＩＣＥ git')
+  await expect(page.locator('.card-issuer')).toHaveText(['GitHub'])
+  const before = await e2e.count(page, 'mfa_codes')
+  await page.clock.fastForward(42_000)
+  await expect.poll(() => e2e.count(page, 'mfa_codes')).toBeGreaterThan(before)
+  await expect(page.locator('.timer-text')).toHaveText('29s')
+})
+
+test('刷新失败不显示或复制失效的验证码，重试成功后恢复', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-04T10:00:18Z') })
+  await page.clock.pauseAt(new Date('2026-12-04T10:00:19Z'))
+  await gotoMfa(page)
+  const token = card(page, 'GitHub')
+  await page.evaluate(async () => {
+    const path = '/src/services/api/mfa.ts'
+    const { mfaApi } = await import(path)
+    const codes = mfaApi.codes
+    mfaApi.codes = async () => {
+      mfaApi.codes = codes
+      throw new Error('fixture unavailable')
+    }
+  })
+  await page.clock.fastForward(11_000)
+  await expect(token.locator('.card-copy-target')).toBeDisabled()
+  await expect(token.locator('.card-code')).not.toContainText('123 456')
+  await expect(token.locator('.card-copy')).toContainText('刷新失败')
+  await page.clock.fastForward(5_000)
+  await expect(token.locator('.card-copy-target')).toBeEnabled()
+  await expect(token.locator('.card-code')).toHaveText('123 456')
+})

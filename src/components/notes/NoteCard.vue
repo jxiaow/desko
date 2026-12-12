@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageActive } from '../../composables/usePageActive'
-import NoteEditor from './NoteEditor.vue'
+import { NoteEditor } from './asyncNoteEditor'
 import NoteToolbar from './NoteToolbar.vue'
 import { toggleNoteTask } from '../../utils/toggleNoteTask'
 import NoteAttachments from './NoteAttachments.vue'
@@ -248,7 +248,7 @@ const rowStats = computed(() => {
     attachments ? `${attachments} 附件` : '',
   ].filter(Boolean).join(' · ')
 })
-const noteTags = computed(() => (locked.value ? [] : noteMeta(props.note.content_html).tags))
+const noteTags = computed(() => (locked.value ? [] : noteMeta(props.note).tags))
 
 /** 卡是摘要，全文在阅读层：点正文/标题、按 Enter 都是读这条。 */
 const openContextMenu = (event: MouseEvent) => {

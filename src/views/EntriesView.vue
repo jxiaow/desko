@@ -135,13 +135,8 @@ const closeForm = () => leaveForm(() => {
   if (!formEntry.value) void nextTick(() => formTrigger?.focus({ preventScroll: true }))
 })
 
-const evictPassword = (id: string) => {
-  delete passwordCache.value[id]
-  delete visiblePasswords.value[id]
-}
-
 const onFormSaved = async (id: string) => {
-  evictPassword(id)
+  passwordStore.evictPasswords([id])
   showForm.value = false
   detailId.value = id
   await fetchEntries((msg) => toastStore.showToast(msg, 'error'))
@@ -152,6 +147,7 @@ const doDelete = (entry: Entry, after?: () => void) => {
   showConfirm('删除条目', `「${entry.name}」的账号与密码将一并删除。`, async () => {
     try {
       await entriesStore.deleteEntry(entry.id)
+      passwordStore.evictPasswords([entry.id])
       toastStore.showToast('已删除')
       after?.()
     } catch (e: any) {
@@ -172,11 +168,8 @@ const openUrl = async (url: string) => {
 
 const duplicateEntry = async (entry: Entry) => {
   try {
-    let password = passwordCache.value[entry.id]?.value
-    if (!password) {
-      password = await passwordStore.getPassword(entry.id)
-      passwordCache.value[entry.id] = { value: password, ts: Date.now() }
-    }
+    const password = await passwordStore.getPassword(entry.id)
+    if (password === undefined || passwordCache.value[entry.id]?.value !== password) return
     await entriesStore.createEntry({
       name: `${entry.name} 副本`,
       url: entry.url || undefined,

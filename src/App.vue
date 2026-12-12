@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, defineAsyncComponent, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from './stores/auth'
@@ -38,13 +38,14 @@ import UnlockPage from './components/auth/UnlockPage.vue'
 import { authApi } from './services/api/auth'
 import { isWebRuntime } from './services/runtime'
 import { sidebarCollapsed } from './services/sidebar'
-import WebSettingsDialog from './components/settings/WebSettingsDialog.vue'
-import SettingsDialog from './components/settings/SettingsDialog.vue'
+import QuickNavigator from './components/layout/QuickNavigator.vue'
 import NoteLockDialog from './components/notes/NoteLockDialog.vue'
 import ToastNotification from './components/shared/ToastNotification.vue'
 import ConfirmDialog from './components/shared/ConfirmDialog.vue'
 import QuitDialog from './components/shared/QuitDialog.vue'
 
+const SettingsDialog = defineAsyncComponent(() => import('./components/settings/SettingsDialog.vue'))
+const WebSettingsDialog = defineAsyncComponent(() => import('./components/settings/WebSettingsDialog.vue'))
 const router = useRouter()
 const sidebarHidden = computed(() => !enabledModules.value.length || router.currentRoute.value.name === 'start')
 const {
@@ -63,6 +64,7 @@ const passwordStore = usePasswordStore()
 const { evictExpiredPasswords, clearSensitiveState } = passwordStore
 const { clearClipboardTimer } = useClipboard()
 
+const showNavigator = ref(false)
 const showSettings = ref(false)
 const showWebModules = ref(false)
 const settingsInitialTab = ref<SettingsTabId>('appearance')
@@ -81,14 +83,14 @@ const onNoteKeyDone = () => {
   noteKeyMode.value = null
 }
 
-const openSettingsAppearance = () => {
-  settingsInitialTab.value = 'appearance'
+function openSettings(tab: SettingsTabId) {
+  showNavigator.value = false
+  settingsInitialTab.value = tab
   showSettings.value = true
 }
 // 模块页摘要行等处请求直达设置弹窗的某个页签
 const onOpenSettingsTab = (e: Event) => {
-  settingsInitialTab.value = (e as CustomEvent).detail as SettingsTabId
-  showSettings.value = true
+  openSettings((e as CustomEvent<SettingsTabId>).detail)
 }
 
 let lockInFlight: Promise<void> | null = null
@@ -96,9 +98,10 @@ let lockGeneration = 0
 let lockIsForced = false
 let lockResetsDrafts = false
 let lockAllowsResume = false
-const finishLock = async (resetDrafts: boolean, allowResume: boolean, generation: number) => {
+const finishLock = async (allowResume: boolean, generation: number) => {
   // 主窗口清除账号与会话，挂件切换到专用的实时聚合读取。
   suspendCodexHudData()
+  showNavigator.value = false
   showWebModules.value = false
   showSettings.value = false
   noteKeyMode.value = null
@@ -116,10 +119,8 @@ const finishLock = async (resetDrafts: boolean, allowResume: boolean, generation
   } else await lock()
   if (generation !== lockGeneration) return
   clearSensitiveState()
-  if (webLogout || resetDrafts) {
-    useEntriesStore().entries = []
-    useFileShortcutsStore().shortcuts = []
-  }
+  useEntriesStore().clearSession()
+  useFileShortcutsStore().clearSession()
   if (webLogout) toastStore.toast = { show: false, message: '', type: 'info' }
   // 会话明文随密钥一起收回，禁用过的模块也清理。
   lockEnabledModules()
@@ -157,7 +158,7 @@ const doLock = (request: LockRequest = {}): Promise<void> => {
         return
       }
     }
-    if (generation === lockGeneration) await finishLock(resetDrafts, allowResume, generation)
+    if (generation === lockGeneration) await finishLock(allowResume, generation)
   }
   const task = run().finally(() => {
     if (generation === lockGeneration) lockInFlight = null
@@ -251,8 +252,15 @@ function onGlobalKey(e: KeyboardEvent) {
     return
   }
 
+  if (appState.value !== 'unlocked' || isPageShortcutBlocked(e)) return
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === '/' || e.code === 'Slash')) {
+    if (showSettings.value || showWebModules.value || document.querySelector('[aria-modal="true"], dialog[open]')) return
+    e.preventDefault()
+    if (!e.repeat) showNavigator.value = true
+    return
+  }
+
   // Ctrl/Cmd+B 只切换当前模块的辅助目录。
-  if (isPageShortcutBlocked(e)) return
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'b' && directoryAvailable.value) {
     e.preventDefault()
     toggleDirectory()
@@ -269,13 +277,23 @@ function onGlobalKey(e: KeyboardEvent) {
       @lock="doLock"
     />
 
-    <SetupPage v-if="appState === 'setup'" @setup-complete="bootModules" />
+    <div v-if="authStore.initFailed" class="auth-page">
+      <section class="init-error" role="alert">
+        <h2>无法读取档案状态</h2>
+        <p>请确认档案所在的位置可用，然后重试。</p>
+        <button class="btn-primary" type="button" :disabled="authStore.checking" @click="checkInitialized">
+          {{ authStore.checking ? '正在读取…' : '重新读取' }}
+        </button>
+      </section>
+    </div>
+    <SetupPage v-else-if="appState === 'setup'" @setup-complete="bootModules" />
     <UnlockPage v-else-if="appState === 'locked' || appState === 'idle-locked'" @unlock-complete="bootModules" />
 
     <template v-else>
-      <TitleBar :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
+      <TitleBar @navigate="showNavigator = true" :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
+      <QuickNavigator v-if="showNavigator" @close="showNavigator = false" @settings="openSettings" @reminders="openRemindersFromHud" />
       <div class="app-layout win-body">
-        <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" :compact="sidebarIsCompact" @open-settings="openSettingsAppearance" @lock="doLock" />
+        <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" :compact="sidebarIsCompact" @open-settings="openSettings('appearance')" @lock="doLock" />
         <CodexWorkspace :directory-visible="directoryVisible" :directory-compact="directoryCompact" :directory-pinned="directoryPinned" @close-directory="closeDirectory" @toggle-directory="toggleDirectory" @toggle-directory-pin="toggleDirectoryPin"><ModuleRouterView /></CodexWorkspace>
       </div>
       <WebTabBar v-if="isWebRuntime()" :more-open="showWebModules" @more="showWebModules = true" />
@@ -284,7 +302,8 @@ function onGlobalKey(e: KeyboardEvent) {
     <WebModuleDrawer
       v-if="showWebModules && appState === 'unlocked' && isWebRuntime()"
       @close="showWebModules = false"
-      @open-settings="showWebModules = false; openSettingsAppearance()"
+      @navigate="showWebModules = false; showNavigator = true"
+      @open-settings="showWebModules = false; openSettings('appearance')"
       @lock="doLock"
     />
 
@@ -318,4 +337,7 @@ function onGlobalKey(e: KeyboardEvent) {
 
 <style scoped>
 .app-root.web-runtime { height: 100dvh; }
+.init-error { text-align: center; }
+.init-error p { margin: 10px 0 20px; color: var(--text-secondary); }
+.init-error button { min-height: 34px; padding-inline: 20px; }
 </style>

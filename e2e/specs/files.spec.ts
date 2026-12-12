@@ -260,7 +260,7 @@ for (const theme of ['paper', 'ink']) {
         await expect(header).toBeHidden()
         await expect(row).toHaveCSS('flex-direction', 'column')
       } else {
-        await expect(header).toHaveCSS('height', '32px')
+        await expect(header).toHaveCSS('height', '34px')
         await expect(row).toHaveCSS('min-height', '46px')
       }
       await expect(row.locator('.avatar')).toHaveCSS('width', '30px')

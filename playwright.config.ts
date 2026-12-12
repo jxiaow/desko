@@ -22,7 +22,9 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { channel: process.env.PW_CHANNEL || 'chrome' },
+      use: process.env.PW_EXECUTABLE_PATH
+        ? { launchOptions: { executablePath: process.env.PW_EXECUTABLE_PATH } }
+        : { channel: process.env.PW_CHANNEL || 'chrome' },
     },
   ],
   webServer: {

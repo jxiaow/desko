@@ -153,6 +153,22 @@ describe('Password Store', () => {
     })
   })
 
+  it('预热与显示共享请求，撤销后旧响应不会覆盖同 id 的新密码', async () => {
+    const store = usePasswordStore()
+    let finish!: (value: string) => void
+    mockEntriesStore.getPassword.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce('new')
+    const prime = store.primePassword('1')
+    const reveal = store.togglePassword('1')
+    expect(mockEntriesStore.getPassword).toHaveBeenCalledTimes(1)
+    store.evictPasswords(['1'])
+    await store.primePassword('1')
+    finish('old')
+    await Promise.all([prime, reveal])
+    expect(store.passwordCache['1'].value).toBe('new')
+    expect(store.visiblePasswords['1']).toBeUndefined()
+  })
+
   describe('clearSensitiveState', () => {
     it('should clear all visible passwords and cache', () => {
       const store = usePasswordStore()

@@ -11,7 +11,7 @@ import { ref, computed, onMounted, shallowReactive, watch } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import { settingsApi } from '../../services/api/settings'
 import { moduleFlags, loadModuleFlags } from '../../modules/state'
-import { MODULES, moduleById, type ModuleId, type SettingsTabId } from '../../modules/registry'
+import { FIXED_TAB_LABELS, MODULES, moduleById, type ModuleId, type SettingsTabId } from '../../modules/registry'
 import { toggleModule } from '../../modules/runtime'
 import { errText } from '../../services/api/backup'
 import { useToastStore } from '../../stores/toast'
@@ -29,17 +29,6 @@ const emit = defineEmits<{
 
 const show = ref(true)
 const showChangePassword = ref(false)
-const FIXED_TAB_LABELS = {
-  web: 'Web 访问',
-  profiles: '档案管理',
-  modules: '功能模块',
-  appearance: '外观',
-  hud: '桌面额度挂件',
-  backup: '备份与恢复',
-  security: '安全与口令',
-  about: '关于',
-} as const
-
 const props = defineProps<{ initialTab?: SettingsTabId }>()
 
 const isValidTab = (id?: SettingsTabId): id is SettingsTabId => {

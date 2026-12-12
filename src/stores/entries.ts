@@ -1,3 +1,4 @@
+import { matchesFields, searchTerms } from '../utils/search'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { entriesApi as api } from '../services/api/entries'
@@ -14,7 +15,7 @@ export const useEntriesStore = defineStore('entries', () => {
   const activeTab = ref('all')
 
   const categories = computed(() => {
-    const map: Record<string, number> = {}
+    const map: Record<string, number> = Object.create(null)
     entries.value.forEach(e => {
       const cat = e.category || '未分类'
       map[cat] = (map[cat] || 0) + 1
@@ -35,50 +36,66 @@ export const useEntriesStore = defineStore('entries', () => {
     if (activeTab.value !== 'all') {
       list = list.filter(e => (e.category || '未分类') === activeTab.value)
     }
-    if (searchKeyword.value) {
-      const kw = searchKeyword.value.toLowerCase()
-      list = list.filter(e =>
-        e.name.toLowerCase().includes(kw) ||
-        e.url?.toLowerCase().includes(kw) ||
-        e.username?.toLowerCase().includes(kw)
-      )
-    }
-    return list
+    const terms = searchTerms(searchKeyword.value)
+    if (!terms.length) return list
+    return list.filter(e => matchesFields(terms,
+      e.name, e.url, e.username, e.category || '未分类', e.notes,
+      ...(e.paths ?? []).flatMap(path => [path.label, path.path, path.notes]),
+    ))
   })
 
+  let request = 0
+  let session = 0
+  const clearSession = () => {
+    request++
+    session++
+    entries.value = []
+    loading.value = false
+    loadError.value = null
+    searchKeyword.value = ''
+    activeTab.value = 'all'
+  }
+
   const fetchEntries = async (onError?: (msg: string) => void) => {
+    const current = ++request
     loading.value = true
     try {
-      entries.value = await api.listEntriesWithPaths()
+      const rows = await api.listEntriesWithPaths()
+      if (current !== request) return
+      entries.value = rows
       loadError.value = null
       if (!entries.value.length) {
         searchKeyword.value = ''
         activeTab.value = 'all'
       }
     } catch (e: any) {
+      if (current !== request) return
       console.error('Failed to fetch entries:', e)
       loadError.value = e?.message || '加载数据失败'
       if (onError) {
         onError(e.message || '加载数据失败')
       }
     } finally {
-      loading.value = false
+      if (current === request) loading.value = false
     }
   }
 
   const createEntry = async (input: CreateEntryInput) => {
+    const current = session
     await api.createEntry(input)
-    await fetchEntries()
+    if (current === session) await fetchEntries()
   }
 
   const updateEntry = async (id: string, input: UpdateEntryInput) => {
+    const current = session
     await api.updateEntry(id, input)
-    await fetchEntries()
+    if (current === session) await fetchEntries()
   }
 
   const deleteEntry = async (id: string) => {
+    const current = session
     await api.deleteEntry(id)
-    await fetchEntries()
+    if (current === session) await fetchEntries()
   }
 
   const getPassword = async (id: string): Promise<string> => {
@@ -93,6 +110,7 @@ export const useEntriesStore = defineStore('entries', () => {
     activeTab,
     tabs,
     filteredEntries,
+    clearSession,
     fetchEntries,
     createEntry,
     updateEntry,

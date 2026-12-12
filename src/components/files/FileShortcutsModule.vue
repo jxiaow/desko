@@ -374,6 +374,7 @@ watchEffect(() => {
             <input
               ref="searchRef"
               :value="searchKeyword"
+              :title="webRuntime ? '按名称搜索，空格分词' : '搜索名称、路径和备注，空格分词'"
               :placeholder="webRuntime ? '搜索名称' : '搜索名称、路径'"
               :aria-label="webRuntime ? '搜索名称' : '搜索名称、路径'"
               @input="emit('update:searchKeyword', ($event.target as HTMLInputElement).value)"
@@ -592,6 +593,9 @@ watchEffect(() => {
   background: var(--input-bg);
   color: var(--text-3);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+@media (min-width: 761px) {
+  .search-wrap { max-width: 232px; }
 }
 .search-wrap:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .search-wrap > svg, .search-wrap > button { flex-shrink: 0; }

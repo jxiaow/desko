@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isWebRuntime } from '../../services/runtime'
 import { openLinkFromClick } from '../../utils/openExternal'
-import NoteEditor from './NoteEditor.vue'
+import { NoteEditor } from './asyncNoteEditor'
 import NoteToolbar from './NoteToolbar.vue'
 import { useToastStore } from '../../stores/toast'
 import { toggleNoteTask } from '../../utils/toggleNoteTask'
@@ -182,9 +182,19 @@ const onUpdate = (value: string) => {
 
 watch(title, () => emit('update', editingHtml.value), { flush: 'sync' })
 
-const insertTag = () => editorRef.value?.insertText(' #')
-const insertImage = (src: string) => editorRef.value?.insertImage(src)
-const insertFile = (src: string, name: string) => editorRef.value?.insertFile(src, name)
+// 首次拖图可能比编辑器加载更快，操作只排在当前书写面，卸载后丢弃。
+type EditorAction = (editor: InstanceType<typeof NoteEditor>) => void
+const pendingActions: EditorAction[] = []
+function withEditor(action: EditorAction) {
+  if (editorRef.value) action(editorRef.value)
+  else if (!viewMode.value) pendingActions.push(action)
+}
+watch(editorRef, editor => {
+  if (editor) for (const action of pendingActions.splice(0)) action(editor)
+}, { flush: 'post' })
+const insertTag = () => withEditor(editor => editor.insertText(' #'))
+const insertImage = (src: string) => withEditor(editor => editor.insertImage(src))
+const insertFile = (src: string, name: string) => withEditor(editor => editor.insertFile(src, name))
 /** 全屏面既写已存的小记也写草稿，note 为空就是草稿 */
 const saveImageToSurface = async (source: File | string) =>
   (await props.saveImage?.(source, props.note?.id ?? null)) ?? null
@@ -240,7 +250,7 @@ function onTitleEnter(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   if (event.ctrlKey || event.metaKey) onPrimary()
-  else editorRef.value?.focusEnd()
+  else withEditor(editor => editor.focusEnd())
 }
 
 // 和目录、确认框共用关闭栈：Escape 只关闭最上层。

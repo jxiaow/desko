@@ -14,7 +14,7 @@ for (const full of [false, true]) {
   test(`${full ? '全屏' : '小记画布'}粘贴可改为纯文本，保留前文和换行并可撤销`, async ({ page }) => {
     await bootUnlocked(page, {}, '/notes')
     const canvas = await openNoteDraft(page)
-    if (full) await canvas.getByRole('button', { name: '全屏', exact: true }).click()
+    if (full) await page.locator('.notes-stage-tools').getByRole('button', { name: '全屏', exact: true }).click()
     const editor = (full ? page.getByRole('dialog', { name: '新建笔记' }) : canvas).locator('.ProseMirror')
     await editor.fill('已有内容')
     await editor.press('End')

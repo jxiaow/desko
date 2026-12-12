@@ -3,7 +3,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 // @ts-expect-error The app tsconfig intentionally excludes Node types; Vitest runs on Node.
 import { webcrypto } from 'node:crypto'
-import { useNotesStore } from './notes'
+import { noteMeta, useNotesStore } from './notes'
 import { notesApi } from '../services/api/notes'
 import type { Note } from '../types'
 
@@ -86,6 +86,22 @@ describe('Notes Store', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('超过 400 条时仍复用未改动的正文，重锁后不命中旧内容', () => {
+    const store = useNotesStore()
+    store.notes = Array.from({ length: 500 }, (_, i) => mockNote({
+      id: String(i), title: 'Ｄｅｓｋｏ', content_html: '<p>记录-' + i + '</p>',
+    }))
+    const first = store.notes[0]
+    const parsed = noteMeta(first)
+    store.noteSearchKeyword = '记录-0　DESKO'
+    expect(store.filteredNotes.map(n => n.id)).toEqual(['0'])
+    expect(noteMeta(first)).toBe(parsed)
+    first.content_html = ''
+    expect(store.filteredNotes).toHaveLength(0)
+    store.clearUnlockedNotes()
+    expect(store.noteSearchKeyword).toBe('')
   })
 
   it('归档摘要按本地日历区分昨天，旧条目编辑不改变创建日期分组', () => {

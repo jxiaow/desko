@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, type RouteRecordName } from 'vue-router'
 import { enabledModules } from '../../modules/state'
 
@@ -8,16 +8,23 @@ const cachedViews = computed(() => enabledModules.value.map(module => module.id)
 const route = useRoute()
 const scrollPositions = new Map<RouteRecordName, { element: HTMLElement; top: number; left: number }[]>()
 
-// DOM 移入 KeepAlive 的离屏容器会丢失滚动位置，必须在路由视图更新前读取。
+// 捕获阶段记录滚动过的容器。切换时只读这些容器，避免挨个读取长列表中每个节点的布局。
+const scrolled = new Set<HTMLElement>()
+function trackScroll({ target }: Event) {
+  if (!(target instanceof HTMLElement) || !target.closest('.main-content, #workspace-directory-content, #workspace-surface > .fs')) return
+  if (target.scrollTop || target.scrollLeft) scrolled.add(target)
+  else scrolled.delete(target)
+}
+onMounted(() => document.addEventListener('scroll', trackScroll, true))
+onUnmounted(() => document.removeEventListener('scroll', trackScroll, true))
+
 watch(() => route.name, (_name, previous) => {
   if (previous != null) {
-    const elements = document.querySelectorAll<HTMLElement>(
-      '.main-content, .main-content *, #workspace-directory-content, #workspace-directory-content *, #workspace-surface > .fs, #workspace-surface > .fs *',
-    )
-    scrollPositions.set(previous, Array.from(elements)
-      .filter(element => element.scrollTop !== 0 || element.scrollLeft !== 0)
+    scrollPositions.set(previous, Array.from(scrolled)
+      .filter(element => element.isConnected && (element.scrollTop || element.scrollLeft))
       .map(element => ({ element, top: element.scrollTop, left: element.scrollLeft })))
   }
+  scrolled.clear()
 }, { flush: 'sync' })
 
 // 切页时给内容区重放一次淡入：KeepAlive 的缓存页不会重新挂载，
@@ -35,10 +42,15 @@ watch(() => route.name, async name => {
   await nextTick()
   if (name == null || route.name !== name) return
   playPageEnter()
-  document.getElementById('workspace-directory-content')?.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  for (const root of document.querySelectorAll('.main-content, #workspace-directory-content')) {
+    root.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  }
   for (const { element, top, left } of scrollPositions.get(name) ?? []) {
+    if (!element.isConnected) continue
+    scrolled.add(element)
     element.scrollTo({ top, left, behavior: 'instant' })
   }
+  scrollPositions.delete(name)
 }, { flush: 'post' })
 
 watch(cachedViews, names => {

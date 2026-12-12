@@ -130,7 +130,7 @@ watchEffect(() => {
     <Teleport :to="workspaceToolbarTarget" :disabled="!workspaceLayout || !pageActive" defer>
     <div class="page-bar entries-workbar" :class="{ 'stage-bar': !workspaceLayout }">
       <h1 v-if="!workspaceLayout" class="stage-title">网址收藏</h1>
-      <div class="search-box search-wrap" :title="`搜索标题、网址、用户名（${kbdHint}）`">
+      <div class="search-box search-wrap" :title="`搜索标题、网址、用户名、分类、备注及子路径，空格分词（${kbdHint}）`">
         <span class="search-icon">
           <AppIcon name="search" :size="14" />
         </span>

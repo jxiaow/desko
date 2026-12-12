@@ -426,7 +426,7 @@ const costValue = computed(() =>
   border: 1px solid var(--accent-border);
   border-radius: 999px;
   background: var(--stage-bg, var(--bg-surface));
-  color: var(--accent-text, var(--accent));
+  color: var(--text-brand);
   font: 600 10px var(--font-ui);
   cursor: pointer;
 }

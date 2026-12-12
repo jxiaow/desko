@@ -55,7 +55,7 @@ for (const variant of ['composer', 'card', 'full'] as const) {
   test(`${variant} 粘贴整理空行，保留格式并支持整笔撤销`, async ({ page }) => {
     await bootUnlocked(page, { notes: [{ title: '', content_html: '<p>原有正文</p><p></p><p></p><p>保留原有空行</p>' }] }, '/notes')
     const canvas = variant === 'card' ? await openNoteEditor(page.locator('.memo')) : await openNoteDraft(page)
-    if (variant === 'full') await canvas.getByRole('button', { name: '全屏', exact: true }).click()
+    if (variant === 'full') await page.locator('.notes-stage-tools').getByRole('button', { name: '全屏', exact: true }).click()
     const pm = (variant === 'full' ? page.getByRole('dialog', { name: '新建笔记' }) : canvas).locator('.ProseMirror')
     await pm.click()
     if (variant === 'card') await expect(pm.locator('> p')).toHaveCount(4)
@@ -123,6 +123,6 @@ test('粘贴首尾空段落不会丢失引用，发布后保存整理结果', as
   await paste(pm, '引用正文', '<p></p><p><br></p><blockquote><p>引用正文</p></blockquote><p></p>')
   await expect(pm.locator('blockquote')).toHaveText('引用正文')
   expect(await pm.evaluate(el => (el as HTMLElement & { editor: Editor }).editor.getText())).toContain('原文')
-  await page.getByRole('region', { name: '新建笔记' }).getByRole('button', { name: '保存笔记', exact: true }).click()
+  await page.locator('.notes-stage-tools').getByRole('button', { name: '保存笔记', exact: true }).click()
   await expect(page.locator('.fs-view blockquote')).toHaveText('引用正文')
 })

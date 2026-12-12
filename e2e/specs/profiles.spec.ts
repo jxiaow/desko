@@ -22,7 +22,7 @@ test.describe('Settings · 档案', () => {
     const p = pane(dialog)
     await expect(p.locator('.prow')).toHaveCount(1)
     await expect(p.locator('.pname', { hasText: '默认' })).toBeVisible()
-    await expect(p.locator('.badge')).toHaveText('使用中')
+    await expect(p.locator('.chip.active')).toHaveText('使用中')
     await expect(p.locator('.pns code')).toHaveText('desko')
     // 只剩一个档案：删除钮禁用，且当前档没有切换钮
     await expect(p.locator('button.action-btn.danger')).toBeDisabled()

@@ -20,6 +20,25 @@ describe('Entries Store', () => {
     vi.clearAllMocks()
   })
 
+  it('锁定后忽略上一轮列表响应，不覆盖重新解锁后的数据', async () => {
+    const store = useEntriesStore()
+    vi.mocked(entriesApi.listEntriesWithPaths).mockResolvedValueOnce([])
+    const late = store.fetchEntries()
+    store.clearSession()
+    store.entries = [{ id: 'new' } as typeof store.entries[number]]
+    await late
+    expect(store.entries[0].id).toBe('new')
+  })
+
+  it('跨分类和子路径匹配全角关键词，全部词都必须命中', () => {
+    const store = useEntriesStore()
+    store.entries = [{ name: '主站', category: '项目', paths: [{ path: '/team', label: '成员' }] } as typeof store.entries[number]]
+    store.searchKeyword = ' ＴＥＡＭ　项目 成员 '
+    expect(store.filteredEntries).toHaveLength(1)
+    store.searchKeyword += '缺失'
+    expect(store.filteredEntries).toHaveLength(0)
+  })
+
   describe('fetchEntries', () => {
     it('should fetch entries and set loading state', async () => {
       const store = useEntriesStore()

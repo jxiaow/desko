@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { bootUnlocked, e2e, openNoteEditor, openSettings, tipButton, visiblePane } from '../helpers'
+import { bootUnlocked, e2e, openNoteEditor, openSettings, visiblePane } from '../helpers'
 
 test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷键跟随当前页面', async ({ page }) => {
   await bootUnlocked(page, {
@@ -14,8 +14,14 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
   for (const module of ['entries', 'files', 'notes']) {
     await page.locator(`a.nav-item[href="/${module}"]`).click()
     await expect(page).toHaveURL(new RegExp(`/${module}$`))
+    // 笔记编辑态占用搜索框的位置，Ctrl+K 不应切走当前编辑面。
     await page.keyboard.press('Control+k')
-    const search = page.locator('.search-box input')
+    if (module === 'notes') {
+      await expect(editor).toBeVisible()
+      await expect(page.locator('#workspace-page-toolbar .notes-stage-actions')).toHaveClass(/is-editing/)
+      continue
+    }
+    const search = page.locator('#workspace-page-toolbar .search-wrap input, #workspace-page-toolbar .search-box input')
     await expect(search).toHaveCount(1)
     await expect(search).toBeFocused()
   }
@@ -25,6 +31,9 @@ test('切回小记保留就地编辑状态，工具栏、标题和搜索快捷�
   await expect(page.locator('.workspace-page-title')).toHaveText('笔记')
   await expect(page.locator('#workspace-page-toolbar .page-bar')).toHaveCount(1)
   await expect(page.locator('#workspace-directory-content .directory-list')).toHaveCount(0)
+  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await page.keyboard.press('Control+k')
+  await expect(page.getByLabel('搜索笔记', { exact: true })).toBeFocused()
   await expect.poll(async () => (await e2e.snapshot(page)).notes[0].content_html).toContain('切换模块后继续编辑')
 })
 
@@ -90,7 +99,7 @@ test('隐藏的小记不接收局域网传输页的原生拖放', async ({ page 
     fileshare: { running: true, shareDirs: ['C:/test/Shared'] },
   })
   await page.locator('a.nav-item[href="/fileshare"]').click()
-  await expect(page.getByRole('button', { name: '停止服务', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '停止', exact: true })).toBeVisible()
   await expect.poll(() => e2e.hasListener(page, 'tauri://drag-drop')).toBe(true)
   await e2e.emitEvent(page, 'tauri://drag-drop', { type: 'drop', paths: ['C:/test/image.png'] })
   await expect.poll(() => e2e.count(page, 'fileshare_import_files')).toBe(1)
@@ -115,7 +124,7 @@ test('锁定会卸载所有模块缓存，解锁后重新创建页面', async ({
   await bootUnlocked(page, { settings: { codex_enabled: 'true' } }, '/codex')
   await page.getByRole('navigation', { name: 'Codex 视图' }).getByRole('button', { name: '会话', exact: true }).click()
   await page.locator('a.nav-item[href="/notes"]').click()
-  await tipButton(page, '锁定').click()
+  await page.getByRole('button', { name: '锁定', exact: true }).click()
   await page.locator('.unlock-input').fill('e2e-master-123')
   await page.locator('.unlock-btn').click()
   await expect(page.locator('.notes-page')).toBeVisible()

@@ -216,7 +216,7 @@ const visibleTagCounts = computed(() => {
   if (!workspaceLayout || !isArchivedView.value) return tagCounts.value
   const counts = new Map<string, number>()
   for (const note of archivedNotes.value) {
-    for (const tag of noteMeta(note.content_html).tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    for (const tag of noteMeta(note).tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 })

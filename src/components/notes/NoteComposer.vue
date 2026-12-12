@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import NoteEditor from './NoteEditor.vue'
+import { NoteEditor } from './asyncNoteEditor'
 import NoteToolbar from './NoteToolbar.vue'
 import type { SaveImage } from '../../services/attachmentSrc'
 import type { NoteSaveState } from '../../stores/notes'

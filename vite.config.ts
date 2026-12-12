@@ -49,6 +49,13 @@ export default defineConfig(({ mode }) => {
       minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
       sourcemap: !!process.env.TAURI_DEBUG,
       rollupOptions: {
+        output: {
+          // 让编辑器基础库独立缓存，修改笔记界面时不必重新下载 ProseMirror。
+          onlyExplicitManualChunks: true,
+          manualChunks(id) {
+            if (id.includes('/node_modules/prosemirror-')) return 'prosemirror'
+          },
+        },
         input: {
           main: fileURLToPath(new URL('./index.html', import.meta.url)),
           hud: fileURLToPath(new URL('./hud.html', import.meta.url)),

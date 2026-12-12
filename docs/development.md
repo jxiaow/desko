@@ -75,6 +75,7 @@ npm run tauri dev
 ```bash
 npm run test:run                      # 单元测试（jsdom）
 PW_CHANNEL=msedge npx playwright test  # 端到端
+PW_EXECUTABLE_PATH=/usr/bin/chromium npx playwright test  # 使用指定 Chromium 可执行文件
 ```
 
 - E2E 不启动 Tauri，而是在 `127.0.0.1:1430` 用 Vite 的 `--mode e2e` 注入 [e2e/mocks/backend.ts](../e2e/mocks/backend.ts) 这份内存 fake backend；它镜像 `src-tauri/src/commands/*.rs` 的行为契约，改 Rust 命令返回结构时要同步改这里。

@@ -19,6 +19,21 @@ describe('FileShortcuts Store', () => {
     vi.clearAllMocks()
   })
 
+  it('按路径和备注组合搜索，锁定后忽略未完成的请求', async () => {
+    const store = useFileShortcutsStore()
+    const item = { id: 'a', name: '资料', path: '/project', notes: '合同', shortcut_type: 'folder' as const, created_at: 0 }
+    store.shortcuts = [item]
+    store.searchKeyword = '合同 PROJECT'
+    expect(store.filteredShortcuts).toHaveLength(1)
+    vi.mocked(fileShortcutsApi.listFileShortcuts).mockResolvedValueOnce([item])
+    const late = store.fetchShortcuts()
+    store.clearSession()
+    await late
+    expect(store.shortcuts).toEqual([])
+    expect(store.searchKeyword).toBe('')
+    expect(store.loading).toBe(false)
+  })
+
   describe('fetchShortcuts', () => {
     it('should fetch shortcuts and set loading state', async () => {
       const store = useFileShortcutsStore()
@@ -45,8 +60,6 @@ describe('FileShortcuts Store', () => {
 
     it('should handle fetch error gracefully', async () => {
       const store = useFileShortcutsStore()
-      // Reset state first since shortcuts is module-level
-      store.shortcuts = []
       vi.mocked(fileShortcutsApi.listFileShortcuts).mockRejectedValue(new Error('Network error'))
 
       await store.fetchShortcuts()

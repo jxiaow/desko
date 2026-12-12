@@ -25,16 +25,17 @@ export type ModuleId =
   | 'antigravity'
 
 /** 设置弹窗左导航的页签 id：固定页签 + 带配置页签的模块 id */
-export type SettingsTabId =
-  | 'web'
-  | 'profiles'
-  | 'modules'
-  | 'appearance'
-  | 'hud'
-  | 'backup'
-  | 'security'
-  | 'about'
-  | ModuleId
+export const FIXED_TAB_LABELS = {
+  appearance: '外观',
+  modules: '功能模块',
+  hud: '桌面额度挂件',
+  web: 'Web 访问',
+  profiles: '档案管理',
+  backup: '备份与恢复',
+  security: '安全与口令',
+  about: '关于',
+} as const
+export type SettingsTabId = keyof typeof FIXED_TAB_LABELS | ModuleId
 
 export interface ModuleDef {
   id: ModuleId
@@ -104,11 +105,6 @@ export const MODULES: ModuleDef[] = [
     count: () => useEntriesStore().entries.length,
     boot: () =>
       useEntriesStore().fetchEntries((msg) => useToastStore().showToast(msg, 'error')),
-    onLock: () => {
-      const store = useEntriesStore()
-      store.searchKeyword = ''
-      store.activeTab = 'all'
-    },
     view: async () => (await import('../views/EntriesView.vue')).default,
   },
   {

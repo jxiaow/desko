@@ -44,13 +44,18 @@ describe('Auth Store', () => {
       expect(store.appState).toBe('setup')
     })
 
-    it('should set appState to setup on error', async () => {
+    it('读取失败保持锁定，重试成功才根据档案状态决定是否初始化', async () => {
       const store = useAuthStore()
       vi.mocked(authApi.isInitialized).mockRejectedValue(new Error('API Error'))
 
       await store.checkInitialized()
 
-      expect(store.appState).toBe('setup')
+      expect(store.appState).toBe('locked')
+      expect(store.initFailed).toBe(true)
+      vi.mocked(authApi.isInitialized).mockResolvedValue(true)
+      await store.checkInitialized()
+      expect(store.initFailed).toBe(false)
+      expect(store.appState).toBe('locked')
     })
   })
 

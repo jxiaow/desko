@@ -75,6 +75,9 @@ for (const theme of ['paper', 'ink']) {
     })
     await expect(page.locator('.backup-badge')).toBeVisible()
     await expect(page.locator('.web-running')).toBeVisible()
+    await page.getByRole('button', { name: '快速前往' }).click()
+    await expect(page.getByRole('dialog', { name: '快速前往' })).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
 
     for (const [route, label] of [['notes', '笔记'], ['entries', '网址收藏'], ['files', '文件快捷'], ['mfa', '验证码'], ['codex', 'Codex'], ['fileshare', '局域网传输'], ['tunnel', '内网穿透']]) {
       await page.locator(`a.nav-item[href="/${route}"]`).click()
@@ -91,7 +94,7 @@ for (const theme of ['paper', 'ink']) {
         // 最小窗口这一排要同时装视图页签、搜索和徽标带来的动作钮：搜索框先收到 200px，
         // 「Ctrl K」字样随之让位（加速键照用），视图页签仍要整排可见。
         await expect(page.locator('#workspace-page-toolbar .search-kbd')).toBeHidden()
-        if (route === 'notes') await expect(page.locator('.workspace-workbar')).toBeVisible()
+        if (route === 'notes') await expect(page.getByRole('navigation', { name: '笔记视图' })).toBeVisible()
         else await expect(page.getByRole('button', { name: '收藏分类', exact: true })).toBeVisible()
         await expectToolbarFits(page)
       }

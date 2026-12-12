@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
+import { writeClipboardText } from '../utils/clipboard'
 import { useClipboard } from './useClipboard'
 import { useToastStore } from '../stores/toast'
+import { useEntriesStore } from '../stores/entries'
 import { usePasswordStore } from '../stores/password'
 
 // Mock navigator.clipboard
@@ -16,13 +18,14 @@ vi.mock('../stores/toast', () => ({
   useToastStore: vi.fn(),
 }))
 
-vi.mock('../stores/password', () => ({
-  usePasswordStore: vi.fn(),
+vi.mock('../stores/entries', () => ({
+  useEntriesStore: vi.fn(),
 }))
 
 describe('useClipboard', () => {
   let mockToastStore: any
-  let mockPasswordStore: any
+  let mockPasswordStore: ReturnType<typeof usePasswordStore>
+  const getPassword = vi.fn()
 
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -32,13 +35,9 @@ describe('useClipboard', () => {
     mockToastStore = {
       showToast: vi.fn(),
     }
-    mockPasswordStore = {
-      passwordCache: {},
-      getPassword: vi.fn(),
-    }
-
     vi.mocked(useToastStore).mockReturnValue(mockToastStore)
-    vi.mocked(usePasswordStore).mockReturnValue(mockPasswordStore)
+    vi.mocked(useEntriesStore).mockReturnValue({ getPassword } as unknown as ReturnType<typeof useEntriesStore>)
+    mockPasswordStore = usePasswordStore()
   })
 
   afterEach(() => {
@@ -109,7 +108,7 @@ describe('useClipboard', () => {
 
       await copyPassword('1')
 
-      expect(mockPasswordStore.getPassword).not.toHaveBeenCalled()
+      expect(getPassword).not.toHaveBeenCalled()
       expect(mockClipboard.writeText).toHaveBeenCalledWith('cached-password')
       expect(mockToastStore.showToast).toHaveBeenCalledWith('密码已复制，30秒后自动清除')
     })
@@ -117,12 +116,12 @@ describe('useClipboard', () => {
     it('should fetch password if not cached', async () => {
       const { copyPassword } = useClipboard()
       mockPasswordStore.passwordCache = {}
-      mockPasswordStore.getPassword.mockResolvedValue('fetched-password')
+      getPassword.mockResolvedValue('fetched-password')
       mockClipboard.writeText.mockResolvedValue(undefined)
 
       await copyPassword('1')
 
-      expect(mockPasswordStore.getPassword).toHaveBeenCalledWith('1')
+      expect(getPassword).toHaveBeenCalledWith('1')
       expect(mockClipboard.writeText).toHaveBeenCalledWith('fetched-password')
       expect(mockPasswordStore.passwordCache['1'].value).toBe('fetched-password')
     })
@@ -132,13 +131,31 @@ describe('useClipboard', () => {
       mockPasswordStore.passwordCache = {
         '1': { value: 'old-password', ts: Date.now() - 3 * 60 * 1000 },
       }
-      mockPasswordStore.getPassword.mockResolvedValue('new-password')
+      getPassword.mockResolvedValue('new-password')
       mockClipboard.writeText.mockResolvedValue(undefined)
 
       await copyPassword('1')
 
-      expect(mockPasswordStore.getPassword).toHaveBeenCalledWith('1')
+      expect(getPassword).toHaveBeenCalledWith('1')
       expect(mockClipboard.writeText).toHaveBeenCalledWith('new-password')
+    })
+
+    it('锁定后到达的密码不写入剪贴板', async () => {
+      getPassword.mockResolvedValue('late')
+      const result = useClipboard().copyPassword('1')
+      mockPasswordStore.clearSensitiveState()
+      expect(await result).toBe(false)
+      expect(mockClipboard.writeText).not.toHaveBeenCalled()
+    })
+
+    it('其他模块直接复制路径后，密码清理任务不会误删路径', async () => {
+      getPassword.mockResolvedValue('old')
+      mockClipboard.writeText.mockResolvedValue(undefined)
+      await useClipboard().copyPassword('1')
+      await writeClipboardText('C:/work')
+      vi.advanceTimersByTime(30_000)
+      expect(mockClipboard.writeText).toHaveBeenCalledTimes(2)
+      expect(mockClipboard.writeText).toHaveBeenLastCalledWith('C:/work')
     })
 
     it('should clear clipboard after 30 seconds', async () => {

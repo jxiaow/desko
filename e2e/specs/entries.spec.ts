@@ -414,9 +414,9 @@ test.describe('Entries 网址收藏', () => {
 
     const style = await toast.evaluate((el) => {
       const cs = getComputedStyle(el)
-      return { radius: cs.borderRadius, bg: cs.backgroundColor, size: cs.fontSize }
+      return { radius: cs.borderRadius, expectedRadius: cs.getPropertyValue('--radius-lg').trim(), bg: cs.backgroundColor, size: cs.fontSize }
     })
-    expect(style.radius).toBe('8px')
+    expect(style.radius).toBe(style.expectedRadius)
     expect(style.bg).not.toBe('rgba(0, 0, 0, 0)')
     expect(parseFloat(style.size)).toBeGreaterThanOrEqual(11)
   })

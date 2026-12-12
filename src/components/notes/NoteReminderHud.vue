@@ -49,7 +49,7 @@ onMounted(async () => {
   color-scheme: light dark;
 }
 .reminder-hud:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.reminder-hud-icon { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: 50%; color: var(--accent-text, var(--accent)); background: var(--hover-bg); }
+.reminder-hud-icon { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: 50%; color: var(--text-brand); background: var(--hover-bg); }
 .reminder-hud-copy { display: grid; gap: 1px; flex: 1; }
 .reminder-hud-copy strong { font-size: 13px; }
 .reminder-hud-copy span { font-size: 11px; color: var(--text-secondary); }

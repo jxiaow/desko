@@ -1,3 +1,4 @@
+import { normalizeSearch, searchTerms } from '../utils/search'
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { createDraftCipherKey, sealDraft, openDraft, type DraftCipherKey, type SealedDraft } from '../services/draftCipher'
@@ -30,18 +31,24 @@ function readRailPinned(): boolean {
   try { return localStorage.getItem(RAIL_PIN_KEY) === 'true' } catch { return false }
 }
 
-/** content_html -> 派生的纯文本与标签，避免每次筛选都重新解析 */
-const META_CACHE_LIMIT = 400
-const metaCache = new Map<string, { text: string; tags: string[] }>()
-
-export function noteMeta(html: string) {
-  let meta = metaCache.get(html)
-  if (!meta) {
-    const text = htmlToText(html)
-    meta = { text, tags: extractTags(htmlToTagText(html)) }
-    if (metaCache.size >= META_CACHE_LIMIT) metaCache.clear()
-    metaCache.set(html, meta)
+function parseMeta(html: string) {
+  const text = htmlToText(html)
+  let normalized: string | undefined
+  return {
+    text, tags: extractTags(htmlToTagText(html)),
+    get searchable() { return normalized ??= normalizeSearch(text) },
   }
+}
+
+// 随列表项一起释放。编辑和单条重锁会原地改正文，命中时也要检查 HTML。
+let rowMeta = new WeakMap<Note, { html: string; meta: ReturnType<typeof parseMeta> }>()
+export function noteMeta(source: Note | string) {
+  if (typeof source === 'string') return parseMeta(source)
+  const html = source.content_html
+  const cached = rowMeta.get(source)
+  if (cached?.html === html) return cached.meta
+  const meta = parseMeta(html)
+  rowMeta.set(source, { html, meta })
   return meta
 }
 
@@ -260,7 +267,7 @@ export const useNotesStore = defineStore('notes', () => {
     const counts = new Map<string, number>()
     // 归档条目不贡献标签计数：侧栏那串数字是「在库」的口径
     notes.value.filter(n => !n.archived).forEach(n => {
-      noteMeta(n.content_html).tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1))
+      noteMeta(n).tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1))
     })
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   })
@@ -294,26 +301,25 @@ export const useNotesStore = defineStore('notes', () => {
     () => !!noteSearchKeyword.value || noteView.value !== 'all' || activeTags.value.size > 0,
   )
 
+  // 输入关键词时只在当前已排序的视图内筛选，不重复排序或解析其它视图。
+  const viewNotes = computed(() => {
+    const view = noteView.value
+    return notes.value.filter(n => {
+      if (view === 'archived') return n.archived
+      return !n.archived && (view === 'all' || n[view])
+    }).sort((a, b) => b.created_at - a.created_at)
+  })
+
   const filteredNotes = computed(() => {
-    let result = notes.value.slice()
-
-    const kw = noteSearchKeyword.value.trim().toLowerCase()
-    if (kw) {
-      result = result.filter(n =>
-        n.title.toLowerCase().includes(kw) || noteMeta(n.content_html).text.toLowerCase().includes(kw))
-    }
-
-    if (noteView.value === 'archived') result = result.filter(n => n.archived)
-    else if (noteView.value === 'pinned') result = result.filter(n => n.pinned && !n.archived)
-    else if (noteView.value === 'starred') result = result.filter(n => n.starred && !n.archived)
-    else result = result.filter(n => !n.archived)
-
-    if (activeTags.value.size > 0) {
-      result = result.filter(n => noteMeta(n.content_html).tags.some(t => activeTags.value.has(t)))
-    }
-
-    result.sort((a, b) => b.created_at - a.created_at)
-    return result
+    const terms = searchTerms(noteSearchKeyword.value)
+    const tags = activeTags.value
+    if (!terms.length && !tags.size) return viewNotes.value
+    return viewNotes.value.filter(n => {
+      if (tags.size && !noteMeta(n).tags.some(t => tags.has(t))) return false
+      if (!terms.length) return true
+      const title = normalizeSearch(n.title)
+      return terms.every(term => title.includes(term) || noteMeta(n).searchable.includes(term))
+    })
   })
 
   /** V：此刻真正排在流里的小记。批量钮的作用范围就是它。 */
@@ -413,8 +419,9 @@ export const useNotesStore = defineStore('notes', () => {
     // 编辑器给的是能直接显示的形态，落库前洗回相对写法
     const html = normalizeAssetHtml(rawHtml)
     const imageNames = collectAttachmentNames(html)
-    if (!noteMeta(html).text.trim() && !imageNames.length) return null
-    const category = noteMeta(html).tags[0]
+    const meta = noteMeta(html)
+    if (!meta.text.trim() && !imageNames.length) return null
+    const category = meta.tags[0]
     try {
       const input = {
         title: deriveTitleFromHtml(html),
@@ -683,7 +690,7 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   const doDeleteNote = (note: Note) => {
-    const preview = noteMeta(note.content_html).text.slice(0, 20) || '无内容'
+    const preview = noteMeta(note).text.slice(0, 20) || '无内容'
     confirmStore.showConfirm('删除笔记', `“${preview}”将被删除，此操作不可撤销。`, async () => {
       try {
         await api.deleteNote(note.id)
@@ -968,7 +975,9 @@ export const useNotesStore = defineStore('notes', () => {
     mustRestageIds.clear()
     recoveredRevisions.clear()
     clearPendingOnLock = true
-    metaCache.clear()
+    rowMeta = new WeakMap()
+    clearFilters()
+    exitNoteBatch()
     notesLoading.value = false
     notesLoadError.value = null
     noteKey.value = { ...noteKey.value, is_open: false }

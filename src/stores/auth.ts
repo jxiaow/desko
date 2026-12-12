@@ -7,14 +7,23 @@ import { isWebRuntime } from '../services/runtime'
 export const useAuthStore = defineStore('auth', () => {
   const appState = ref<AppState>('locked')
   const isInitialized = ref(false)
+  const initFailed = ref(false)
+  const checking = ref(false)
 
   const checkInitialized = async () => {
+    if (checking.value) return
+    checking.value = true
     try {
       isInitialized.value = await api.isInitialized()
+      initFailed.value = false
       appState.value = isInitialized.value ? 'locked' : 'setup'
     } catch (e) {
       console.error('Failed to check initialization:', e)
-      appState.value = 'setup'
+      // 读取失败不能推断为首次使用，只有确认档案未初始化才显示创建口令页。
+      appState.value = 'locked'
+      initFailed.value = true
+    } finally {
+      checking.value = false
     }
   }
 
@@ -57,6 +66,8 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     appState,
     isInitialized,
+    initFailed,
+    checking,
     checkInitialized,
     setupMasterPassword,
     unlock,

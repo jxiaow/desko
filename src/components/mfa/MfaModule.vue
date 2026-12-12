@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog'
-import jsQR from 'jsqr'
+import { matchesFields, searchTerms } from '../../utils/search'
+import { isPageShortcutBlocked } from '../../utils/pageShortcuts'
 import { mfaApi, type MfaCode } from '../../services/api/mfa'
 import { avatarHue } from '../../utils/avatar'
 import { errText } from '../../services/api/backup'
@@ -14,9 +15,10 @@ import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceL
 import AppIcon from '../shared/AppIcon.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
 import { isWebRuntime } from '../../services/runtime'
-import { writeClipboardText } from '../../utils/clipboard'
+import { useClipboard } from '../../composables/useClipboard'
 
 const toastStore = useToastStore()
+const { copyToClipboard } = useClipboard()
 const pageActive = usePageActive()
 const workspaceLayout = useWorkspaceLayout()
 const confirmStore = useConfirmStore()
@@ -30,12 +32,19 @@ const searchInput = ref<HTMLInputElement | null>(null)
 const addButton = ref<HTMLButtonElement | null>(null)
 const emptyAddButton = ref<HTMLButtonElement | null>(null)
 const filteredCodes = computed(() => {
-  const query = search.value.trim().toLowerCase()
-  if (!query) return codes.value
-  return codes.value.filter(({ issuer, label }) =>
-    issuer?.toLowerCase().includes(query) || label.toLowerCase().includes(query),
-  )
+  const terms = searchTerms(search.value)
+  if (!terms.length) return codes.value
+  return codes.value.filter(({ issuer, label }) => matchesFields(terms, issuer, label))
 })
+
+function focusSearch(event: KeyboardEvent) {
+  if (!pageActive.value || isPageShortcutBlocked(event) || event.altKey || event.shiftKey) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && searchInput.value) {
+    event.preventDefault()
+    searchInput.value.focus()
+    searchInput.value.select()
+  }
+}
 
 const clearSearch = () => {
   search.value = ''
@@ -44,6 +53,10 @@ const clearSearch = () => {
 
 let timer: number | undefined
 let refreshing = false
+let generation = 0
+let retryAt = 0
+const seconds = () => Math.floor(Date.now() / 1000)
+let lastTick = seconds()
 
 /** 只在成功写入剪贴板后显示卡片回执。 */
 const copiedId = ref<string | null>(null)
@@ -53,13 +66,20 @@ const flashedIds = ref<Set<string>>(new Set())
 let flashTimer: number | undefined
 
 async function refresh() {
-  if (refreshing) return
+  // 增删后的主动刷新优先于之前的轮询。
+  const current = ++generation
+  const started = seconds()
   refreshing = true
   // 首载（loading 仍为 true）不闪光：那批「变化」只是卡片第一次出现
   const prev = new Map(codes.value.map((c) => [c.id, c.code]))
   const firstLoad = loading.value
   try {
-    codes.value = await mfaApi.codes()
+    const rows = await mfaApi.codes()
+    if (current !== generation) return
+    lastTick = started
+    codes.value = rows
+    updateRemaining()
+    retryAt = 0
     loadFailed.value = false
     if (!firstLoad) {
       const changed = new Set(
@@ -72,34 +92,54 @@ async function refresh() {
       }
     }
   } catch (e) {
+    if (current !== generation) return
+    if (!loadFailed.value) toastStore.showToast(errText(e), 'error')
     loadFailed.value = true
-    toastStore.showToast(errText(e), 'error')
+    retryAt = seconds() + 5
   } finally {
-    refreshing = false
-    loading.value = false
+    if (current === generation) {
+      refreshing = false
+      loading.value = false
+    }
   }
 }
 
-/* 本地每秒只减倒计时，减到 0 才向后端要一批新码：
-   锁屏时视图整体卸载，定时器跟着清掉，不用管挂起唤醒的时钟漂移 */
-function tick() {
-  if (!pageActive.value) return
-  let expired = false
+// 后台标签页与睡眠会跳过定时器。用经过的实际秒数校正，时钟回拨则重新取码。
+function updateRemaining() {
+  const now = seconds()
+  const elapsed = now - lastTick
+  lastTick = now
+  if (!elapsed) return
   for (const c of codes.value) {
-    c.remaining -= 1
-    if (c.remaining <= 0) expired = true
+    c.remaining = elapsed < 0 ? 0 : Math.max(0, c.remaining - elapsed)
   }
-  if (expired) refresh()
+  if (elapsed < 0) retryAt = 0
 }
 
-onMounted(async () => {
-  refresh()
+function tick() {
+  if (!pageActive.value || document.hidden) return
+  updateRemaining()
+  if (!refreshing && lastTick >= retryAt && codes.value.some(c => !c.remaining)) void refresh()
+}
+
+onMounted(() => {
+  void refresh()
   timer = window.setInterval(tick, 1000)
+  document.addEventListener('visibilitychange', tick)
+  window.addEventListener('keydown', focusSearch)
 })
 
-watch(pageActive, visible => { if (visible) void refresh() })
+watch(pageActive, visible => {
+  if (visible) {
+    updateRemaining()
+    void refresh()
+  }
+})
 
 onUnmounted(() => {
+  generation++
+  document.removeEventListener('visibilitychange', tick)
+  window.removeEventListener('keydown', focusSearch)
   if (timer !== undefined) window.clearInterval(timer)
   if (copiedTimer) window.clearTimeout(copiedTimer)
   if (flashTimer) window.clearTimeout(flashTimer)
@@ -121,15 +161,12 @@ const brandColor = (identity: string) => brandColors.get(identity.trim().toLower
 const progress = (c: MfaCode) => Math.min(100, Math.max(0, c.remaining) / Math.max(1, c.period) * 100)
 
 const copyCode = async (c: MfaCode) => {
-  try {
-    await writeClipboardText(c.code)
-    toastStore.showToast('验证码已复制')
-    copiedId.value = c.id
-    if (copiedTimer) window.clearTimeout(copiedTimer)
-    copiedTimer = window.setTimeout(() => { copiedId.value = null }, 1400)
-  } catch {
-    toastStore.showToast('复制失败', 'error')
-  }
+  tick()
+  if (!c.remaining || !pageActive.value) return
+  if (!await copyToClipboard(c.code, '验证码')) return
+  copiedId.value = c.id
+  if (copiedTimer) window.clearTimeout(copiedTimer)
+  copiedTimer = window.setTimeout(() => { copiedId.value = null }, 1400)
 }
 
 const confirmDelete = (c: MfaCode) => {
@@ -212,11 +249,13 @@ const imageDataFromBlob = async (blob: Blob): Promise<ImageData> => {
   const bmp = await createImageBitmap(blob)
   try {
     const canvas = document.createElement('canvas')
-    canvas.width = bmp.width
-    canvas.height = bmp.height
+    // 限制大幅截图的 RGBA 像素缓冲与识别开销。
+    const scale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height))
+    canvas.width = Math.max(1, Math.round(bmp.width * scale))
+    canvas.height = Math.max(1, Math.round(bmp.height * scale))
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) throw new Error('无法创建画布')
-    ctx.drawImage(bmp, 0, 0)
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
     return ctx.getImageData(0, 0, canvas.width, canvas.height)
   } finally {
     bmp.close()
@@ -251,7 +290,7 @@ const scanFromImageFile = async () => {
     })
     if (!selected || typeof selected !== 'string') return
     const b64 = await mfaApi.readImage(selected)
-    applyScan(jsQRFrom(await imageDataFromBlob(base64ToBlob(b64))))
+    await scanImage(base64ToBlob(b64))
   } catch (e) {
     toastStore.showToast(errText(e), 'error')
   }
@@ -262,25 +301,21 @@ const onWebImageSelected = async (event: Event) => {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  if (file.size > 15 * 1024 * 1024) {
-    toastStore.showToast('二维码图片不能超过 15 MB', 'error')
-    return
-  }
   try {
-    const base64 = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onerror = () => reject(reader.error)
-      reader.onload = () => resolve(String(reader.result).split(',', 2)[1] || '')
-      reader.readAsDataURL(file)
-    })
-    applyScan(jsQRFrom(await imageDataFromBlob(base64ToBlob(base64))))
+    await scanImage(file)
   } catch {
     toastStore.showToast('图片解析失败', 'error')
   }
 }
 
-const jsQRFrom = (img: ImageData): string | null =>
-  jsQR(img.data, img.width, img.height)?.data ?? null
+async function scanImage(blob: Blob) {
+  if (blob.size > 15 * 1024 * 1024) {
+    toastStore.showToast('二维码图片不能超过 15 MB', 'error')
+    return
+  }
+  const [{ default: jsQR }, img] = await Promise.all([import('jsqr'), imageDataFromBlob(blob)])
+  if (showAddDialog.value && pageActive.value) applyScan(jsQR(img.data, img.width, img.height)?.data ?? null)
+}
 
 /* 截图直接 Ctrl+V 贴进弹窗也能识别，省一次存盘再选文件 */
 const onPaste = async (e: ClipboardEvent) => {
@@ -293,7 +328,7 @@ const onPaste = async (e: ClipboardEvent) => {
       if (!file) continue
       e.preventDefault()
       try {
-        applyScan(jsQRFrom(await imageDataFromBlob(file)))
+        await scanImage(file)
       } catch {
         toastStore.showToast('图片解析失败', 'error')
       }
@@ -349,7 +384,7 @@ watchEffect(() => {
           class="mfa-card mfa-token"
           :class="{ expiring: c.remaining < 10, flash: flashedIds.has(c.id) }"
         >
-          <button class="card-copy-target" type="button" :aria-label="`复制 ${c.issuer || c.label} 的验证码`" @click="copyCode(c)"></button>
+          <button class="card-copy-target" type="button" :disabled="!c.remaining" :aria-label="`复制 ${c.issuer || c.label} 的验证码`" @click="copyCode(c)"></button>
           <div class="card-top">
             <div class="card-identity">
               <span class="dot mfa-tile" :style="{ backgroundColor: brandColor(c.issuer || c.label) }" aria-hidden="true"></span>
@@ -361,9 +396,10 @@ watchEffect(() => {
               <AppIcon name="x" :size="12" />
             </button>
           </div>
-          <div class="card-code">{{ grouped(c) }}</div>
+          <div class="card-code">{{ c.remaining ? grouped(c) : '··· ···' }}</div>
           <div class="card-copy" :class="{ copied: copiedId === c.id }" aria-live="polite">
-            <template v-if="copiedId === c.id"><AppIcon name="check" :size="13" /> 已复制</template>
+            <template v-if="!c.remaining">{{ loadFailed ? '刷新失败，稍后重试' : '正在刷新' }}</template>
+            <template v-else-if="copiedId === c.id"><AppIcon name="check" :size="13" /> 已复制</template>
             <template v-else>点击复制</template>
           </div>
           <div class="mfa-progress" aria-hidden="true">
@@ -516,6 +552,7 @@ watchEffect(() => {
 }
 .mfa-grid .mfa-token:hover { border-color: var(--border-hi); }
 :global(:root[data-layout="workspace"][data-base="dark"] .mfa-grid .mfa-token:hover) { background-color: var(--surface); }
+.card-copy-target:disabled { cursor: wait; }
 .card-copy-target { position: absolute; z-index: 1; inset: 0; background: transparent; border: none; border-radius: inherit; cursor: pointer; }
 .card-top { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .card-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; flex: 1; min-width: 0; }
