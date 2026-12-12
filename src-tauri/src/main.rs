@@ -386,6 +386,8 @@ fn main() {
             commands::fileshare::fileshare_set_password,
             commands::fileshare::fileshare_set_theme,
             commands::fileshare::fileshare_import_files,
+            commands::fileshare::fileshare_import_clipboard,
+            commands::fileshare::fileshare_preview,
             commands::fileshare::fileshare_messages,
             commands::fileshare::fileshare_message_push,
             commands::fileshare::fileshare_message_delete,

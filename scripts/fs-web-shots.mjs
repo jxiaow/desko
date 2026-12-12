@@ -97,7 +97,7 @@ execFileSync('cargo', ['build', '-p', 'fileshare-core', '--bin', 'desko-fileshar
   cwd: join(root, 'src-tauri'),
   stdio: 'inherit',
 })
-const exe = join(root, 'src-tauri', 'target', 'debug', 'desko-fileshare.exe')
+const exe = join(root, 'src-tauri', 'target', 'debug', process.platform === 'win32' ? 'desko-fileshare.exe' : 'desko-fileshare')
 // 起进程前必须先有配置：main.rs 读不到文件直接 exit(2)
 writeCfg({ theme: 'paper', base: 'light', accent: 'ink', atmosphere: 'on' })
 const proc = spawn(exe, ['--config', configFile, '--status', statusFile], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -120,7 +120,7 @@ async function apply(opts) {
   throw new Error('sidecar 没在 9 秒内写出 boundPort')
 }
 
-const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || 'msedge' })
+const browser = await chromium.launch(process.env.PW_EXECUTABLE_PATH ? { executablePath: process.env.PW_EXECUTABLE_PATH } : { channel: process.env.PW_CHANNEL || 'msedge' })
 
 async function shot(name, url, w, h, prep) {
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 })
@@ -167,8 +167,8 @@ async function probeTypes(label, url) {
       return (x + 0.05) / (y + 0.05)
     }
     const seen = new Map()
-    for (const el of document.querySelectorAll('.tile')) {
-      const bucket = [...el.classList].find((c) => c !== 'tile') || 'unk'
+    for (const el of document.querySelectorAll('.frow .avatar')) {
+      const bucket = [...el.classList].find((c) => c !== 'avatar') || 'unk'
       if (seen.has(bucket)) continue
       const bg = back(el)
       const fg = rgba(getComputedStyle(el).color)
@@ -186,7 +186,7 @@ async function probeTypes(label, url) {
     out2.map(([b, r]) => `${b} ${r}`).join(' ') +
     ` │ 新档 vid ${at('vid')} audio ${at('audio')}`)
 }
-const openUp = (page) => page.evaluate(() => document.getElementById('btn-upload').click())
+const openUp = (page) => page.locator('#btn-upload').focus()
 /* 共享目录在对话流之下、默认收起（r4）：拍目录那几帧先把它展开 */
 const openFiles = async (page) => {
   await page.locator('#btn-files').click()
@@ -207,8 +207,8 @@ async function throttle(page, kbps) {
 }
 const sendFiles = (paths, ms, kbps) => async (p) => {
   if (kbps) await throttle(p, kbps)
-  await openUp(p)
   await p.locator('#well-input').setInputFiles(paths)
+  if (kbps) await p.locator('#transfer-summary').click()
   await p.waitForTimeout(ms)
 }
 
@@ -272,7 +272,10 @@ await probeTypes('墨·青', url)
 await shot('21-phone-dl', url, 390, 844)
 await shot('22-phone-up-live', url, 390, 844, sendFiles(files2, 900, LIVE_KBPS))
 await shot('23-phone-text', url, 390, 844, sendText('一段从手机发出的文字'))
-await shot('24-phone-settings', url, 390, 844, (p) => p.locator('#btn-settings').click())
+await shot('24-phone-settings', url, 390, 844, async (p) => {
+  await p.locator('#tools-toggle').click()
+  await p.locator('#btn-settings').click()
+})
 
 /* ── 口令页（另起一枚带口令的戳）── */
 url = await apply({ theme: 'ink', base: 'dark', accent: 'ink', atmosphere: 'on', password: 'sesame' })
@@ -297,8 +300,8 @@ url = await apply({ theme: 'paper', base: 'light', accent: 'ink', atmosphere: 'o
 await shot('31-up-bulk', url, 1280, 820, sendFiles(bulkPaths, 1500, 200))
 await shot('32-up-bulk-open', url, 1280, 820, async (p) => {
   await throttle(p, 200)
-  await openUp(p)
   await p.locator('#well-input').setInputFiles(bulkPaths)
+  await p.locator('#transfer-summary').click()
   await p.waitForTimeout(900)
   await p.locator('#q-rows .fold .act').first().click()
   await p.waitForTimeout(300)

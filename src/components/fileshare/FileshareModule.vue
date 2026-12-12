@@ -30,6 +30,8 @@ import { isWebRuntime } from '../../services/runtime'
 import { uploadSharedFile } from '../../services/transport'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { writeClipboardText } from '../../utils/clipboard'
+import TransferDetails from './TransferDetails.vue'
+import { fileParts, previewType, transferIcon } from './transferFiles'
 import { openExternal } from '../../utils/openExternal'
 
 const toastStore = useToastStore()
@@ -68,6 +70,17 @@ const historyCounts = computed(() => {
 })
 
 const draft = ref('')
+const draftInput = ref<HTMLTextAreaElement | null>(null)
+const detail = ref<{ entry: MessageEntry; preview: boolean }>()
+const chatLayout = ref(false)
+const isLink = (text: string) => /^https?:\/\/[^\s]+$/i.test(text)
+function autosize() {
+  const area = draftInput.value
+  if (!area) return
+  area.style.height = 'auto'
+  area.style.height = area.scrollHeight + 'px'
+}
+watch(draft, autosize, { flush: 'post' })
 const showOfflineComposer = ref(false)
 const pushing = ref(false)
 /** 长文本折叠：默认只摊一部分，点开看全文 */
@@ -97,19 +110,17 @@ const draftTooLong = computed(() => textBytes.value > 64 * 1024)
 /** 流是两端共读一份：说"我"的是谁，取决于此刻坐在哪一端 */
 const selfDir = webRuntime ? 'web' : 'app'
 const normalizedHistoryQuery = computed(() => historyQuery.value.trim().toLowerCase())
-const visibleMessages = computed(() => messages.value.filter(message => {
+const filteredMessages = computed(() => messages.value.filter(message => {
   const sent = message.dir === selfDir
   if (historyDirection.value === 'received' && sent) return false
   if (historyDirection.value === 'sent' && !sent) return false
   const content = message.kind === 'file' ? message.name : message.text
   return !normalizedHistoryQuery.value || content.toLowerCase().includes(normalizedHistoryQuery.value)
 }))
-watch([historyDirection, normalizedHistoryQuery], () => void showLatest())
+const visibleMessages = computed(() => chatLayout.value ? [...filteredMessages.value].reverse() : filteredMessages.value)
+watch([historyDirection, normalizedHistoryQuery, chatLayout], () => void showLatest())
 
 const peerLabel = webRuntime ? '电脑' : '网页'
-const emptyHint = computed(() => fsLocalOnly.value
-  ? '在本机浏览器打开连接地址，或直接发送文字和文件。'
-  : '其他设备发来的文字和文件会显示在这里。')
 
 /** 浏览器里只拿得到下载链接：在这个端上做"定位"，弹的是别人电脑上的资源管理器 */
 function downloadHref(m: MessageEntry) {
@@ -124,7 +135,7 @@ function formatBytes(n: number) {
 function sendShortcut(event: KeyboardEvent) {
   if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.isComposing) return
   event.preventDefault()
-  void pushText()
+  void submitDraft()
 }
 
 /** 读一次消息。对面新到的条目报一声，其余静默 —— 3 秒一次，不能每次都弹提示 */
@@ -140,7 +151,8 @@ async function loadMessages(): Promise<void> {
   if (!active || request !== messageRequest) return
   historyUnavailable.value = false
   const el = streamEl.value
-  const follow = !textPolled.value || !el || el.scrollTop < 48
+  const follow = !textPolled.value || !el ||
+    (chatLayout.value ? el.scrollHeight - el.scrollTop - el.clientHeight < 48 : el.scrollTop < 48)
   const fresh = list.filter(m => m.dir !== selfDir && !knownIds.has(m.id))
   knownIds = new Set(list.map(m => m.id))
   messages.value = list
@@ -156,8 +168,7 @@ async function loadMessages(): Promise<void> {
   textPolled.value = true
 }
 
-async function pushText() {
-  const content = draft.value
+async function pushText(content: string) {
   if (pushing.value || !content.trim() || draftTooLong.value) return
   pushing.value = true
   try {
@@ -223,7 +234,7 @@ const streamEl = ref<HTMLElement | null>(null)
 async function showLatest() {
   await nextTick()
   const el = streamEl.value
-  if (el) el.scrollTop = 0
+  if (el) el.scrollTop = chatLayout.value ? el.scrollHeight : 0
 }
 
 const running = fsRunning
@@ -292,7 +303,7 @@ async function chooseFiles() {
   if (webRuntime) { fileInput.value?.click(); return }
   try {
     const paths = await dialogOpen({ multiple: true, directory: false, title: '选择要传输的文件' })
-    if (paths) await importPaths(Array.isArray(paths) ? paths : [paths])
+    if (paths) await addFiles(Array.isArray(paths) ? paths : [paths])
   } catch (e) { toastStore.showToast(errText(e), 'error') }
 }
 
@@ -331,89 +342,111 @@ async function copyUrl(url: string, key: string) {
   }
 }
 
-async function importPaths(paths: string[]) {
-  if (dropping.value || fsBusy.value || !paths.length) return
+let unlistenDrag: (() => void) | undefined
+
+// 原生拖入使用路径，浏览器与剪贴板使用 File。只有粘贴、带文字或主动选中「先确认」时暂存。
+type Attachment = string | File
+const staged = ref<Attachment[]>([])
+const confirmFiles = ref(false)
+const failures = ref<{ item: Attachment; error: string; dir: string }[]>([])
+const attachmentName = (item: Attachment) => typeof item === 'string' ? baseName(item) : item.name
+const canSubmit = computed(() => !pushing.value && !draftTooLong.value &&
+  (!dropping.value && (staged.value.length ? canAttach.value : !!draft.value.trim())))
+async function addFiles(items: Attachment[], paste = false) {
+  if (!items.length || dropping.value || fsBusy.value || detail.value) return
   if (!running.value) {
     toastStore.showToast('请先启动服务再投递文件', 'error')
     return
   }
   if (!dirs.value.length) return
-  const index = target.value
-  dropping.value = true
-  transferProgress.value = undefined
-  transferStatus.value = `正在保存 ${paths.length} 个文件…`
-  try {
-    const r = await fileshareApi.importFiles(index, paths)
-    if (r.stored.length) {
-      void loadMessages().then(showLatest)
-    }
-    if (r.failed.length) {
-      const why = r.failed[0]
-      toastStore.showToast(
-        r.stored.length ? `已接收 ${r.stored.length} 个，${r.failed.length} 个保存失败：${why}` : why,
-        'error'
-      )
-    } else {
-      toastStore.showToast(`已接收 ${r.stored.length} 个文件`)
-    }
-  } catch (e) {
-    toastStore.showToast(errText(e), 'error')
-  } finally {
-    dropping.value = false
+  if (paste || confirmFiles.value || staged.value.length || draft.value.trim()) {
+    staged.value.push(...items)
+    draftInput.value?.focus()
+  } else {
+    await sendFiles(items, targetPathValue.value)
   }
 }
-
-let unlistenDrag: (() => void) | undefined
-
-async function importBrowserFiles(files: File[]) {
-  if (!canAttach.value || !files.length) return
-  const targetPath = targetPathValue.value
+async function submitDraft() {
+  if (!canSubmit.value) return
+  const text = draft.value
+  if (staged.value.length) {
+    const batch = staged.value.splice(0)
+    const ok = await sendFiles(batch, targetPathValue.value)
+    if (!active || !ok) return
+  }
+  if (text.trim()) await pushText(text)
+}
+async function sendFiles(items: Attachment[], dir: string) {
+  if (!canAttach.value || !items.length) return false
   dropping.value = true
   transferProgress.value = undefined
   let count = 0
-  const failed: string[] = []
+  const errors: string[] = []
   try {
-    for (const [position, file] of files.entries()) {
-      if (!active) return
-      const index = dirs.value.indexOf(targetPath)
-      if (index < 0) {
-        failed.push(...files.slice(position).map(item => `${item.name}：共享目录已移除`))
-        break
-      }
-      transferStatus.value = `正在上传 ${position + 1}/${files.length} · ${file.name}`
+    for (const [position, item] of items.entries()) {
+      if (!active) return false
+      const index = dirs.value.indexOf(dir)
+      const name = attachmentName(item)
+      transferStatus.value = `${webRuntime ? '正在上传' : '正在共享'} ${position + 1}/${items.length} · ${name}`
       try {
-        await uploadSharedFile(file, index)
+        if (index < 0) throw new Error('共享目录已移除')
+        if (typeof item === 'string') {
+          const result = await fileshareApi.importFiles(index, [item])
+          if (result.failed.length) throw new Error(result.failed[0])
+          if (!result.stored.length) throw new Error('文件未保存')
+        } else if (webRuntime) {
+          await uploadSharedFile(item, index)
+        } else {
+          await fileshareApi.importClipboard(index, item)
+        }
         count++
       } catch (e) {
-        failed.push(`${file.name}：${errText(e)}`)
+        const error = errText(e)
+        failures.value.push({ item, dir, error })
+        errors.push(error)
       }
-      transferProgress.value = (position + 1) / files.length
+      transferProgress.value = (position + 1) / items.length
     }
-    if (!active) return
-    if (count) {
-      void loadMessages().then(showLatest)
-    }
-    const summary = `已接收 ${count} 个文件`
-    if (failed.length) toastStore.showToast(`${summary}，${failed.length} 个失败 · ${failed[0]}`, 'error')
-    else toastStore.showToast(summary)
-  } finally {
-    dropping.value = false
+    if (!active) return false
+    if (count) await loadMessages().then(showLatest)
+    const result = webRuntime ? `已保存到电脑 · ${count} 个文件` : `已共享 ${count} 个文件`
+    if (errors.length) toastStore.showToast(`${result}，${errors.length} 个失败 · ${errors[0]}`, 'error')
+    else toastStore.showToast(result + (webRuntime ? '' : '，网页端可下载'))
+    return count > 0
+  } finally { dropping.value = false }
+}
+async function retryFailed() {
+  if (!canAttach.value) return
+  const previous = failures.value.splice(0)
+  for (const dir of new Set(previous.map(f => f.dir))) {
+    const group = previous.filter(f => f.dir === dir)
+    if (canAttach.value) await sendFiles(group.map(f => f.item), dir)
+    else failures.value.push(...group)
   }
+}
+function pasteFiles(event: ClipboardEvent) {
+  if (!pageActive.value || !canAttach.value || event.defaultPrevented || detail.value) return
+  if (event.target instanceof Element && event.target.closest('input, [contenteditable], [role="dialog"], textarea:not(#lan-message)')) return
+  const files = Array.from(event.clipboardData?.files ?? [])
+  if (!files.length) return
+  event.preventDefault()
+  void addFiles(files, true)
 }
 function chooseBrowserFiles(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
-  void importBrowserFiles(files)
+  void addFiles(files)
 }
 function dropBrowserFiles(event: DragEvent) {
   if (!webRuntime || !event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
   dragActive.value = false
-  void importBrowserFiles(Array.from(event.dataTransfer?.files ?? []))
+  void addFiles(Array.from(event.dataTransfer?.files ?? []))
 }
 
 onMounted(async () => {
+  document.addEventListener('paste', pasteFiles)
   await fsRefresh()
   if (!active) return
   void loadMessages()
@@ -430,7 +463,7 @@ onMounted(async () => {
     const p = event.payload
     if (p.type === 'drop') {
       dragActive.value = false
-      void importPaths(p.paths)
+      void addFiles(p.paths)
     } else {
       dragActive.value = p.type !== 'leave'
     }
@@ -439,11 +472,13 @@ onMounted(async () => {
   else unlisten()
 })
 
+onUnmounted(() => document.removeEventListener('paste', pasteFiles))
 onUnmounted(() => { active = false; clearInterval(poll); unlistenDrag?.(); window.removeEventListener('keydown', onQrKey) })
 
 watch(pageActive, visible => {
   dragActive.value = false
-  if (visible) { void fsRefresh(); void loadMessages().then(showLatest) }
+  if (visible) { void fsRefresh(); void loadMessages().then(showLatest); void nextTick(autosize) }
+  else { detail.value = undefined; qrOpen.value = false }
 })
 const pageHead = usePageHeadStore()
 watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
@@ -459,6 +494,9 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
             :class="{ active: historyDirection === direction.value }" :aria-label="direction.label" :aria-pressed="historyDirection === direction.value"
             @click="historyDirection = direction.value">{{ direction.label }} <span v-if="messages.length" class="mono">{{ historyCounts[direction.value] }}</span></button>
         </div>
+        <button class="bar-btn layout-switch" type="button" :aria-pressed="chatLayout"
+          :title="chatLayout ? '切换到列表视图' : '切换到对话视图'" :aria-label="chatLayout ? '切换到列表视图' : '切换到对话视图'"
+          @click="chatLayout = !chatLayout"><AppIcon :name="chatLayout ? 'bulletlist' : 'navLan'" :size="16" /></button>
         <div class="stage-actions-right">
           <div class="history-search">
             <button ref="historySearchButton" type="button" aria-label="搜索传输记录"
@@ -492,9 +530,9 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
         <section v-if="running" ref="connectionPanel" class="connection-panel" aria-labelledby="lan-chat-title">
           <header class="chat-head">
             <h2 id="lan-chat-title" class="sr-only">设备连接</h2>
-            <div class="connection-address" role="status">
+            <div class="connection-address" :class="{ stale: historyUnavailable }" role="status">
               <span class="status-dot" aria-hidden="true"></span>
-              <span class="sr-only">监听中</span>
+              <span class="connection-state">{{ historyUnavailable ? '同步异常' : '监听中' }}</span>
               <span v-if="bannerUrl" class="banner-url mono" :title="bannerUrl">{{ bannerUrl }}</span>
               <span v-else class="connection-detail">当前没有可用的访问地址</span>
             </div>
@@ -526,42 +564,46 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 
         <section class="activity-panel" aria-labelledby="lan-history-title">
           <h2 id="lan-history-title" class="sr-only">传输记录</h2>
-          <div ref="streamEl" class="stream" aria-label="传输记录" aria-live="polite">
-            <div v-if="dropping" class="transfer-progress" role="status">
-              <span>{{ transferStatus }}</span>
-              <progress class="bar" max="1" :value="transferProgress" :aria-label="transferStatus" />
-            </div>
-            <div v-if="historyUnavailable" class="stream-empty history-error">
+          <div ref="streamEl" class="stream" :class="{ conversation: chatLayout }" aria-label="传输记录" aria-live="polite">
+            <div v-if="historyUnavailable" class="history-error" role="status">
               <strong>暂时无法读取传输记录</strong>
               <button type="button" class="lan-text-button" @click="loadMessages">重试</button>
             </div>
-            <p v-else-if="!textPolled" class="stream-empty" role="status">正在读取传输记录…</p>
-            <p v-else-if="!messages.length" class="stream-empty">
+            <p v-if="!textPolled && !historyUnavailable" class="stream-empty" role="status">正在读取传输记录…</p>
+            <p v-else-if="!messages.length && !historyUnavailable" class="stream-empty">
               <EmptyIllustration icon="navLan" />
               <strong>{{ running ? '等候接收' : '暂无传输记录' }}</strong>
-              {{ running ? emptyHint : '启动共享服务后，即可与同一网络的设备收发文件和文字。' }}
             </p>
-            <p v-else-if="!visibleMessages.length" class="stream-empty">
+            <p v-else-if="messages.length && !visibleMessages.length" class="stream-empty">
               <strong>{{ normalizedHistoryQuery ? '没有匹配的记录' : historyDirection === 'sent' ? '还没有发出的记录' : '还没有收到的记录' }}</strong>
               {{ normalizedHistoryQuery ? '试试其他关键词，或切换传输方向。' : '可以切换到「全部」查看其他记录。' }}
             </p>
             <article v-for="m in visibleMessages" :key="m.id" class="msg"
               :data-dir="m.dir === selfDir ? 'me' : 'peer'" :data-kind="m.kind">
-              <span class="mic" :title="m.kind === 'file' ? extOf(m.name) : '文字'">{{ m.dir === selfDir ? '发出' : '收到' }}</span>
+              <span class="mic" :class="m.kind === 'file' ? (extOf(m.name) === 'PDF' ? 'pdf' : transferIcon(m.name)) : 'text'"
+                :title="m.kind === 'file' ? extOf(m.name) : '文字'">
+                <AppIcon :name="m.kind === 'file' ? transferIcon(m.name) : 'sidebarNotes'" :size="19" />
+              </span>
               <div class="payload">
                 <div v-if="m.kind === 'file'" class="mfile">
-                  <span class="mname" :title="m.name">{{ m.name }}</span>
+                  <button v-if="previewType(m.name) && messageShare(m) >= 0" type="button" class="preview-file"
+                    :aria-label="'预览 ' + m.name" @click="detail = { entry: m, preview: true }">
+                    <span class="mname" :title="m.name"><span>{{ fileParts(m.name)[0] }}</span>{{ fileParts(m.name)[1] }}</span>
+                    <AppIcon name="eye" :size="14" />
+                  </button>
+                  <span v-else class="mname" :title="m.name"><span>{{ fileParts(m.name)[0] }}</span>{{ fileParts(m.name)[1] }}</span>
                 </div>
                 <template v-else>
-                  <p class="mtext" :class="{ clamp: !expanded.has(m.id) && isLong(m.text) }">{{ m.text }}</p>
+                  <p class="mtext" :class="{ clamp: !expanded.has(m.id) && isLong(m.text) }"><a v-if="isLink(m.text)" :href="m.text"
+                    @click.prevent="openExternal(m.text).catch(e => toastStore.showToast(errText(e), 'error'))">{{ m.text }}</a><template v-else>{{ m.text }}</template></p>
                   <button v-if="isLong(m.text)" class="mmore" type="button" :aria-expanded="expanded.has(m.id)" @click="toggleExpand(m.id)">{{ expanded.has(m.id) ? '收起' : '展开全文' }}</button>
                 </template>
                 <div class="mmeta">
+                  <span class="direction">{{ m.dir === 'web' ? '网页发出' : '电脑发出' }}</span>
                   <span v-if="m.kind === 'file'" class="msize mono">{{ m.sizeText }}</span>
                   <span v-else class="mono">{{ formatBytes(textEncoder.encode(m.text).length) }}</span>
                   <span v-if="m.kind === 'file'" class="record-detail">{{ recordDirectory(m) }}</span>
                   <span v-else class="record-detail">纯文本</span>
-                  <span v-if="webRuntime" class="sr-only">{{ m.dir === selfDir ? '我发出' : `${peerLabel}发来` }}</span>
                   <time class="mono">{{ m.time }}</time>
                 </div>
               </div>
@@ -573,7 +615,8 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
                   <button class="mopen" type="button" @click="openFile(m)">打开</button>
                   <button class="mget" type="button" @click="revealFile(m)">定位</button>
                 </template>
-                <button class="mact" type="button" :title="m.kind === 'file' ? '只删这条记录，共享目录里的文件还在' : '删掉这条'" @click="removeMessage(m)">删除</button>
+                <button class="mact" type="button" aria-label="更多操作" aria-haspopup="dialog" title="更多操作"
+                  @click="detail = { entry: m, preview: false }"><AppIcon name="dots" :size="18" /></button>
               </div>
             </article>
           </div>
@@ -588,16 +631,32 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
         </div>
         <section v-show="running || showOfflineComposer" class="send-panel" aria-labelledby="lan-send-title">
           <h2 id="lan-send-title" class="sr-only">发送内容</h2>
-          <form class="transfer-composer" @submit.prevent="pushText">
+          <div v-if="dropping" class="transfer-progress" role="status">
+            <span>{{ transferStatus }}</span>
+            <progress class="bar" max="1" :value="transferProgress" :aria-label="transferStatus" />
+          </div>
+          <div v-else-if="failures.length" class="transfer-errors">
+            <details><summary>{{ failures.length }} 个文件失败</summary>
+              <ul><li v-for="(fail, i) in failures" :key="i">{{ attachmentName(fail.item) }} · {{ fail.error }}</li></ul>
+            </details>
+            <button type="button" class="lan-text-button" :disabled="!canAttach" @click="retryFailed">重试失败项</button>
+            <button type="button" class="mact" aria-label="清除失败列表" @click="failures = []"><AppIcon name="x" /></button>
+          </div>
+          <form class="transfer-composer" @submit.prevent="submitDraft">
+            <div v-if="staged.length" class="pending-list" aria-label="待发送文件">
+              <button v-for="(item, i) in staged" :key="i" type="button" :aria-label="'移除 ' + attachmentName(item)" @click="staged.splice(i, 1)">
+                <AppIcon :name="transferIcon(attachmentName(item))" /><span>{{ attachmentName(item) }}</span><AppIcon name="x" :size="13" />
+              </button>
+            </div>
             <textarea
-              id="lan-message"
+              ref="draftInput" id="lan-message"
               v-model="draft"
               class="transfer-text-input"
-              rows="2"
+              rows="1"
               aria-label="要发送的文字"
               aria-describedby="lan-text-hint"
               spellcheck="false"
-              :placeholder="running ? '输入多行文字、代码片段（Ctrl+Enter 发送），或直接拖入文件到窗口任意位置…' : '输入文字，启动服务前可先暂存…'"
+              :placeholder="running ? '输入文字或链接，粘贴截图或文件…' : '输入文字，启动服务前可先暂存…'"
               @keydown="sendShortcut"
             ></textarea>
             <div class="transfer-composer-bar">
@@ -608,22 +667,29 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
                     <AppIcon :name="dropping ? 'clock' : 'file'" :size="16" />{{ dropping ? '保存中…' : '发送文件' }}
                   </button>
                   <span class="chat-dir" :title="targetPathValue">
-                    <span class="chat-dir-label">目录：</span>
+                    <span class="chat-dir-label">{{ webRuntime ? '保存到' : '共享到' }}</span>
                     <OptionSelect id="lan-target" class="chat-dir-select" :model-value="target" :options="dirOptions" :disabled="fsBusy || dropping" :title="targetPathValue" :menu-width="320" aria-label="文件保存到哪个共享目录" @update:model-value="targetPathValue = dirs[Number($event)] ?? ''" />
                   </span>
+                  <label class="stage-choice" title="选取或拖入的文件先加入待发送列表">
+                    <input v-model="confirmFiles" type="checkbox" />先确认
+                  </label>
                 </template>
                 <button v-else class="transfer-button" type="button" @click="requestOpenSettingsTab('fileshare')">
                   <AppIcon name="folder" :size="16" />添加共享目录
                 </button>
               </div>
-              <span id="lan-text-hint" class="text-hint mono" role="status" :class="{ err: draftTooLong }">{{ draftTooLong ? `${textBytes} B` : formatBytes(textBytes) }} / 64 KB<span v-if="draftTooLong" class="sr-only">，超过 64 KB</span></span>
+              <span id="lan-text-hint" class="text-hint mono" role="status" :class="{ err: draftTooLong, 'has-draft': textBytes > 0 }">{{ draftTooLong ? `${textBytes} B / 64 KB` : textBytes ? formatBytes(textBytes) + ' / 64 KB' : 'Ctrl + Enter' }}<span v-if="draftTooLong" class="sr-only">，超过 64 KB</span></span>
               <button v-if="!running" class="transfer-button start-service" type="button" :disabled="fsBusy" @click="toggle">{{ serviceAction === 'start' ? '正在启动…' : '启动服务' }}</button>
-              <button class="transfer-button transfer-primary composer-send" type="submit" :disabled="pushing || !draft.trim() || draftTooLong" aria-keyshortcuts="Control+Enter Meta+Enter">{{ pushing ? '发送中…' : running ? '发送' : '暂存' }}</button>
+              <button class="transfer-button transfer-primary composer-send" type="submit" :disabled="!canSubmit" aria-keyshortcuts="Control+Enter Meta+Enter">{{ pushing ? '发送中…' : running ? '发送' : '暂存' }}</button>
             </div>
           </form>
         </section>
       </section>
     </div>
+    <TransferDetails v-if="detail && pageActive" :entry="detail.entry" :available="messageShare(detail.entry) >= 0"
+      :preview="detail.preview" :download="webRuntime ? downloadHref(detail.entry) : undefined"
+      @close="detail = undefined" @open="openFile(detail.entry)" @reveal="revealFile(detail.entry)"
+      @remove="removeMessage(detail.entry); detail = undefined" />
     <Teleport to="body"><div v-if="pageActive && dragActive && canAttach" class="drop-zone fs-drop-hint" aria-hidden="true"><b>松手即投进 {{ targetName }}</b></div></Teleport>
   </div>
 </template>
@@ -666,6 +732,10 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .chat-head { flex-wrap: wrap; justify-content: space-between; padding: 7px 18px; }
 .connection-address { min-width: 0; color: var(--accent); font-size: 12px; }
 .connection-address .status-dot { color: var(--ok); }
+.connection-address.stale, .connection-address.stale .status-dot { color: var(--warning); }
+.connection-state { flex: none; font-weight: 500; }
+.layout-switch { display: grid; place-items: center; border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary); height: 30px; width: 32px; border-radius: var(--radius-sm); cursor: pointer; }
+.layout-switch[aria-pressed="true"], .layout-switch:hover { color: var(--text-brand); background: var(--accent-soft); }
 .head-actions { flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
 .status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .chat-head .bar-btn, .qr-close { height: 24px; min-height: 24px; padding-inline: 8px; font-size: var(--text-xs); }
@@ -765,10 +835,21 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 }
 .msg { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .payload { min-width: 0; }
-.mic { padding: 0 7px; border-radius: var(--radius-xs); background: var(--chip-bg); color: var(--text-secondary); font: 500 var(--text-xs)/20px var(--font-ui); }
-.msg[data-dir="peer"] .mic { background: var(--accent-soft); color: var(--text-brand); }
+.mic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--chip-bg); color: var(--text-secondary); }
+.mic.image, .mic.video { color: color-mix(in srgb, #9367fb 74%, var(--text)); background: #9275ff1c; }
+.mic.doc { color: color-mix(in srgb, #478aec 78%, var(--text)); background: #478aec1a; }
+.mic.bulletlist, .mic.code, .mic.audio { color: var(--text-brand); background: var(--accent-soft); }
+.mic.archive, .mic.pdf { color: color-mix(in srgb, #e97452 76%, var(--text)); background: #f7805b1a; }
+.msg[data-dir="peer"] .direction { color: var(--text-brand); }
+.msg[data-dir="me"] .direction { color: var(--text-secondary); }
+.conversation .msg:first-of-type { margin-top: auto; }
+.conversation .msg { max-width: 82%; align-self: start; }
+.conversation .msg[data-dir="me"] { align-self: end; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); border-color: var(--accent-border); }
+.conversation .msg[data-dir="me"] .mic { order: 1; }
+.conversation .msg[data-dir="me"] { grid-template-columns: minmax(0,1fr) auto auto; }
+.history-error { padding: 10px 14px; display: flex; justify-content: space-between; gap: 12px; border-radius: 10px; background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .mmeta { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 2px; color: var(--text-muted); font-size: var(--text-xs); }
-.mmeta > :is(.record-detail, time)::before { content: "·"; margin-inline-end: 6px; }
+.mmeta > :is(.msize, .record-detail, time)::before, .mmeta > .direction + span::before { content: "·"; margin-inline-end: 6px; }
 .record-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-actions { display: flex; align-items: center; gap: 4px; }
 .mact, .mget, .mopen {
@@ -784,15 +865,20 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
   text-decoration: none;
   cursor: pointer;
 }
-.mact { border-color: transparent; color: var(--danger); background: var(--danger-soft); }
+.mact { border-color: transparent; color: var(--text-secondary); min-height: 30px; padding: 0 6px; }
 :is(.mget, .mopen):hover { border-color: var(--border-hi); color: var(--text); }
-.mact:hover { border-color: var(--danger); }
+.mact:hover { color: var(--text); background: var(--hover-bg); }
+.mtext a { color: var(--text-brand); text-underline-offset: 3px; }
+.preview-file { display: inline-flex; gap: 6px; align-items: center; padding: 0; border: none; background: none; max-width: 100%; color: var(--text-secondary); cursor: pointer; }
+.preview-file:hover .mname { color: var(--text-brand); }
+.preview-file svg { flex: none; }
+.mname span { overflow: hidden; text-overflow: ellipsis; }
 .mtext { color: var(--text); font: 13px/1.6 var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mtext.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .mmore { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.mname { display: block; color: var(--text); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mname { display: flex; min-width: 0; max-width: 100%; align-items: baseline; color: var(--text); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msize { font-size: var(--text-xs); white-space: nowrap; }
-.transfer-progress { position: sticky; z-index: 1; top: 4px; display: grid; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
+.transfer-progress { margin-bottom: 8px; display: grid; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
 .transfer-progress .bar { appearance: none; width: 100%; height: 3px; border: 0; border-radius: 3px; overflow: hidden; background: var(--track-bg); color: var(--accent); }
 .transfer-progress .bar::-webkit-progress-bar { background: var(--track-bg); }
 .transfer-progress .bar::-webkit-progress-value { background: var(--accent); }
@@ -812,7 +898,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .transfer-composer:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .lan-page .transfer-text-input {
   width: 100%;
-  min-height: 68px;
+  min-height: 38px;
   max-height: 140px;
   padding: 0;
   border: 0;
@@ -850,6 +936,26 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .lan-page .transfer-primary:hover:enabled { color: var(--btn-primary-text); background: var(--bg-workspace-primary-hover); }
 .text-hint { margin-inline-start: auto; color: var(--text-secondary); font-size: var(--text-xs); white-space: nowrap; }
 .text-hint.err { color: var(--danger); }
+.stage-choice { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text-secondary); font-size: var(--text-xs); cursor: pointer; }
+.stage-choice input { accent-color: var(--accent); }
+.pending-list, .transfer-errors { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); }
+.pending-list { flex-wrap: wrap; overflow: auto; max-height: 84px; min-width: 0; }
+.pending-list button { display: flex; align-items: center; max-width: min(250px, 100%); gap: 6px; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--text-brand); cursor: pointer; }
+.pending-list button span { overflow: hidden; text-overflow: ellipsis; }
+.pending-list button svg { flex: none; }
+.transfer-errors { color: var(--danger); margin-bottom: 8px; }
+.transfer-errors details { flex: 1; min-width: 0; }
+.transfer-errors summary { cursor: pointer; }
+.transfer-errors ul { margin: 4px 0; padding-left: 20px; max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
+@container (max-width: 540px) {
+  .connection-state { display: none; }
+  .text-hint:not(.err):not(.has-draft) { display: none; }
+  .connection-address.stale .connection-state { display: inline; }
+  .transfer-composer-bar .file-tools { flex: 1 0 100%; }
+  .transfer-composer-bar .text-hint { margin-inline-start: 0; }
+  .composer-send { margin-inline-start: auto; }
+  .conversation .msg { max-width: 94%; }
+}
 
 .lan-load-error { display: grid; justify-items: center; gap: 8px; }
 .lan-loading-state, .loading-chat { flex: 1 1 auto; min-height: 0; display: flex; }
@@ -869,19 +975,21 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('局域网传输') })
 .drop-zone b { padding: 16px 24px; border-radius: 10px; background: var(--surface); color: var(--text); font-size: var(--text-lg); font-weight: 500; overflow-wrap: anywhere; }
 
 @container (max-width: 420px) {
-  .transfer-composer-bar .file-tools { flex: 1 0 100%; }
-  .transfer-composer-bar .text-hint { margin-inline-start: 0; }
-  .composer-send { margin-inline-start: auto; }
+  .chat-dir-label { display: none; }
+  .chat-dir { flex: 1; }
+  .conversation .msg[data-dir="me"] { grid-template-columns: minmax(0,1fr) auto; }
+  .conversation .msg[data-dir="me"] .mic { grid-row: 1; grid-column: 2; }
+  .conversation .msg[data-dir="me"] .message-actions { grid-column: 1; }
   .msg { grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; padding-inline: 10px; }
   .mic { align-self: start; }
   .message-actions { grid-column: 2; justify-self: end; }
 }
 @media (max-width: 760px) {
   .chat-head, .stream, .send-panel { padding-inline: 14px; }
-  .lan-page .transfer-text-input { font-size: 16px; }
+  .lan-page .transfer-text-input { font-size: 16px; min-height: 30px; }
   :global(.app-root.web-runtime .workspace-main:has(.lan-stage-actions) .workspace-head) { padding-inline: 14px; }
   :is(.lan-page, .lan-stage-actions) :is(.transfer-button, .seg button, .chat-head .bar-btn, .stage-actions-right .bar-btn) { min-height: 32px; }
-  .stage-actions-right { flex: 1 1 190px; }
+  .stage-actions-right { flex: 1 1 255px; }
   .history-search { flex: 1 1 110px; width: auto; height: 32px; }
   .chat-dir :deep(.select) { min-height: 32px; }
   .lan-page :is(.mget, .mopen, .mact) { min-height: 30px; }

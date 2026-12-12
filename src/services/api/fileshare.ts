@@ -1,3 +1,4 @@
+import { invoke as nativeInvoke } from '@tauri-apps/api/core'
 import { invoke } from '../transport'
 
 export interface FileShareStatus {
@@ -70,6 +71,13 @@ export const fileshareApi = {
   /** 桌面拖入落盘。网页端 /upload 有跨站门，WebView 到不了，本地投递走命令层 */
   importFiles: (shareIndex: number, paths: string[]): Promise<ImportOutcome> =>
     invoke('fileshare_import_files', { shareIndex, paths }),
+  importClipboard: async (shareIndex: number, file: File): Promise<StoredFile> => {
+    if (file.size > 64 * 1024 ** 2) throw new Error('文件超过 64 MB，请直接拖入')
+    return nativeInvoke('fileshare_import_clipboard', await file.arrayBuffer(), {
+      headers: { 'x-share-index': String(shareIndex), 'x-file-name': encodeURIComponent(file.name) },
+    })
+  },
+  preview: (id: string): Promise<ArrayBuffer> => nativeInvoke('fileshare_preview', { id }),
   /** 最近 200 条消息，新的在前。文字与文件同一条流 */
   messages: (): Promise<MessageEntry[]> =>
     invoke('fileshare_messages'),

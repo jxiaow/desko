@@ -252,6 +252,7 @@ fn dispatch(
             ).with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
             ok_respond(request, response)
         }
+        ("POST", "/download-batch") => handle_batch(request, cfg),
         ("GET" | "HEAD", "/download") => handle_download(request, cfg, query),
         ("GET" | "POST", "/upload-chunk") => handle_upload_chunk(request, state, cfg, face, query, content_type),
         ("POST", "/settings") => handle_settings_post(request, state),
@@ -312,7 +313,7 @@ fn handle_index(
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&i| i < cfg.share_dirs.len());
     let through = is_partial && pair_get(query, "through") == Some("1");
-    let (rows, count, shown, has_more, dir_counts) = page_entries(cfg, &search, page, selected_dir, through);
+    let (rows, count, shown, has_more, dir_counts) = page_entries(cfg, &search, page, selected_dir, through, pair_get(query, "sort").unwrap_or(""));
     let count_text = count_text(count, shown, has_more);
     let next_page = page_after(shown, has_more);
 
@@ -378,6 +379,7 @@ fn page_entries(
     page: usize,
     selected_dir: Option<usize>,
     through: bool,
+    sort: &str,
 ) -> (Vec<RowData>, usize, usize, bool, Vec<usize>) {
     let mut all: Vec<(usize, FileEntry)> = Vec::new();
     // 齿轮里每个目录要报自己的条数：搜索会裁掉 all，所以条数在过滤前先数好
@@ -394,8 +396,12 @@ fn page_entries(
         let needle = search.to_lowercase();
         all.retain(|(_, e)| e.name.to_lowercase().contains(&needle));
     }
-    // 新的在前；同秒按名升序保证分页稳定
-    all.sort_by(|a, b| b.1.mtime.cmp(&a.1.mtime).then(a.1.name.cmp(&b.1.name)));
+    // 在截取分页之前排序，同名时沿用共享目录次序。
+    match sort {
+        "name" => all.sort_by_cached_key(|(_, e)| e.name.to_lowercase()),
+        "size" => all.sort_by(|a, b| b.1.size.cmp(&a.1.size).then(a.1.name.cmp(&b.1.name))),
+        _ => all.sort_by(|a, b| b.1.mtime.cmp(&a.1.mtime).then(a.1.name.cmp(&b.1.name))),
+    }
     let count = all.len();
     let total_pages = ((count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
     let current = page.clamp(1, total_pages);
@@ -416,6 +422,59 @@ fn page_entries(
 
 // ── 下载 ────────────────────────────────────────────────────
 
+// 浏览器可能会阻止连续下载。每次只生成一份临时 ZIP，响应结束或断开时自动释放。
+fn handle_batch(request: Request, cfg: &ShareConfig) -> Handled {
+    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let (request, body) = match read_body(request, 128 * 1024) {
+        Ok(pair) => pair,
+        Err((request, _)) => return fail(request, text_resp(StatusCode(413), "选择的文件过多")),
+    };
+    let Ok(items) = serde_json::from_slice::<Vec<(usize, String)>>(&body) else {
+        return fail(request, text_resp(StatusCode(400), "文件列表无效"));
+    };
+    if items.is_empty() || items.len() > 100 {
+        return fail(request, text_resp(StatusCode(400), "每次可选择 1 到 100 个文件"));
+    }
+    let Ok(_guard) = BUILD.try_lock() else {
+        return fail(request, text_resp(StatusCode(429), "正在打包其他文件，请稍后重试"));
+    };
+    let mut archive = match build_archive(&cfg.share_dirs, items) {
+        Ok(archive) => archive,
+        Err(reason) => return fail(request, text_resp(StatusCode(400), reason)),
+    };
+    let length = archive.stream_position()? as usize;
+    archive.rewind()?;
+    let headers = build_headers(vec![
+        ("Content-Type", "application/zip"),
+        ("Content-Disposition", "attachment; filename=Desko.zip"),
+        ("Cache-Control", "no-store"),
+    ]);
+    ok_respond(request, Response::new(StatusCode(200), headers, archive, Some(length), None))
+}
+
+fn build_archive(dirs: &[PathBuf], items: Vec<(usize, String)>) -> Result<std::fs::File, &'static str> {
+    use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+    let mut remaining = 512 * 1024 * 1024_u64;
+    let error = "无法打包，请检查临时目录的可用空间";
+    let missing = "部分文件已被移除，请重新选择";
+    let mut archive = ZipWriter::new(tempfile::tempfile().map_err(|_| error)?);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (index, name) in items {
+        let path = resolve_file_in_share(dirs.get(index).ok_or(missing)?, &name).ok_or(missing)?;
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(missing);
+        }
+        let input = std::fs::File::open(&path).map_err(|_| missing)?;
+        let length = input.metadata().map_err(|_| missing)?.len();
+        remaining = remaining.checked_sub(length).ok_or("打包上限为 512 MB，请分批下载")?;
+        archive.start_file(format!("目录{}/{name}", index + 1), options).map_err(|_| error)?;
+        if std::io::copy(&mut input.take(length), &mut archive).map_err(|_| error)? != length {
+            return Err(missing);
+        }
+    }
+    archive.finish().map_err(|_| error)
+}
+
 fn handle_download(
     request: Request,
     cfg: &ShareConfig,
@@ -434,7 +493,7 @@ fn handle_download(
     let Some(target) = resolve_file_in_share(&dir, raw_name) else {
         return fail(request, text_resp(StatusCode(400), "Invalid filename"));
     };
-    let Ok(meta) = std::fs::metadata(&target) else {
+    let Ok(meta) = std::fs::symlink_metadata(&target) else {
         return fail(request, text_resp(StatusCode(404), "File not found"));
     };
     if !meta.is_file() {
@@ -489,7 +548,7 @@ fn handle_download(
 pub fn download_headers(path: &std::path::Path) -> Vec<Header> {
     let name = path
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+        .map(|n| n.to_string_lossy().rsplit('\\').next().unwrap_or_default().to_owned())
         .unwrap_or_default();
     let disposition = if !name.is_empty()
         && name.chars().all(|c| (c as u32) >= 0x20 && (c as u32) < 0x7f)
@@ -960,9 +1019,45 @@ mod tests {
     #[test]
     fn page_windowing_clamps_and_slices() {
         let cfg = ShareConfig::default(); // 无目录
-        let (rows, count, shown, has_more, dir_counts) = page_entries(&cfg, "", 999, None, false);
+        let (rows, count, shown, has_more, dir_counts) = page_entries(&cfg, "", 999, None, false, "");
         assert_eq!((rows.len(), count, shown, has_more), (0, 0, 0, false));
         assert_eq!(dir_counts.len(), cfg.share_dirs.len());
+    }
+
+    #[test]
+    fn archive_separates_names_and_checks_the_total_size() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let dirs = [first.path().to_path_buf(), second.path().to_path_buf()];
+        for (i, dir) in dirs.iter().enumerate() {
+            fs::write(dir.join("同名.txt"), format!("文件 {i}")).unwrap();
+        }
+        let file = build_archive(&dirs, vec![(0, "同名.txt".into()), (1, "同名.txt".into())]).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        assert_eq!(zip.len(), 2);
+        for i in 0..2 {
+            let mut text = String::new();
+            zip.by_name(&format!("目录{}/同名.txt", i + 1)).unwrap().read_to_string(&mut text).unwrap();
+            assert_eq!(text, format!("文件 {i}"));
+        }
+        assert!(build_archive(&dirs, vec![(2, "同名.txt".into())]).is_err());
+        assert!(build_archive(&dirs, vec![(0, "../同名.txt".into())]).is_err());
+        let large = fs::File::create(dirs[0].join("large")).unwrap();
+        large.set_len(512 * 1024 * 1024 + 1).unwrap();
+        assert!(build_archive(&dirs, vec![(0, "large".into())]).is_err());
+    }
+
+    #[test]
+    fn file_sort_precedes_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = ShareConfig { share_dirs: vec![dir.path().to_path_buf()], ..Default::default() };
+        for i in 0..=PAGE_SIZE {
+            fs::write(dir.path().join(format!("{i:03}.txt")), vec![0; i]).unwrap();
+        }
+        let first = page_entries(&cfg, "", 1, None, false, "size").0;
+        assert_eq!(first[0].name, format!("{PAGE_SIZE:03}.txt"));
+        assert_eq!(page_entries(&cfg, "", 2, None, false, "size").0[0].name, "000.txt");
+        assert_eq!(page_entries(&cfg, "", 2, None, false, "name").0[0].name, format!("{PAGE_SIZE:03}.txt"));
     }
 
     fn test_state(dirs: Vec<PathBuf>) -> Arc<RuntimeState> {
@@ -1760,11 +1855,15 @@ mod tests {
         let mut held = Vec::new();
         for _ in 0..8 {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-            stream.write_all(b"POST /login HTTP/1.1\r\nHost: files.example.com\r\nContent-Length: 2048\r\nConnection: close\r\n\r\np").unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            stream.write_all(b"POST /login HTTP/1.1\r\nHost: files.example.com\r\nContent-Length: 2048\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").unwrap();
+            // 开始读取正文才会收到 100，逐个等到就绪，避免连接仍在 HTTP 线程池排队。
+            let mut status = [0u8; 12];
+            stream.read_exact(&mut status).unwrap();
+            assert_eq!(&status, b"HTTP/1.1 100");
+            stream.write_all(b"p").unwrap();
             held.push(stream);
         }
-        // 让八个 handler 进入读正文，再证明它们会自行回收，客户端连接仍保持打开。
-        std::thread::sleep(Duration::from_millis(50));
         assert_eq!(status_of(&get_as(port, "files.example.com", "/login", "")), 503);
         let deadline = Instant::now() + Duration::from_secs(4);
         let mut available = false;

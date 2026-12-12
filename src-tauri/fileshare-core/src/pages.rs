@@ -4,6 +4,8 @@ use crate::config::ThemeStamp;
 use crate::http_util::{html_escape, url_encode};
 use crate::icons::icon;
 
+const WORKSPACE: &str = include_str!("templates/workspace.css");
+const LIBRARY: &str = include_str!("templates/library.js");
 const HOME: &str = include_str!("templates/home.html");
 const LOGIN: &str = include_str!("templates/login.html");
 const TOKENS: &str = include_str!("templates/tokens.css");
@@ -202,7 +204,7 @@ const WEB_STREAM_LIMIT: usize = 40;
 fn render_message(entry: &crate::messages::Message, share_dirs: &[std::path::PathBuf]) -> String {
     let mine = entry.dir == crate::messages::DIR_WEB;
     let side = if mine { "me" } else { "peer" };
-    let who = if mine { "本机上传" } else { "电脑发出" };
+    let who = if mine { "网页发出" } else { "电脑发出" };
     let direction = if mine { "chip mdir" } else { "chip mdir active" };
     let time = html_escape(&entry.time());
     let id = html_escape(&entry.id);
@@ -236,16 +238,21 @@ fn render_message(entry: &crate::messages::Message, share_dirs: &[std::path::Pat
     } else {
         ""
     };
-    let delete = icon("x", 14);
+    let more = icon("dots", 19);
     format!(
-        r#"<article class="msg" data-dir="{side}" data-kind="{kind}" data-id="{id}">{avatar}<div class="mcontent"><div class="mline">{body}<span class="{direction}">{who}</span></div>{expand}<div class="mmeta mono">{size} · {time}</div></div><div class="mactions">{actions}<button class="btn mact record-delete" type="button" data-del="1" aria-label="删除记录" title="删除传输记录">{delete}</button></div></article>"#
+        r#"<article class="msg" data-dir="{side}" data-kind="{kind}" data-id="{id}">{avatar}<div class="mcontent"><div class="mline">{body}</div>{expand}<div class="mmeta"><span class="{direction}">{who}</span> · {size} · {time}</div></div><div class="mactions">{actions}<button class="btn mact record-delete" type="button" data-del="1" aria-haspopup="dialog" aria-label="更多操作" title="更多操作">{more}</button></div></article>"#
     )
 }
 
 fn file_avatar(name: &str) -> String {
     let ext = file_ext(name);
-    let tint = if ext == "MSI" { " accent" } else { "" };
-    format!(r#"<span class="avatar{tint}" aria-hidden="true">{}</span>"#, html_escape(&ext))
+    let kind = crate::files::file_type_icon(name);
+    let glyph = match kind {
+        "img" => "image", "vid" => "video", "audio" => "audio", "arch" => "archive",
+        "code" => "code", "sheet" => "bulletlist", "unk" => "file", _ => "doc",
+    };
+    format!(r#"<span class="avatar {kind}" aria-hidden="true">{}<span class="sr-only">{}</span></span>"#,
+        icon(glyph, 20), html_escape(&ext))
 }
 
 /// 记录中的文件类型取扩展名，没有扩展名时显示「文件」。
@@ -341,6 +348,8 @@ pub fn home_page(ctx: &HomePage) -> String {
                     None => String::new(),
                 },
             ),
+            ("%%WORKSPACE%%", WORKSPACE.to_string()),
+            ("%%LIBRARY%%", LIBRARY.to_string()),
             ("%%SEARCH_Q%%", html_escape(ctx.search_q)),
             ("%%COUNT%%", html_escape(&ctx.count_text)),
             ("%%TOTAL_FILES%%", ctx.dir_counts.iter().sum::<usize>().to_string()),
@@ -358,6 +367,8 @@ pub fn home_page(ctx: &HomePage) -> String {
             ("%%DIR_ROWS%%", if ctx.public { String::new() } else { render_dir_rows(ctx.share_dirs, ctx.dir_counts) }),
             ("%%DIRS_TEXTAREA%%", if ctx.public { String::new() } else { html_escape(&ctx.share_dirs.join("\n")) }),
             ("%%UPLOAD_DIR_TAIL%%", html_escape(&upload_tail)),
+            ("%%UPLOAD_LABEL%%", if no_dir { upload_tail.clone() } else { format!("保存到 {}", html_escape(&upload_name)) }),
+            ("%%NO_UPLOAD%%", if no_dir { "disabled".into() } else { String::new() }),
             ("%%UPLOAD_HINT%%", html_escape(&upload_hint)),
             ("%%UPLOAD_NAME_JSON%%", js_str(&upload_name)),
         ],
@@ -453,14 +464,14 @@ mod tests {
         assert!(html.contains(r#"title="C:\a&amp;b""#));
         assert!(html.contains("C:/a&amp;b"));
         assert!(html.contains("name=%3Cimg"));
-        assert!(html.contains(r#"class="avatar" aria-hidden="true">TXT</span>"#));
+        assert!(html.contains(r#"class="avatar mark" aria-hidden="true">"#));
     }
 
     #[test]
     fn rows_show_extension_badges() {
         let html = render_rows(&[row("release.msi", "D:/share"), row("README", "D:/share")], "");
-        assert!(html.contains(r#"class="avatar accent" aria-hidden="true">MSI</span>"#));
-        assert!(html.contains(r#"class="avatar" aria-hidden="true">文件</span>"#));
+        assert!(html.contains(r#"class="sr-only">MSI</span>"#));
+        assert!(html.contains(r#"class="sr-only">文件</span>"#));
     }
 
     #[test]
@@ -533,7 +544,7 @@ mod tests {
         let html = render_stream(&entries, &[]);
         assert!(html.contains(r#"data-dir="me""#), "{html}");
         assert!(html.contains(r#"data-dir="peer""#), "{html}");
-        assert!(html.contains(r#"<span class="chip mdir">本机上传</span>"#));
+        assert!(html.contains(r#"<span class="chip mdir">网页发出</span>"#));
         assert!(html.contains(r#"<span class="chip mdir active">电脑发出</span>"#));
         assert!(!html.contains(r#"class="bubble""#));
         // 全文进 DOM 且过转义：复制靠 textContent，XSS 不能从这儿进
@@ -656,10 +667,11 @@ mod tests {
         let upload = html.find(r#"id="btn-upload""#).unwrap();
         let history = html.find(r#"id="history-block""#).unwrap();
         let directions = html.find(r#"class="seg history-directions""#).unwrap();
-        assert!(composer < upload && upload < history && history < directions);
+        assert!(composer < upload && upload < directions && directions < history);
         assert!(html.contains(r#"data-directory="1" aria-pressed="true""#));
         assert!(html.contains(r#"action="/logout" >"#));
-        assert!(html.contains("textForm.hidden = readOnly || open;"));
+        assert!(!html.contains("textForm.hidden = readOnly || open;"));
+        assert!(html.contains(r#"id="transfer-summary""#));
         assert_eq!(html.matches(r#"id="btn-upload""#).count(), 1);
         assert!(html.contains(r#"aria-pressed="false" aria-controls="files-block""#));
         assert!(html.contains(r#"<span class="badge ok">上传落点</span>"#));

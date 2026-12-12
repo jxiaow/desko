@@ -114,9 +114,10 @@ for (const theme of ['paper', 'ink']) {
         else expect(workspaceHeight).toBe(firstWorkspaceHeight)
       }
 
-      // 长文件名用省略号收尾，记录区保持原宽度。
+      // 长文件名保留扩展名，记录区保持原宽度。
       const name = page.locator('.msg[data-kind="file"] .mname').last()
-      expect(await name.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+      expect(await name.locator('span').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+      expect(await name.evaluate(element => element.lastChild?.textContent)).toMatch(/\.pdf$/)
       expect(await name.textContent()).toBe(longName)
 
       await page.screenshot({ path: `.tmp/fileshare-implementation/stream-${theme}-${width}.png` })
@@ -189,7 +190,7 @@ test('对话布局 Web 390px：换投递目标、传文件与在设置里添加�
   await page.getByRole('button', { name: '发送', exact: true }).click()
   const sent = page.locator('.msg[data-kind="text"]').last()
   await expect(sent).toHaveAttribute('data-dir', 'me')
-  await expect(sent.locator('.mmeta')).toContainText('我')
+  await expect(sent.locator('.mmeta')).toContainText('网页发出')
   // 浏览器发出的记成 web：桌面端读回来才显示成「网页」而不是「我」
   expect(await page.evaluate(() => (window as any).__E2E__.snapshot().fileshare.messages[0]))
     .toMatchObject({ dir: 'web', kind: 'text', text: '从手机发一句' })

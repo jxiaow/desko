@@ -17,5 +17,8 @@ rand = "0.8"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 
+tempfile = "3"
+zip = { version = "2", default-features = false }
+
 [dev-dependencies]
 ureq = "2"

@@ -109,7 +109,7 @@ const STROKE_PX = 1.15
 const WHITELIST = [
   'navLan', 'search', 'searchEmpty', 'upload', 'download', 'gear', 'folder', 'doc', 'image',
   'archive', 'code', 'bulletlist', 'file', 'info', 'clip', 'check', 'alert', 'clock', 'x',
-  'lock', 'eye', 'eyeOff', 'arrowRight', 'video', 'audio',
+  'lock', 'eye', 'eyeOff', 'arrowRight', 'video', 'audio', 'dots', 'copy', 'chevDown', 'trash',
 ]
 
 function iconPaths() {

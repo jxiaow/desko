@@ -579,6 +579,54 @@ pub async fn fileshare_import_files(
         .map_err(|e| AppError::FileShare(format!("投递任务失败: {}", e)))?
 }
 
+/// 剪贴板只有字节，没有可供 import_files 使用的本地路径。二进制 IPC 避免把图片编码成 JSON。
+#[tauri::command]
+pub async fn fileshare_import_clipboard(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<StoredFile, AppError> {
+    let share = request.headers().get("x-share-index")
+        .and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<usize>().ok())
+        .ok_or_else(|| AppError::FileShare("请选择共享目录".into()))?;
+    let name = request.headers().get("x-file-name")
+        .and_then(|v| v.to_str().ok()).map(fileshare_core::http_util::percent_decode)
+        .ok_or_else(|| AppError::FileShare("文件名不合法".into()))?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::FileShare("没有读到剪贴板文件".into()));
+    };
+    if bytes.len() > 64 * 1024 * 1024 {
+        return Err(AppError::FileShare("文件超过 64 MB，请直接拖入".into()));
+    }
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = ensure_config(&app)?;
+        let dir = config.share_dirs.get(share)
+            .ok_or_else(|| AppError::FileShare("共享目录已移除".into()))?;
+        let stream = messages_path(&app)?;
+        let name = fileshare_core::files::save_clipboard(dir, &name, &bytes).map_err(AppError::FileShare)?;
+        let _ = fileshare_core::messages::push_file(
+            &stream, &name, bytes.len() as u64, share, &dir.to_string_lossy(), fileshare_core::messages::DIR_APP,
+        );
+        Ok(StoredFile { name })
+    }).await.map_err(|e| AppError::FileShare(format!("保存失败: {e}")))?
+}
+
+/// 只允许读取当前共享目录内、有对应传输记录的图片和纯文本。
+#[tauri::command]
+pub async fn fileshare_preview(app: AppHandle, id: String) -> Result<tauri::ipc::Response, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = ensure_config(&app)?;
+        let entry = fileshare_core::messages::list(&messages_path(&app)?)
+            .into_iter().find(|m| m.id == id && m.is_file())
+            .ok_or_else(|| AppError::FileShare("记录已移除".into()))?;
+        let index = entry.share_index(&config.share_dirs)
+            .ok_or_else(|| AppError::FileShare("共享目录已移除".into()))?;
+        let bytes = fileshare_core::files::read_preview(&config.share_dirs[index], &entry.name)
+            .map_err(AppError::FileShare)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    }).await.map_err(|e| AppError::FileShare(format!("预览失败: {e}")))?
+}
+
 // ── 消息流 ──────────────────────────────────────────────────
 //
 // 一段文字和一个文件是同一层的东西：都带方向和时间，都排在一条时间线上。

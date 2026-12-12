@@ -2,156 +2,14 @@
 <html lang="zh-CN" %%HTML_ATTRS%%>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>局域网传输 · Desko</title>
   <script>%%APPEARANCE%%</script>
   <style>
 %%TOKENS%%
 %%CHROME%%
 
-.wrap {
-  width: min(100%, 960px);
-  margin-inline: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px 28px;
-}
-html:has(#history-block:not([hidden])) { overflow-anchor: none; }
-body { min-height: 100dvh; height: auto; }
-[data-read-only] .record-delete { display: none; }
-.stage-bar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: var(--stage-bg);
-  padding-inline: max(20px, calc((100vw - 960px) / 2 + 20px));
-}
-.wrap > * { flex-shrink: 0; }
-@media (min-width: 1080px) {
-  .wrap {
-    width: min(100%, 1280px);
-    display: grid;
-    grid-template-columns: 360px minmax(0, 1fr);
-    align-items: start;
-    gap: 20px;
-  }
-  .stage-bar {
-    padding-inline: max(20px, calc((100vw - 1280px) / 2 + 20px));
-  }
-  .composer {
-    position: sticky;
-    top: 62px;
-  }
-  .composer textarea {
-    min-height: 112px;
-  }
-  .composer-bar {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  #history-block {
-    min-width: 0;
-  }
-  #files-block,
-  [data-read-only] #history-block {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-}
-.stage-bar .seg { margin-inline-start: 6px; }
-.settings-btn { padding-inline: 6px; }
-
-.composer { padding: 12px 14px; }
-.composer:focus-within { border-color: var(--accent-border); }
-.composer textarea {
-  display: block;
-  width: 100%;
-  min-height: 56px;
-  line-height: 1.6;
-  resize: none;
-}
-.composer textarea:focus { outline: 0; }
-.composer-bar, .composer-group, .history-head, .files-tools {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.composer-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--border); }
-.composer-group { min-width: 0; max-width: 100%; }
-.composer-send { max-width: min(40vw, 330px); gap: 10px; }
-.composer-send .btn { padding-inline: 14px; }
-.composer-file { position: relative; }
-.composer-file .n { color: var(--accent); font-size: 10.5px; }
-.composer-file.bad .n { color: var(--danger); }
-.composer-file .bpg { position: absolute; inset: auto 6px 2px; height: 2px; background: var(--track-bg); }
-.bpg i, .dlg-pg i, .qbar i { display: block; height: 100%; width: 0; background: var(--accent); }
-.receive-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.receive-dir, .st, .sync-label { color: var(--text-3); font-size: 11px; }
-.st.er { color: var(--danger); }
-#text-st { overflow-wrap: anywhere; }
-
-.history-head { justify-content: space-between; padding: 0 2px; }
-.history-panel { margin-top: 14px; }
-.history-head h2 { color: var(--text-2); font-size: 12px; font-weight: 600; }
-.history-tools { display: flex; align-items: center; gap: 8px; }
-.direction-filter { position: relative; }
-.direction-filter summary { list-style: none; cursor: pointer; }
-.direction-filter summary::-webkit-details-marker { display: none; }
-.history-directions { position: absolute; z-index: 1; inset: calc(100% + 4px) 0 auto auto; background: var(--surface); }
-.stream-sync, .list-status { padding: 10px 16px; display: flex; gap: 8px; color: var(--text-2); }
-.stream-sync { border-bottom: 1px solid var(--border); }
-.stream-sync button, .list-status button, .mmore { text-decoration: underline; text-underline-offset: 3px; }
-.msg { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 7px 16px; min-height: 46px; }
-.msg > .avatar { align-self: center; }
-.msg:hover { background: var(--hover-bg); }
-.msg + .msg { border-top: 1px solid var(--border); }
-.mline { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.mname, .fname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mtext { min-width: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.mtext.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
-.mmore { min-height: 24px; color: var(--accent); font-size: 11px; }
-.mdir { height: 18px; font-size: 10px; }
-.mmeta { margin-top: 2px; color: var(--text-3); font-size: 11px; }
-.mactions { align-self: center; display: flex; gap: 4px; align-items: center; }
-.row-action { height: 24px; justify-self: end; }
-.record-delete { width: 24px; padding: 0; color: var(--text-3); }
-.record-delete:hover, .record-delete:focus-visible { color: var(--danger); background: var(--danger-bg); }
-.mact.copied { color: var(--ok); }
-.mgone { color: var(--text-3); font-size: 11px; white-space: nowrap; }
-.sempty, .empty, .more { padding: 12px 16px; color: var(--text-2); }
-
-.files-block { display: flex; flex-direction: column; gap: 14px; }
-.files-tools { justify-content: space-between; flex-wrap: wrap; }
-.directory-filters { min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.directory-filters .chip { max-width: min(100%, 260px); }
-.search-wrap {
-  margin-inline-start: auto;
-  width: 186px;
-  max-width: 100%;
-  height: 26px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--input-bg);
-  color: var(--text-3);
-}
-.search-wrap:focus-within { border-color: var(--accent); }
-.search-wrap input { width: 100%; min-width: 0; font-size: 12px; color: var(--text-1); outline: none; }
-.t-head, .frow { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) 84px 84px; }
-.action-col { text-align: right; }
-.fmain { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.fdir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; }
-.fsize { white-space: nowrap; font-size: 11.5px; }
-.more { display: flex; justify-content: center; align-items: center; gap: 8px; border-top: 1px solid var(--border); }
-.spin { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--border-hi); border-top-color: var(--accent); animation: rot .7s linear infinite; }
-@keyframes rot { to { transform: rotate(360deg); } }
-
+%%WORKSPACE%%
 .toast {
   position: fixed;
   z-index: 50;
@@ -225,7 +83,7 @@ body { min-height: 100dvh; height: auto; }
 .qbar { grid-column: 1 / -1; height: 5px; border-radius: 99px; background: var(--track-bg); overflow: hidden; }
 .qfoot { color: var(--ok); }
 .qtail { font-size: 11px; color: var(--text-2); }
-.qtail a { margin-inline-start: 6px; text-decoration: underline; }
+.qtail button { margin-inline-start: 6px; text-decoration: underline; }
 .fold { display: flex; align-items: center; gap: 8px; padding-block: 5px; }
 .fold .ft { flex: 1; min-width: 0; }
 .fold .fs { display: block; color: var(--text-2); font-size: 11px; }
@@ -239,30 +97,6 @@ body { min-height: 100dvh; height: auto; }
 .lead { color: var(--text-2); font-size: 12px; }
 #set-form textarea { width: 100%; min-height: 88px; margin-top: 8px; padding: 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--input-bg); resize: vertical; }
 
-@media (max-width: 760px) {
-  .wrap { padding-inline: 14px; }
-  .composer textarea, .search-wrap input, #set-form textarea { font-size: 16px; }
-  .search-wrap { height: 32px; }
-  .t-head { display: none; }
-  .frow { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "file file action" "dir size action"; gap: 3px 8px; padding: 8px 12px; }
-  .fmain { grid-area: file; }
-  .fdir { grid-area: dir; padding-inline-start: 40px; }
-  .fsize { grid-area: size; }
-  .frow .row-action { grid-area: action; }
-  .row-action { height: 32px; }
-  .msg { padding-inline: 12px; gap: 8px; }
-}
-@media (max-width: 600px) {
-  .share-home .stage-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .share-home .bar-l { display: contents; }
-  .share-home .wordmark { grid-area: 1 / 1; }
-  .share-home .bar-r { grid-area: 1 / 2; }
-  .share-home .connection { grid-area: 2 / 1; justify-self: start; max-width: 100%; }
-  .share-home .stage-bar .seg { grid-area: 2 / 2; justify-self: end; margin: 0; }
-  .mline { flex-wrap: wrap; gap: 2px 6px; }
-  .mname { max-width: 100%; }
-  .dialog { max-height: 100%; }
-}
   </style>
 </head>
 <body class="share-home" %%READ_ONLY_ATTR%%>
@@ -271,50 +105,52 @@ body { min-height: 100dvh; height: auto; }
   <header class="stage-bar">
     <div class="bar-l">
       <a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true">D</span><span class="stage-title">Desko 共享</span></a>
-      <span class="connection chip"><span class="dot" aria-hidden="true"></span><span class="sr-only">在线</span><span class="connection-address mono" id="connection-address"></span></span>
-      <div class="seg" role="group" aria-label="浏览内容">
-        <button id="btn-history" type="button" aria-pressed="true" aria-controls="history-block">传输记录 <span class="mono" id="stream-tab-count">%%STREAM_COUNT%%</span></button>
-        <button id="btn-files" type="button" aria-pressed="false" aria-controls="files-block">共享文件 <span class="mono" id="file-tab-count">%%TOTAL_FILES%%</span></button>
-      </div>
+      <span class="connection chip"><span class="dot" aria-hidden="true"></span><span id="sync-state" class="sr-only" role="status">在线</span><span class="connection-address mono" id="connection-address"></span></span>
     </div>
-    <div class="bar-r">
-      <button class="btn btn-ghost settings-btn" id="btn-settings" %%PUBLIC_HIDDEN%% type="button" title="共享目录设置" aria-label="共享目录设置" aria-haspopup="dialog">%%I:gear:14%%</button>
+    <button class="btn" type="button" id="tools-toggle" aria-label="更多设置" aria-expanded="false" aria-controls="header-tools">%%I:dots:20%%</button>
+    <div class="bar-r" id="header-tools">
+      <button class="btn btn-ghost settings-btn" id="btn-settings" %%PUBLIC_HIDDEN%% type="button" title="共享目录设置" aria-label="共享目录设置" aria-haspopup="dialog">%%I:gear:16%% 共享设置</button>
       <button class="btn btn-ghost" id="theme-toggle" type="button">深/浅色</button>
-      <form method="post" action="/logout" %%LOCK_HIDDEN%%><button class="btn btn-ghost" type="submit">锁定</button></form>
+      <form method="post" action="/logout" %%LOCK_HIDDEN%%><button class="btn btn-ghost" type="submit">%%I:lock:16%% 锁定</button></form>
     </div>
   </header>
 
   <main class="wrap">
     <form class="panel composer" id="text-form" action="/text" method="post" aria-label="发送到电脑" %%READ_ONLY_HIDDEN%%>
-      <textarea id="text-content" name="content" rows="2" placeholder="输入文字或链接发送到电脑（Ctrl+Enter），或直接拖入文件到页面任意位置…" aria-label="要发到电脑的文字" aria-describedby="text-st"></textarea>
-      <div class="composer-bar">
-        <div class="composer-group">
-          <button class="btn btn-ghost composer-file" id="btn-upload" type="button" aria-haspopup="dialog" aria-describedby="upload-destination">%%I:upload:14%% 上传文件 <span class="n mono" id="up-badge" hidden>0</span><span class="bpg" hidden><i id="up-fill"></i></span></button>
-          <span class="receive-dir mono" id="upload-destination" title="%%UPLOAD_DIR_TAIL%%">→ %%UPLOAD_DIR_TAIL%%</span>
-        </div>
-        <div class="composer-group composer-send">
-          <span class="st mono" id="text-st" role="status">0 / 64 KB</span>
-          <button class="btn btn-primary" type="submit" id="text-send" disabled>发送</button>
-        </div>
-      </div>
+      <h2>传到电脑</h2>
+      <span class="receive-dir" id="upload-destination" title="%%UPLOAD_DIR_TAIL%%">%%I:folder:16%% <span>%%UPLOAD_LABEL%%</span></span>
+      <button class="btn composer-file" id="btn-upload" type="button" %%NO_UPLOAD%% aria-describedby="upload-destination">
+        %%I:upload:22%% <span class="desk-label">选择文件上传</span><span class="touch-label">传到电脑</span><small>或拖到这里</small>
+      </button>
+      <button type="button" id="transfer-summary" hidden aria-haspopup="dialog">
+        <span id="up-badge"></span><span class="bpg"><i id="up-fill"></i></span>
+      </button>
+      <textarea id="text-content" name="content" rows="1" placeholder="文字或链接" aria-label="要发到电脑的文字" aria-describedby="text-st"></textarea>
+      <span class="st" id="text-st" role="status"></span>
+      <button class="btn btn-primary" type="submit" id="text-send" aria-label="发送文字" disabled><span>发送</span>%%I:arrowRight:18%%</button>
     </form>
 
-    <section id="history-block" aria-labelledby="chat-heading">
-      <div class="history-head">
-        <h2 id="chat-heading">最近传输（<span id="stream-count" role="status">%%STREAM_COUNT%%</span>）</h2>
+    <div class="board">
+      <div class="board-head">
+        <div class="seg" role="group" aria-label="浏览内容">
+        <button id="btn-history" type="button" aria-pressed="true" aria-controls="history-block">传输记录 <span class="mono" id="stream-tab-count">%%STREAM_COUNT%%</span></button>
+        <button id="btn-files" type="button" aria-pressed="false" aria-controls="files-block">共享文件 <span class="mono" id="file-tab-count">%%TOTAL_FILES%%</span></button>
+      </div>
         <div class="history-tools">
           <details id="direction-filter" class="direction-filter">
-            <summary class="chip" id="direction-summary">方向</summary>
+            <summary class="chip" id="direction-summary">全部方向</summary>
             <div class="seg history-directions" role="group" aria-label="筛选传输方向">
               <button type="button" data-direction="all" aria-pressed="true">全部</button>
-              <button type="button" data-direction="peer" aria-pressed="false">收到</button>
-              <button type="button" data-direction="me" aria-pressed="false">发出</button>
+              <button type="button" data-direction="peer" aria-pressed="false">电脑发出</button>
+              <button type="button" data-direction="me" aria-pressed="false">网页发出</button>
             </div>
           </details>
           <span class="sync-label mono" id="sync-label">实时同步</span>
         </div>
       </div>
-      <div class="panel history-panel">
+      <section id="history-block" aria-labelledby="chat-heading">
+        <h2 id="chat-heading" class="sr-only">最近传输（<span id="stream-count" role="status">%%STREAM_COUNT%%</span>）</h2>
+      <div class="history-panel">
         <div class="stream-sync" id="stream-sync" hidden><span role="status">暂时无法同步传输记录</span><button id="stream-retry" type="button">重试</button></div>
         <div id="stream" role="log" aria-live="polite" aria-label="往来消息">
 %%STREAM%%
@@ -326,9 +162,20 @@ body { min-height: 100dvh; height: auto; }
     <section class="files-block" id="files-block" aria-label="共享文件" hidden>
       <div class="files-tools">
         <div class="directory-filters" id="directory-filters" role="group" aria-label="筛选共享目录">%%DIR_FILTERS%%</div>
+        <div class="file-controls">
         <label class="search-wrap">%%I:search:14%%<input id="file-search" type="search" aria-label="搜索文件名" placeholder="搜索共享文件名…" value="%%SEARCH_Q%%" autocomplete="off"></label>
+        <select id="file-sort" aria-label="文件排序">
+          <option value="recent">最新修改</option><option value="name">名称 A–Z</option><option value="size">最大文件</option>
+        </select>
+        <button class="btn btn-ghost" type="button" id="select-mode" aria-pressed="false">多选</button>
+        </div>
+        <div id="selection" hidden>
+          <button class="btn" type="button" id="select-all">全选当前列表</button>
+          <span role="status" id="selection-count"></span>
+          <button class="btn btn-primary" type="button" id="batch" disabled>打包下载</button>
+        </div>
       </div>
-      <div class="panel">
+      <div>
         <div class="t-head" aria-hidden="true"><span>文件</span><span>共享目录</span><span>大小</span><span class="action-col">操作</span></div>
         <p class="sr-only" id="file-count" role="status">%%COUNT%%</p>
         <div class="list-status" id="list-status" role="status" hidden><span id="list-message"></span><button id="list-retry" type="button" hidden>重试</button></div>
@@ -337,7 +184,18 @@ body { min-height: 100dvh; height: auto; }
         </div>
       </div>
     </section>
+    </div>
   </main>
+  <template id="icon-copy">%%I:copy:18%%</template>
+  <template id="icon-download">%%I:download:18%%</template>
+  <dialog id="file-dialog" aria-labelledby="file-title">
+    <div class="dlg-head"><h3 id="file-title"></h3><button class="btn dlg-close" aria-label="关闭" type="button" autofocus>%%I:x:18%%</button></div>
+    <div id="viewer" class="dlg-body"></div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" id="remove-record">%%I:trash:15%% 移除记录</button>
+      <a class="btn btn-primary" id="viewer-download">%%I:download:16%% 下载</a>
+    </div>
+  </dialog>
 
   <div class="veil drop-zone" id="veil" aria-hidden="true"><b id="veil-t"></b></div>
 
@@ -370,6 +228,7 @@ body { min-height: 100dvh; height: auto; }
       </div>
       <div class="dlg-foot" id="up-foot">
         <span class="st" id="up-st">%%UPLOAD_HINT%%</span>
+        <button class="btn btn-ghost" id="clear-failed" type="button" hidden>清除失败项</button>
         <button class="btn btn-ghost" id="up-files" type="button">查看共享文件</button>
         <button class="btn btn-primary" id="up-cancel" type="button">关闭</button>
       </div>
@@ -414,8 +273,10 @@ body { min-height: 100dvh; height: auto; }
     var fileCount = document.getElementById('file-count');
     var fileTabCount = document.getElementById('file-tab-count');
     var fileList = document.getElementById('file-list');
+    var sort = document.getElementById('file-sort');
     var searchInput = document.getElementById('file-search');
     var upBtn = document.getElementById('btn-upload');
+    var summary = document.getElementById('transfer-summary');
     var upBadge = document.getElementById('up-badge');
     var upPg = document.getElementById('up-pg');
     var upFill = upPg.firstElementChild;
@@ -467,6 +328,7 @@ body { min-height: 100dvh; height: auto; }
     function partialUrl(q, page, directory, through) {
       var p = new URLSearchParams();
       if (q) p.set('q', q);
+      if (sort.value !== 'recent') p.set('sort', sort.value);
       if (directory) p.set('share', directory);
       if (page > 1) p.set('page', String(page));
       p.set('partial', '1');
@@ -500,7 +362,7 @@ body { min-height: 100dvh; height: auto; }
       var active = document.activeElement;
       var focusedLink = replace && fileList.contains(active) && active.getAttribute('href');
       var top = scrollArea.scrollTop;
-      var edge = stageBar.getBoundingClientRect().bottom;
+      var edge = boardHead.getBoundingClientRect().bottom;
       var anchor = preservePosition && !filesBlock.hidden && top > 48
         ? Array.from(fileList.querySelectorAll('.frow')).find(function (row) {
           return row.getBoundingClientRect().bottom > edge;
@@ -517,6 +379,7 @@ body { min-height: 100dvh; height: auto; }
       if (old) old.remove();
       if (more) fileList.appendChild(more);
 
+      prepareFiles();
       if (focusedLink || anchorLink) {
         var links = Array.from(fileList.querySelectorAll('.row-action'));
         var focused = links.find(function (link) { return link.getAttribute('href') === focusedLink; });
@@ -545,7 +408,7 @@ body { min-height: 100dvh; height: auto; }
         if (version !== listVersion) return;
         syncing = false;
         fileList.setAttribute('aria-busy', 'false');
-        if (!res && quiet) return;
+        syncStatus('files', !!res);
         showListStatus(res ? '' : '无法更新文件，请检查连接后重试。', !res);
         if (!res) return;
         if (res.unchanged) { observeMore(); return; }
@@ -564,6 +427,10 @@ body { min-height: 100dvh; height: auto; }
       directoryFilters.querySelectorAll('button').forEach(function (filter) {
         filter.setAttribute('aria-pressed', String(filter === button));
       });
+      refreshList();
+    });
+    sort.addEventListener('change', function () {
+      scrollArea.scrollTop = 0;
       refreshList();
     });
     listRetry.addEventListener('click', refreshList);
@@ -625,13 +492,16 @@ body { min-height: 100dvh; height: auto; }
       if (activeDialog !== bg) return;
       activeDialog = null;
       body.style.overflow = '';
-      if (returnFocus) returnFocus.focus();
+      if (returnFocus) returnFocus.focus({ preventScroll: true });
       returnFocus = null;
     }
     function closeUp() { closeDialog(upBg); }
     function closeSet() { closeDialog(setBg); }
     function closeDialogs() { closeUp(); closeSet(); }
-    if (!readOnly) upBtn.addEventListener('click', function () { openDialog(upBg); });
+    if (!readOnly) {
+      upBtn.addEventListener('click', function () { wellInput.click(); });
+      summary.addEventListener('click', function () { openDialog(upBg); });
+    }
     var settingsBtn = document.getElementById('btn-settings');
     if (!settingsBtn.hidden) settingsBtn.addEventListener('click', function () { openDialog(setBg); });
     [['up-close', closeUp], ['up-cancel', closeUp], ['set-close', closeSet], ['set-cancel', closeSet]].forEach(function (pair) {
@@ -639,7 +509,7 @@ body { min-height: 100dvh; height: auto; }
     });
     [upBg, setBg].forEach(function (bg) { bg.addEventListener('click', function (e) { if (e.target === bg) closeDialogs(); }); });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') closeDialogs();
+      if (e.key === 'Escape' && !fileDialog.open) closeDialogs();
       if (e.key !== 'Tab' || !activeDialog) return;
       var controls = [].slice.call(activeDialog.querySelectorAll('button:not(:disabled), input:not([type=hidden]), textarea, a[href], [tabindex="0"]'))
         .filter(function (el) { return el.getClientRects().length > 0; });
@@ -691,6 +561,18 @@ body { min-height: 100dvh; height: auto; }
     var qEta = document.getElementById('q-eta');
     var qFoot = document.getElementById('q-foot');
     var queue = [];
+    var clearFailed = document.getElementById('clear-failed');
+    clearFailed.addEventListener('click', function () {
+      if (pumping) return;
+      queue = queue.filter(function (item) { return item.state !== 'fail'; });
+      seen = doneN;
+      rejected = 0;
+      needTotal = doneBytes;
+      renderQueue();
+      updateChrome();
+      closeUp();
+      upBtn.focus({ preventScroll: true });
+    });
     /* 传成功的不进队列，只在这几个累计数里活着：行数与任务数无关。
        needTotal 按「当场判掉超限的不算」累计，进度条才有到头的可能。 */
     var doneN = 0, doneBytes = 0, justDone = 0, seen = 0, rejected = 0, needTotal = 0;
@@ -776,9 +658,9 @@ body { min-height: 100dvh; height: auto; }
       el.className = 'qtail';
       el.textContent = text;
       if (retryable) {
-        var a = document.createElement('a');
-        a.href = '#';
-        a.textContent = '重试这一批';
+        var a = document.createElement('button');
+        a.type = 'button';
+        a.textContent = '重试失败项';
         a.addEventListener('click', function (e) { e.preventDefault(); retryFailed(); });
         el.append(a);
       }
@@ -811,7 +693,7 @@ body { min-height: 100dvh; height: auto; }
         qRows.appendChild(tailNode('更早的 ' + rest + ' 个按选择顺序排在后面，不逐条列出', false));
       } else {
         qRows.appendChild(tailNode('更早的 ' + rest + ' 条同因',
-          list.slice(RECENT).some(function (i) { return i.retry; })));
+          list.some(function (i) { return i.retry; })));
       }
     }
     function paint(item, state, text, sub) {
@@ -838,13 +720,18 @@ body { min-height: 100dvh; height: auto; }
       var live = run ? 1 : 0;
       var ratio = needTotal ? Math.min(1, sentBytes() / needTotal) : 0;
 
-      /* 页条那颗钮：在投时角标 = 在手边的，全停但有失败时角标转红报失败数 */
-      var badge = live + waits.length || (fails.length && !pumping ? fails.length : 0);
-      upBadge.hidden = badge === 0;
-      upBadge.textContent = '(' + badge + ')';
-      upBtn.classList.toggle('bad', live + waits.length === 0 && fails.length > 0);
+      clearFailed.hidden = !fails.length || live > 0 || waits.length > 0;
+      summary.hidden = !live && !waits.length && !fails.length;
+      var percent = Math.min(99, Math.round(ratio * 100));
+      var status = run && run.el && run.el.querySelector('.qst').textContent;
+      var label = '正在上传 ' + (doneN + fails.length + 1) + '/' + seen + ' · ' +
+        (status === '重连中' ? '重连中' : percent + '%');
+      if (fails.length) label = (live ? label + ' · ' : '') + fails.length + ' 个失败';
+      else if (run && item2rate(run) && status !== '重连中') label += ' · ' + fmtSize(item2rate(run)) + '/s';
+      if (upBadge.textContent !== label) upBadge.textContent = label;
+      summary.classList.toggle('bad', fails.length > 0);
       upBarFill.parentElement.hidden = live === 0;
-      upBarFill.style.width = Math.round(ratio * 100) + '%';
+      upBarFill.style.width = percent + '%';
 
       upPg.hidden = live === 0;
       upFill.style.width = Math.round(ratio * 100) + '%';
@@ -868,7 +755,8 @@ body { min-height: 100dvh; height: auto; }
       paintWell(run, waits, fails);
       /* 一批投完（有活变没活）才刷下载列表并报数，不做整页 reload */
       if (wasLive && !run && !waits.length) {
-        if (justDone) { refreshList(true); refreshStream(); toast('已接收 ' + justDone + ' 个文件'); }
+        if (summary.hidden && activeDialog === upBg && returnFocus === summary) returnFocus = upBtn;
+        if (justDone) { refreshList(true); refreshStream(); toast('已保存到电脑 · ' + justDone + ' 个文件'); }
         justDone = 0;
       }
       wasLive = !!run || waits.length > 0;
@@ -895,26 +783,30 @@ body { min-height: 100dvh; height: auto; }
       wellRow.hidden = noQ;
       if (noQ) {
         upCancel.textContent = '关闭';
-        sayStatus(doneN ? '传完的不在队列里留记录，已进下载列表' : upIdleSt);
+        sayStatus(doneN ? '文件已保存到电脑' : upIdleSt);
         return;
       }
       var sending = !!run || waits.length > 0;
-      upCancel.textContent = sending ? '后台运行' : '关闭';
+      upCancel.textContent = sending ? '收起进度' : '关闭';
       if (sending) {
         wellT.textContent = '点击或拖拽文件到此继续加入队列';
         var rate = run ? item2rate(run) : 0;
         wellS.textContent = '已传 ' + fmtSize(sentBytes()) + ' / 共 ' + fmtSize(needTotal)
           + (rate ? ' · ' + fmtSize(rate) + '/s' : '');
-        sayStatus('投完的直接进下载列表，不在这里留记录');
+        sayStatus('上传期间请保持网页打开');
       } else {
-        wellT.textContent = '这一批投完 · ' + doneN + ' 个已落盘';
+        wellT.textContent = '上传结束 · ' + doneN + ' 个已保存到电脑';
         wellS.textContent = '共 ' + fmtSize(doneBytes) + ' · 用时 ' + fmtSpan(Date.now() - startedAt)
           + ' · ' + fails.length + ' 个没有落盘';
-        sayStatus('传完的不留记录 · 这 ' + fails.length + ' 个没有落盘');
+        sayStatus('上传失败 ' + fails.length + ' 个');
       }
     }
     function enqueue(files) {
-      if (!queue.length) startedAt = Date.now();
+      if (!files.length || readOnly || upBtn.disabled) return;
+      if (!queue.length) {
+        startedAt = Date.now();
+        doneN = doneBytes = seen = rejected = needTotal = 0;
+      }
       for (var i = 0; i < files.length; i++) {
         var f = files[i];
         var item = { name: f.name, size: f.size, file: f, state: 'wait', loaded: 0, sub: '', retry: false };
@@ -1042,6 +934,7 @@ body { min-height: 100dvh; height: auto; }
           }
           check = true;
           paint(item, 'run', '重连中', '正在确认已接收的位置…');
+          updateChrome();
           await new Promise(function (resolve) { setTimeout(resolve, 500 * Math.pow(2, retries++)); });
         }
       }
@@ -1083,6 +976,14 @@ body { min-height: 100dvh; height: auto; }
     wellInput.addEventListener('change', function () {
       if (wellInput.files.length) { enqueue([].slice.call(wellInput.files)); wellInput.value = ''; }
     });
+    document.addEventListener('paste', function (event) {
+      if (activeDialog || fileDialog.open || readOnly || upBtn.disabled || !event.clipboardData) return;
+      if (event.target.closest('input, [contenteditable]')) return;
+      var files = Array.from(event.clipboardData.files);
+      if (!files.length) return;
+      event.preventDefault();
+      enqueue(files);
+    });
     var veil = document.getElementById('veil');
     var veilT = document.getElementById('veil-t');
     var dragCount = 0;
@@ -1092,7 +993,7 @@ body { min-height: 100dvh; height: auto; }
     document.addEventListener('dragenter', function (e) {
       if (!isFileDrag(e)) return;
       e.preventDefault();
-      if (readOnly) return;
+      if (readOnly || upBtn.disabled) return;
       dragCount++;
       var items = e.dataTransfer && e.dataTransfer.items;
       veilT.textContent = '松手投进 ' + UPLOAD_NAME + ' · ' + (items && items.length ? items.length : 1) + ' 个文件';
@@ -1105,10 +1006,9 @@ body { min-height: 100dvh; height: auto; }
       e.preventDefault();
       dragCount = 0;
       veil.classList.remove('on');
-      if (readOnly) return;
+      if (readOnly || fileDialog.open || activeDialog === setBg) return;
       var files = e.dataTransfer && e.dataTransfer.files;
       if (!files || !files.length) return;
-      openDialog(upBg);
       enqueue([].slice.call(files));
     });
 
@@ -1128,7 +1028,9 @@ body { min-height: 100dvh; height: auto; }
       var bytes = new TextEncoder().encode(t).length;
       textSend.disabled = sendingText || !t.trim() || bytes > MAX_TEXT_BYTES;
       textSt.classList.toggle('er', bytes > MAX_TEXT_BYTES);
-      textSt.textContent = (bytes ? fmtSize(bytes) : '0') + ' / 64 KB';
+      textSt.textContent = bytes ? fmtSize(bytes) + ' / 64 KB' : 'Ctrl + Enter 发送';
+      textArea.style.height = 'auto';
+      textArea.style.height = textArea.scrollHeight + 'px';
     }
     textArea.addEventListener('input', textStat);
     textArea.addEventListener('keydown', function (e) {
@@ -1147,18 +1049,19 @@ body { min-height: 100dvh; height: auto; }
         textSt.classList.add('er'); textSt.textContent = '太长了，删减到 64 KB 以内再发';
         return;
       }
-      var orig = textSend.textContent;
+      var sendLabel = textSend.querySelector('span');
+      var orig = sendLabel.textContent;
       sendingText = true;
-      textSend.disabled = true; textSend.textContent = '发送中…';
+      textSend.disabled = true; sendLabel.textContent = '发送中…';
       var x = new XMLHttpRequest();
       x.addEventListener('load', function () {
         sendingText = false;
-        textSend.textContent = orig;
+        sendLabel.textContent = orig;
         textStat();
         if (x.status === 204) {
           if (textArea.value === content) textArea.value = '';
           textStat();
-          toast('已送达');
+          toast('已发送到电脑');
           refreshStream();
           return;
         }
@@ -1168,7 +1071,7 @@ body { min-height: 100dvh; height: auto; }
       });
       x.addEventListener('error', function () {
         sendingText = false;
-        textSend.textContent = orig;
+        sendLabel.textContent = orig;
         textStat();
         textSt.classList.add('er'); textSt.textContent = '网络异常，没有发出去';
       });
@@ -1185,7 +1088,8 @@ body { min-height: 100dvh; height: auto; }
       var button = stream.querySelector('.msg[data-id="' + CSS.escape(id) + '"] [data-copy]');
       if (!button) return;
       button.classList.toggle('copied', confirmed);
-      button.textContent = confirmed ? '✓ 已复制' : '复制';
+      button.setAttribute('aria-label', confirmed ? '已复制' : '复制');
+      button.querySelector('span').textContent = confirmed ? '✓ 已复制' : '复制';
     }
     function copyText(value, id) {
       function success() {
@@ -1244,6 +1148,7 @@ body { min-height: 100dvh; height: auto; }
 
     /* 全文都在 DOM 里：CSS 先裁成八行，真溢出了才放出「展开」，没 JS 也能读到前八行 */
     function prepareMessages(expanded) {
+      enhanceRows(stream);
       stream.querySelectorAll('.msg[data-kind="text"]').forEach(function (card) {
         var body = card.querySelector('.mtext');
         var more = card.querySelector('.mmore');
@@ -1264,7 +1169,6 @@ body { min-height: 100dvh; height: auto; }
         }
       });
     }
-    prepareMessages(new Set());
     stream.addEventListener('click', function (e) {
       var btn = e.target.closest ? e.target.closest('.mact') : null;
       if (!btn) return;
@@ -1274,7 +1178,7 @@ body { min-height: 100dvh; height: auto; }
         var body = card.querySelector('.mtext');
         if (body) copyText(body.textContent, card.dataset.id);
       } else if (btn.hasAttribute('data-del')) {
-        deleteMessage(card, btn);
+        showRecord(card, btn);
       }
     });
 
@@ -1306,7 +1210,7 @@ body { min-height: 100dvh; height: auto; }
     directionButtons.forEach(function (button) {
       button.addEventListener('click', function () {
         historyDirection = button.dataset.direction;
-        directionSummary.textContent = historyDirection === 'all' ? '方向' : button.textContent;
+        directionSummary.textContent = historyDirection === 'all' ? '全部方向' : button.textContent;
         directionFilter.open = false;
         directionSummary.focus();
         directionButtons.forEach(function (item) { item.setAttribute('aria-pressed', String(item === button)); });
@@ -1319,10 +1223,11 @@ body { min-height: 100dvh; height: auto; }
       if (document.hidden || streamLoading || historyBlock.hidden) return;
       streamLoading = true;
       try {
-        var response = await fetch('/message-stream', { cache: 'no-store' });
+        var response = await fetch('/message-stream', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
         if (response.redirected || !response.ok) throw new Error('stream unavailable');
         var data = await response.json();
         if (historyBlock.hidden) return;
+        syncStatus('history', true);
         streamStatus.hidden = true;
         syncLabel.hidden = false;
         if (data.html === lastStreamHtml) return;
@@ -1331,7 +1236,7 @@ body { min-height: 100dvh; height: auto; }
         var activeIndex = activeCard ? Array.from(activeCard.querySelectorAll('button, a')).indexOf(active) : -1;
         var top = scrollArea.scrollTop;
         var follow = top < 48;
-        var edge = stageBar.getBoundingClientRect().bottom;
+        var edge = boardHead.getBoundingClientRect().bottom;
         // 新记录插在顶部。翻看旧记录时，以当前可见的一条定位，保留它到视口上沿的距离。
         var anchor = follow ? null : Array.from(stream.querySelectorAll('.msg')).find(function (card) {
           return !card.hidden && card.getBoundingClientRect().bottom > edge;
@@ -1342,8 +1247,8 @@ body { min-height: 100dvh; height: auto; }
           expanded.add(body.closest('.msg').dataset.id);
         });
         stream.innerHTML = data.html;
-        if (copiedId !== null) updateCopied(copiedId, true);
         prepareMessages(expanded);
+        if (copiedId !== null) updateCopied(copiedId, true);
         totalMessages = data.count;
         applyHistoryDirection();
         var cards = Array.from(stream.querySelectorAll('.msg:not([hidden])'));
@@ -1362,6 +1267,7 @@ body { min-height: 100dvh; height: auto; }
           scrollArea.scrollTop = follow ? 0 : top;
         }
       } catch (error) {
+        syncStatus('history', false);
         streamStatus.hidden = false;
         syncLabel.hidden = true;
       } finally {
@@ -1382,7 +1288,8 @@ body { min-height: 100dvh; height: auto; }
       historyBlock.hidden = open;
       directionFilter.hidden = open;
       directionFilter.open = false;
-      textForm.hidden = readOnly || open;
+      syncLabel.hidden = open || !streamStatus.hidden;
+      paintConnection();
       filesBlock.hidden = !open;
       scrollArea.scrollTop = 0;
       historyBtn.setAttribute('aria-pressed', String(!open));
@@ -1400,13 +1307,15 @@ body { min-height: 100dvh; height: auto; }
     filesBtn.addEventListener('click', function () { selectTab(true); refreshList(); });
     historyBtn.addEventListener('click', function () { selectTab(false); });
 
+    %%LIBRARY%%
     var savedTab;
     try { savedTab = window.localStorage.getItem(tabStorageKey); } catch (_) {}
     if (searchInput.value || selectedDirectory || savedTab === 'files') showFiles(true);
     function syncFiles() { refreshList(true); }
     window.setInterval(syncFiles, 3000);
     document.addEventListener('visibilitychange', syncFiles);
-    window.addEventListener('online', syncFiles);
+    window.addEventListener('online', function () { syncFiles(); refreshStream(); });
+    window.addEventListener('offline', paintConnection);
     updateChrome();
   })();
   </script>

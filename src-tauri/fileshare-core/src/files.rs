@@ -33,7 +33,7 @@ pub fn sanitize_upload_name(raw: &str) -> Option<String> {
 /// 冒号一并拒绝：Windows 的 `file:stream` 是备用数据流，`file_name()` 不视为分隔符会漏过。
 pub fn resolve_file_in_share(share_dir: &Path, filename: &str) -> Option<PathBuf> {
     let safe = Path::new(filename).file_name().and_then(|n| n.to_str())?;
-    if safe.is_empty() || safe != filename || safe == "." || safe == ".." || safe.contains(':') {
+    if safe.is_empty() || safe != filename || safe == "." || safe == ".." || safe.contains([':', '\\']) {
         return None;
     }
     Some(share_dir.join(safe))
@@ -70,6 +70,37 @@ pub fn claim_available_name(base_dir: &Path, filename: &str) -> std::io::Result<
             Err(e) => return Err(e),
         }
     }
+}
+
+pub fn save_clipboard(dir: &Path, raw: &str, data: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let name = sanitize_upload_name(raw).ok_or("文件名不合法")?;
+    let path = claim_available_name(dir, &name).map_err(|e| format!("无法保存文件：{e}"))?;
+    if let Err(err) = fs::OpenOptions::new().write(true).open(&path).and_then(|mut f| f.write_all(data)) {
+        let _ = fs::remove_file(&path);
+        return Err(format!("保存失败：{err}"));
+    }
+    Ok(path.file_name().unwrap().to_string_lossy().into_owned())
+}
+
+pub fn read_preview(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let path = resolve_file_in_share(dir, name)
+        .filter(|p| p.symlink_metadata().is_ok_and(|m| m.is_file()))
+        .ok_or("文件已不在共享目录里")?;
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let text = matches!(ext.as_str(), "txt" | "md" | "log" | "csv" | "json" | "xml" | "css" | "js" | "ts" | "py" | "rs");
+    if !text && !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "gif" | "webp" | "avif") {
+        return Err("该类型不支持预览".into());
+    }
+    let limit = if text { 65536 } else { 16 * 1024 * 1024 };
+    let mut data = Vec::new();
+    fs::File::open(path).and_then(|f| f.take(limit + 1).read_to_end(&mut data))
+        .map_err(|_| "无法读取文件")?;
+    if !text && data.len() as u64 > limit {
+        return Err("图片超过 16 MB，请直接打开".into());
+    }
+    Ok(data)
 }
 
 /// 只列文件不列目录，按名升序（忽略大小写），同 ftp 版 list_files
@@ -153,6 +184,20 @@ pub fn file_type_icon(name: &str) -> &'static str {
 mod tests {
     use super::*;
     use std::fs::File;
+
+    #[test]
+    fn clipboard_and_preview_are_scoped_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(save_clipboard(root, "../截图.png", b"first").unwrap(), "截图.png");
+        assert_eq!(save_clipboard(root, "截图.png", b"second").unwrap(), "截图 (1).png");
+        assert_eq!(read_preview(root, "截图.png").unwrap(), b"first");
+        assert!(read_preview(root, "../截图.png").is_err());
+        save_clipboard(root, "test.html", b"test").unwrap();
+        assert!(read_preview(root, "test.html").is_err());
+        save_clipboard(root, "long.txt", &vec![42; 80000]).unwrap();
+        assert_eq!(read_preview(root, "long.txt").unwrap().len(), 65537);
+    }
 
     #[test]
     fn sanitize_strips_paths_and_illegal_chars() {

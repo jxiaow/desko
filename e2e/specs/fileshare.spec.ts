@@ -332,7 +332,7 @@ test.describe('局域网文件传输', () => {
   test('拖入落盘：文件作为消息进流，服务停了记录也还在', async ({ page }) => {
     await gotoFileshare(page)
     await drop(page, ['C:\\Users\\me\\Desktop\\报告 v1.pdf', 'D:\\tmp\\photo.jpg'])
-    await expectToast(page, '已接收 2 个文件')
+    await expectToast(page, '已共享 2 个文件，网页端可下载')
     await expect(page.locator('.msg[data-kind="file"]')).toHaveCount(2)
     await expect(page.locator('.msg[data-kind="file"] .mname').last()).toHaveText('报告 v1.pdf')
     await page.locator('.msg[data-kind="file"] .mget').last().click()
@@ -404,7 +404,7 @@ test.describe('局域网文件传输', () => {
   test('文件夹与超限逐条给原因，成功的照常入库', async ({ page }) => {
     await gotoFileshare(page)
     await drop(page, ['C:\\tmp\\big_pack.zip', 'C:\\tmp\\notes\\', 'C:\\tmp\\ok.txt'])
-    await expectToast(page, /已接收 1 个，2 个保存失败/)
+    await expectToast(page, /已共享 1 个文件，2 个失败/)
     // 只有真正落盘的那一个进流，别让人以为失败的也发出去了
     await expect(page.locator('.msg[data-kind="file"]')).toHaveCount(1)
     await expect(page.locator('.msg[data-kind="file"] .mname')).toHaveText('ok.txt')
@@ -499,7 +499,8 @@ test.describe('局域网消息流', () => {
     await file.getByRole('button', { name: '定位', exact: true }).click()
     expect(await e2e.count(page, 'fileshare_reveal_file')).toBe(1)
 
-    await peer.getByRole('button', { name: '删除' }).click()
+    await peer.getByRole('button', { name: '更多操作' }).click()
+    await page.getByRole('button', { name: '移除记录' }).click()
     await expect(page.locator('.msg')).toHaveCount(1)
     expect((await e2e.snapshot(page)).fileshare.messages.map((m) => m.id)).toEqual(['a1'])
   })
