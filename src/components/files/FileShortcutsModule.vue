@@ -10,6 +10,7 @@ import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useGridKeys } from '../../composables/useGridKeys'
 import AppIcon from '../shared/AppIcon.vue'
 import { usePageHeadStore } from '../../stores/pageHead'
+import { onOpenRecord } from '../../composables/useRecordNavigation'
 import { usePageActive } from '../../composables/usePageActive'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceLayout'
 import { isWebRuntime } from '../../services/runtime'
@@ -67,6 +68,15 @@ const clearFilters = () => {
   typeFilter.value = 'all'
   emit('update:searchKeyword', '')
 }
+
+onOpenRecord('files', async id => {
+  if (!visibleShortcuts.value.some(item => item.id === id)) clearFilters()
+  await nextTick()
+  if (!pageActive.value) return
+  const row = document.querySelector<HTMLElement>(`.shortcut-row[data-id="${CSS.escape(id)}"]`)
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({ block: 'nearest' })
+})
 
 const pickFile = async () => {
   try {
@@ -656,7 +666,7 @@ watchEffect(() => {
 .t-row { min-height: 46px; padding-block: 7px; border-bottom: 1px solid var(--border); cursor: pointer; }
 .t-row:last-child { border-bottom: 0; }
 .t-row:hover { background: var(--hover-bg); }
-.t-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.t-row:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .browser-list .t-row { grid-template-columns: minmax(0, 1fr); }
 .row-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .avatar {

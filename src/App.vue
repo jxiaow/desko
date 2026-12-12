@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, onMounted, onUnmounted } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from './stores/auth'
@@ -11,6 +11,8 @@ import { useFileShortcutsStore } from './stores/fileShortcuts'
 import { useNotesStore } from './stores/notes'
 import { useAutoLock, type LockRequest } from './composables/useAutoLock'
 import { useClipboard } from './composables/useClipboard'
+import { provideRecordNavigation } from './composables/useRecordNavigation'
+import type { RecordModule } from './components/layout/workspaceSearch'
 import { useWorkspaceDirectory } from './composables/useWorkspaceDirectory'
 import { installHoverGuard } from './utils/hoverGuard'
 import { isPageShortcutBlocked } from './utils/pageShortcuts'
@@ -95,6 +97,21 @@ const onOpenSettingsTab = (e: Event) => {
 
 let lockInFlight: Promise<void> | null = null
 let lockGeneration = 0
+const recordHandlers = provideRecordNavigation()
+async function openRecord(module: RecordModule, id: string) {
+  if (lockInFlight) return
+  const generation = lockGeneration
+  try {
+    await router.push({ name: module })
+    await nextTick()
+    if (generation !== lockGeneration || appState.value !== 'unlocked' || router.currentRoute.value.name !== module
+      || !enabledModules.value.some(item => item.id === module)) return
+    await recordHandlers.get(module)?.(id)
+  } catch {
+    if (generation === lockGeneration) toastStore.showToast('无法定位该项目，请稍后重试', 'error')
+  }
+}
+
 let lockIsForced = false
 let lockResetsDrafts = false
 let lockAllowsResume = false
@@ -291,7 +308,7 @@ function onGlobalKey(e: KeyboardEvent) {
 
     <template v-else>
       <TitleBar @navigate="showNavigator = true" :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
-      <QuickNavigator v-if="showNavigator" @close="showNavigator = false" @settings="openSettings" @reminders="openRemindersFromHud" />
+      <QuickNavigator v-if="showNavigator" @record="openRecord" @close="showNavigator = false" @settings="openSettings" @reminders="openRemindersFromHud" />
       <div class="app-layout win-body">
         <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" :compact="sidebarIsCompact" @open-settings="openSettings('appearance')" @lock="doLock" />
         <CodexWorkspace :directory-visible="directoryVisible" :directory-compact="directoryCompact" :directory-pinned="directoryPinned" @close-directory="closeDirectory" @toggle-directory="toggleDirectory" @toggle-directory-pin="toggleDirectoryPin"><ModuleRouterView /></CodexWorkspace>

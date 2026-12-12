@@ -311,3 +311,87 @@ test('Files Web 移动端的加载骨架、错误重试与目录浏览', async (
   await page.getByRole('button', { name: '浏览 Web 目录' }).click()
   await expect(page.getByRole('dialog', { name: '浏览文件：Web 目录' })).toBeVisible()
 })
+
+test('Web 目录窄屏筛选、自然排序和刷新，焦点留在弹窗内并在关闭后归还', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  const app = await webApp(page)
+  let loads = 0
+  await page.route('**/api/files/**', async route => {
+    loads++
+    return route.fulfill({ json: { name: 'Web 目录', path: '', entries: [
+      { name: '需求 10.pdf', path: '需求 10.pdf', directory: false, size: 1024 ** 3 },
+      { name: '需求 2.pdf', path: '需求 2.pdf', directory: false, size: 1024 },
+      { name: '设计稿', path: '设计稿', directory: true, size: 0 },
+      { name: '资料'.repeat(45) + '.pdf', path: '长文件名', directory: false, size: 0 },
+    ] } })
+  })
+  await app.login()
+  await selectModule(page, '文件快捷')
+  const trigger = page.getByRole('button', { name: '浏览 Web 目录' })
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: '浏览文件：Web 目录' })
+  const rows = dialog.locator('.web-file-name')
+  const search = dialog.getByLabel('筛选当前目录')
+  await expect(rows).toHaveCount(4)
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(rows.first()).toHaveText('设计稿')
+  await expect(rows.nth(1)).toHaveText('需求 2.pdf')
+  await expect(dialog).toContainText('1.0 GB')
+  await expect(dialog.getByLabel('关闭浏览窗口')).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused()
+  await page.keyboard.press('Control+k')
+  await expect(search).toBeFocused()
+  await search.fill('需求 ＰＤＦ')
+  await expect(rows).toHaveText(['需求 2.pdf', '需求 10.pdf'])
+  await dialog.getByLabel('排序方式').selectOption('size-desc')
+  await expect(rows).toHaveText(['需求 10.pdf', '需求 2.pdf'])
+  await expect(dialog).toContainText('匹配 2 / 4 项')
+  expect(loads).toBe(1)
+  await dialog.getByLabel('刷新目录').click()
+  await expect(rows).toHaveText(['需求 10.pdf', '需求 2.pdf'])
+  expect(loads).toBe(2)
+  await search.fill('没有这个文件')
+  await expect(dialog).toContainText('当前目录没有匹配项')
+  await dialog.getByRole('button', { name: '显示全部' }).click()
+  await expect(search).toBeFocused()
+  await expect(rows).toHaveCount(4)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(app.errors).toEqual([])
+})
+
+test('Web 目录失败后可重试，慢请求期间返回上级不会被旧响应覆盖或注销', async ({ page }) => {
+  const app = await webApp(page)
+  let attempts = 0
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/files/**', async route => {
+    const path = new URL(route.request().url()).searchParams.get('path')
+    if (!path) return route.fallback()
+    if (++attempts === 1) return route.fulfill({ status: 404, json: { error: '目录暂不可用' } })
+    await slow
+    return route.fulfill({ status: 401, json: { error: '旧请求' } })
+  })
+  await app.login()
+  await selectModule(page, '文件快捷')
+  await page.getByRole('button', { name: '浏览 Web 目录' }).click()
+  const dialog = page.getByRole('dialog', { name: '浏览文件：Web 目录' })
+  await dialog.getByLabel('筛选当前目录').fill('子')
+  await dialog.locator('.web-file-row').click()
+  await expect(dialog.getByRole('alert')).toContainText('目录暂不可用')
+  await expect(dialog.getByLabel('筛选当前目录')).toHaveValue('')
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await expect.poll(() => attempts).toBe(2)
+  const canceled = page.waitForEvent('requestfailed', request => request.url().includes('/api/files/'))
+  await dialog.getByLabel('返回上级目录').click()
+  await canceled
+  release()
+  await expect(dialog.locator('.web-file-row')).toHaveCount(2)
+  await expect(dialog.getByLabel('返回上级目录')).toBeDisabled()
+  await dialog.getByLabel('刷新目录').click()
+  await expect(dialog).toContainText('demo.txt')
+  expect(app.errors).toEqual([])
+})

@@ -21,6 +21,20 @@ describe('Web 文件访问', () => {
     expect(fetch).toHaveBeenCalledWith('/api/files/one?path=%E5%AD%90%E7%9B%AE%E5%BD%95', { credentials: 'same-origin', method: 'GET' })
   })
 
+  it('取消读取或下载预检不会导致注销，也不会在关闭窗口后触发保存', async () => {
+    const canceled = new AbortController()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.mocked(fetch).mockRejectedValueOnce(new DOMException('取消', 'AbortError'))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    const read = readWebDirectory('one', '', canceled.signal)
+    const download = downloadWebFile('one', '1.txt', '1.txt', canceled.signal)
+    canceled.abort()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(download).rejects.toMatchObject({ name: 'AbortError' })
+    expect(click).not.toHaveBeenCalled()
+    expect(session.expire).not.toHaveBeenCalled()
+  })
+
   it('401 通知应用收起已解锁内容', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ error: '已过期' }), { status: 401 }))
     await expect(readWebDirectory('one')).rejects.toThrow('浏览器访问已过期')

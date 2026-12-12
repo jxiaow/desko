@@ -51,7 +51,7 @@ test.describe('导航与布局', () => {
   test('Ctrl+B 在页级筛选页面无副作用，模块导航保持可用', async ({ page }) => {
     await bootUnlocked(page, { notes: [{ title: '目录快捷键', content_html: '<p>目录快捷键 #工作</p>' }] })
     await expect(page.locator('.workspace-directory')).toBeHidden()
-    await expect(page.locator('.workspace-workbar')).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '笔记视图' })).toBeVisible()
     await page.locator('.titlebar-drag').click()
     await page.keyboard.press('Control+b')
     await expect(page.locator('.workspace-directory')).toBeHidden()

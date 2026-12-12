@@ -12,6 +12,7 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useToastStore } from '../stores/toast'
 import { useConfirmStore } from '../stores/confirm'
 import { openExternal } from '../utils/openExternal'
+import { onOpenRecord } from '../composables/useRecordNavigation'
 import { usePageActive } from '../composables/usePageActive'
 
 defineOptions({ name: 'entries' })
@@ -105,11 +106,31 @@ const openAdd = () => {
   })
 }
 
-const openDetail = (entry: Entry) => leaveForm(trigger => {
+const openDetail = (entry: Entry, locate = false) => leaveForm(trigger => {
+  if (locate && !filteredEntries.value.some(item => item.id === entry.id)) {
+    searchKeyword.value = ''
+    activeTab.value = 'all'
+  }
   rememberEntryTrigger(trigger)
   hideDetailPassword()
   showForm.value = false
   detailId.value = entry.id
+  if (locate) void nextTick(() => {
+    if (!pageActive.value || detailId.value !== entry.id) return
+    const card = document.querySelector<HTMLElement>(`.entry-card[data-id="${CSS.escape(entry.id)}"]`)
+    card?.scrollIntoView({ block: 'nearest' })
+    if (card) entryTrigger = card
+    document.querySelector<HTMLElement>('.entry-detail')?.focus({ preventScroll: true })
+  })
+})
+
+onOpenRecord('entries', id => {
+  if (isBatchMode.value) {
+    toastStore.showToast('请先退出批量选择，再打开收藏', 'info')
+    return
+  }
+  const entry = entries.value.find(item => item.id === id)
+  if (entry) openDetail(entry, true)
 })
 
 const openEdit = (entry: Entry) => leaveForm(trigger => {

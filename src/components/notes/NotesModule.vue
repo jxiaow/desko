@@ -7,6 +7,7 @@ import { storeToRefs } from 'pinia'
 import { useNotesStore } from '../../stores/notes'
 import { useToastStore } from '../../stores/toast'
 import { useClipboard } from '../../composables/useClipboard'
+import { onOpenRecord } from '../../composables/useRecordNavigation'
 import { usePageActive } from '../../composables/usePageActive'
 import NoteCard from './NoteCard.vue'
 import NoteComposer from './NoteComposer.vue'
@@ -487,6 +488,26 @@ async function selectNoteView(note: Note) {
   if (workspaceLayout) await showCanvas(note.id, 'view')
   else await openFullscreen(note.id, 'view')
 }
+
+onOpenRecord('notes', async id => {
+  if (isBatchMode.value) {
+    toastStore.showToast('请先退出批量选择，再打开笔记', 'info')
+    return
+  }
+  if (fsTarget.value) await closeFullscreen()
+  if (fsTarget.value || !pageActive.value) return
+  const note = findNote(id)
+  if (!note || note.encrypted || note.archived) return
+  await selectNoteView(note)
+  if (!pageActive.value || (canvasTarget.value !== id && fsTarget.value !== id)) return
+  if (!filteredNotes.value.some(item => item.id === id)) clearFilters()
+  await nextTick()
+  const card = cardRefs.value.find(card => card.noteId === id)?.$el
+  if (card instanceof HTMLElement && card.isConnected) {
+    card.scrollIntoView({ block: 'nearest' })
+    if (workspaceLayout) canvasReturnFocus = card
+  }
+})
 
 function updateCanvas(html: string) {
   if (canvasTarget.value === 'new') draftHtml.value = html

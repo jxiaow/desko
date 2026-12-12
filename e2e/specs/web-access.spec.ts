@@ -14,7 +14,7 @@ for (const width of [390, 1440]) {
     await expect(page).toHaveURL(/\/start$/)
     await expect(page.locator('.empty-title')).toHaveText('暂无已启用的模块')
     const surface = page.locator('.workspace-surface')
-    await expect(surface).toHaveCSS('background-color', 'rgb(18, 20, 26)')
+    await expect(surface).toHaveCSS('background-color', 'rgb(24, 24, 27)')
     await expect(surface).toHaveCSS('background-image', 'none')
     await expect(page.locator('.nav-item')).toHaveCount(0)
     for (const path of ['/entries', '/files', '/mfa']) {
@@ -27,7 +27,9 @@ for (const width of [390, 1440]) {
     const settings = page.getByRole('dialog', { name: '浏览器设置', exact: true })
     await expect(settings.getByRole('switch')).toHaveCount(7)
     for (const toggle of await settings.getByRole('switch').all()) await expect(toggle).not.toBeChecked()
-    await settings.getByRole('switch', { name: '网址收藏', exact: true }).check()
+    const entries = settings.getByRole('switch', { name: '网址收藏', exact: true })
+    await entries.press('Space')
+    await expect(entries).toBeChecked()
     await settings.getByRole('button', { name: '完成', exact: true }).click()
     await selectModule(page, '网址收藏')
     await expect(page.locator('.entry-card')).toBeVisible()
@@ -145,7 +147,7 @@ test('Web 文件目录浏览与流式下载、图片选择不调用本机对话�
   await draft.getByRole('button', { name: '插入媒体', exact: true }).click()
   await (await chooserWait).setFiles({ name: '中文 配图.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQQAAAABJRU5ErkJggg==', 'base64') })
   await expect(draft.locator('img')).toHaveAttribute('src', /\/api\/attachments\//)
-  await draft.getByRole('button', { name: '保存笔记', exact: true }).click()
+  await page.getByRole('button', { name: '保存笔记', exact: true }).click()
   await expect(page.locator('.fs-view img')).toHaveCount(1)
   await selectModule(page, '文件快捷')
   await expect(page.getByRole('button', { name: '添加快捷方式' })).toHaveCount(0)
@@ -288,7 +290,7 @@ for (const width of [320, 390, 768, 1440, 1920]) {
       const layout = await page.locator(selector).first().evaluate(element => {
         const box = element.getBoundingClientRect()
         const main = document.querySelector('.main-area')!
-        const scroll = document.querySelector('.content-inner') ?? document.querySelector('.files-module .scroll-body, .stream')!
+        const scroll = element.closest('.stream, .entries-list-pane, .scroll-body')!
         return { left: box.left, right: box.right, viewport: innerWidth, overflow: scroll.scrollWidth - scroll.clientWidth, mainOverflow: main.scrollWidth - main.clientWidth }
       })
       expect(layout.left).toBeGreaterThanOrEqual(0)
@@ -573,9 +575,14 @@ test('Web 可开启桌面共用模块开关，关闭后入口消失并停止服�
   await tipButton(page, '设置').click()
   const settings = page.getByRole('dialog', { name: '浏览器设置' })
   await settings.getByRole('button', { name: '模块', exact: true }).click()
-  await settings.getByRole('switch', { name: '局域网传输', exact: true }).check()
+  const toggle = settings.getByRole('switch', { name: '局域网传输', exact: true })
+  const label = settings.locator('label.switch').filter({ has: page.getByRole('switch', { name: '局域网传输', exact: true }) })
+  await label.click()
+  await expect(toggle).toBeChecked()
   await expect(page.getByRole('link', { name: '局域网传输', exact: true })).toBeAttached()
-  await settings.getByRole('switch', { name: '局域网传输', exact: true }).uncheck()
+  await expect(toggle).toBeEnabled()
+  await label.click()
+  await expect(toggle).not.toBeChecked()
   await expect(page.getByRole('link', { name: '局域网传输', exact: true })).toHaveCount(0)
   await expect.poll(() => app.invocations).toContain('fileshare_stop')
   expect(app.errors).toEqual([])
