@@ -846,9 +846,25 @@ fn query_locked_agy_usage() -> Result<HudLockedToday, String> {
     })
 }
 
+fn is_gemini_quota(group_name: Option<&str>, bucket: &serde_json::Value) -> bool {
+    [
+        group_name,
+        bucket["id"].as_str(),
+        bucket["name"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|text| text.to_ascii_lowercase().contains("gemini"))
+}
+
 fn agy_quota_reading(quota: &serde_json::Value) -> HudLockedAgyQuota {
-    let mut reading = HudLockedAgyQuota::default();
+    let mut all_windows = HudLockedAgyQuota::default();
+    let mut gemini_windows = HudLockedAgyQuota::default();
+    let mut all_model: Option<f64> = None;
+    let mut gemini_model: Option<f64> = None;
+
     for group in quota["groups"].as_array().into_iter().flatten() {
+        let group_name = group["name"].as_str();
         for bucket in group["buckets"].as_array().into_iter().flatten() {
             let Some(value) = bucket["remaining"]
                 .as_f64()
@@ -856,16 +872,47 @@ fn agy_quota_reading(quota: &serde_json::Value) -> HudLockedAgyQuota {
             else {
                 continue;
             };
-            let slot = match bucket["window"].as_str() {
-                Some("5h") => &mut reading.hourly,
-                Some("weekly") => &mut reading.weekly,
-                None | Some("") => &mut reading.model,
+            let is_gemini = is_gemini_quota(group_name, bucket);
+            match bucket["window"].as_str() {
+                Some("5h") => {
+                    all_windows.hourly = Some(all_windows.hourly.map_or(value, |p| p.min(value)));
+                    if is_gemini {
+                        gemini_windows.hourly =
+                            Some(gemini_windows.hourly.map_or(value, |p| p.min(value)));
+                    }
+                }
+                Some("weekly") => {
+                    all_windows.weekly = Some(all_windows.weekly.map_or(value, |p| p.min(value)));
+                    if is_gemini {
+                        gemini_windows.weekly =
+                            Some(gemini_windows.weekly.map_or(value, |p| p.min(value)));
+                    }
+                }
+                None | Some("") => {
+                    all_model = Some(all_model.map_or(value, |p| p.min(value)));
+                    if is_gemini {
+                        gemini_model = Some(gemini_model.map_or(value, |p| p.min(value)));
+                    }
+                }
                 _ => continue,
-            };
-            *slot = Some(slot.map_or(value, |previous| previous.min(value)));
+            }
         }
     }
-    reading
+
+    let has_gemini_window = gemini_windows.hourly.is_some() || gemini_windows.weekly.is_some();
+    HudLockedAgyQuota {
+        hourly: if has_gemini_window {
+            gemini_windows.hourly
+        } else {
+            all_windows.hourly
+        },
+        weekly: if has_gemini_window {
+            gemini_windows.weekly
+        } else {
+            all_windows.weekly
+        },
+        model: gemini_model.or(all_model),
+    }
 }
 
 type AgyTarget = agy::runtime::Target;
@@ -1079,6 +1126,31 @@ mod tests {
         };
         let json = serde_json::to_value(payload).expect("serialize HUD readings");
         assert_eq!(json["agyQuota"], serde_json::json!({"hourly": 0.25, "weekly": 0.7, "model": 0.4}));
+    }
+
+    #[test]
+    fn locked_agy_quota_prefers_gemini_over_third_party_models() {
+        let quota = serde_json::json!({
+            "groups": [
+                {
+                    "name": "Claude and GPT models",
+                    "buckets": [
+                        {"id": "claude-5h", "window": "5h", "remaining": 0.05},
+                        {"id": "claude-weekly", "window": "weekly", "remaining": 0.0}
+                    ]
+                },
+                {
+                    "name": "Gemini Models",
+                    "buckets": [
+                        {"id": "gemini-5h", "window": "5h", "remaining": 0.85},
+                        {"id": "gemini-weekly", "window": "weekly", "remaining": 0.92}
+                    ]
+                }
+            ]
+        });
+        let reading = agy_quota_reading(&quota);
+        assert_eq!(reading.hourly, Some(0.85));
+        assert_eq!(reading.weekly, Some(0.92));
     }
 
     #[test]

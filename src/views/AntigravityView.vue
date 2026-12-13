@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { agyAction, agyAccountsRevision, agyAccountsViewRequest, agyTarget, agyQuotaSettings, agyQuotaWindows, loadAgyQuotaSettings, type AgyAccount, type AgyHistory, type AgyImportResult, type AgyInventory, type AgyStatus, type AgyView } from '../services/api/antigravity'
+import { agyAction, agyAccountsRevision, agyAccountsViewRequest, agyTarget, agyQuotaRemaining, agyQuotaSettings, agyQuotaWindows, loadAgyQuotaSettings, type AgyAccount, type AgyHistory, type AgyImportResult, type AgyInventory, type AgyStatus, type AgyView } from '../services/api/antigravity'
 import { errText } from '../services/api/backup'
 import { useToastStore } from '../stores/toast'
 import { usePageHeadStore } from '../stores/pageHead'
@@ -109,8 +109,7 @@ const switchTitle = computed(() => switchWsl.value ? '在 WSL 中使用' : '切�
 const saved = computed(() => accounts.value.filter(row => !row.deleted))
 const recycled = computed(() => accounts.value.filter(row => row.deleted))
 const current = computed(() => saved.value.find(row => row.email === status.value?.email))
-const remaining = (row: AgyAccount) => row.quota?.groups.flatMap(group => group.buckets)
-  .reduce<number | null>((lowest, bucket) => lowest === null ? bucket.remaining : Math.min(lowest, bucket.remaining), null) ?? null
+const remaining = (row: AgyAccount) => agyQuotaRemaining(row)
 function isLow(row: AgyAccount) {
   const value = remaining(row)
   return value !== null && value * 100 <= agyQuotaSettings.threshold

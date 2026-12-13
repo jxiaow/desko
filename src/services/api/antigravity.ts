@@ -48,19 +48,44 @@ export async function agyAction<T>(action: string, params: Record<string, unknow
   return result
 }
 
-export function agyQuotaWindows(row?: AgyAccount) {
-  const minimums = new Map<string, AgyQuotaBucket>()
+function isGeminiQuota(groupName?: string | null, bucket?: Pick<AgyQuotaBucket, 'id' | 'name'>) {
+  return [groupName, bucket?.id, bucket?.name].some(text => text?.toLowerCase().includes('gemini'))
+}
+
+function preferredAgyQuotaBuckets(row?: AgyAccount, predicate?: (bucket: AgyQuotaBucket) => boolean) {
+  const all: AgyQuotaBucket[] = []
+  const gemini: AgyQuotaBucket[] = []
   for (const group of row?.quota?.groups ?? []) {
     for (const bucket of group.buckets) {
-      if (bucket.window !== '5h' && bucket.window !== 'weekly') continue
-      const existing = minimums.get(bucket.window)
-      if (!existing || bucket.remaining < existing.remaining) minimums.set(bucket.window, bucket)
+      if (predicate && !predicate(bucket)) continue
+      all.push(bucket)
+      if (isGeminiQuota(group.name, bucket)) gemini.push(bucket)
     }
+  }
+  return gemini.length ? gemini : all
+}
+
+export function agyQuotaWindows(row?: AgyAccount) {
+  const minimums = new Map<string, AgyQuotaBucket>()
+  for (const bucket of preferredAgyQuotaBuckets(row, bucket => bucket.window === '5h' || bucket.window === 'weekly')) {
+    const window = bucket.window!
+    const existing = minimums.get(window)
+    if (!existing || bucket.remaining < existing.remaining) minimums.set(window, bucket)
   }
   return ['5h', 'weekly'].flatMap(window => {
     const bucket = minimums.get(window)
     return bucket ? [{ ...bucket, id: window }] : []
   })
+}
+
+export function agyQuotaRemaining(row?: AgyAccount) {
+  return preferredAgyQuotaBuckets(row)
+    .reduce<number | null>((lowest, bucket) => lowest === null ? bucket.remaining : Math.min(lowest, bucket.remaining), null)
+}
+
+export function agyQuotaModelRemaining(row?: AgyAccount) {
+  return preferredAgyQuotaBuckets(row, bucket => !bucket.window)
+    .reduce<number | null>((lowest, bucket) => lowest === null ? bucket.remaining : Math.min(lowest, bucket.remaining), null)
 }
 
 const QUOTA_SETTINGS = 'antigravity_quota_settings'

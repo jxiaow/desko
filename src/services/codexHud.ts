@@ -2,7 +2,7 @@ import { computed, ref, shallowRef, watch, type WatchStopHandle } from 'vue'
 import { emitTo, type UnlistenFn } from '@tauri-apps/api/event'
 import { errText } from './api/backup'
 import { settingsApi } from './api/settings'
-import { agyAction, agyAccountsRevision, agyQuotaSettings, agyQuotaWindows, agyTarget, loadAgyQuotaSettings, type AgyAccount, type AgyInventory, type AgyStatus, type AgyTodayUsage } from './api/antigravity'
+import { agyAction, agyAccountsRevision, agyQuotaModelRemaining, agyQuotaSettings, agyQuotaWindows, agyTarget, loadAgyQuotaSettings, type AgyAccount, type AgyInventory, type AgyStatus, type AgyTodayUsage } from './api/antigravity'
 import { listen } from './events'
 import { requestOpenSettingsTab } from './fileshareSettings'
 import { invoke } from './transport'
@@ -209,9 +209,7 @@ function buildAgyHudState(): CodexHudState {
     label: bucket.id === '5h' ? '5h' : 'w',
     percentage: Math.round(bucket.remaining * 100),
   })).sort((a, b) => a.percentage - b.percentage)
-  const model = account?.quota?.groups.flatMap(group => group.buckets)
-    .filter(bucket => !bucket.window)
-    .reduce<number | null>((min, bucket) => min === null ? bucket.remaining : Math.min(min, bucket.remaining), null)
+  const model = agyQuotaModelRemaining(account)
   if (!windows.length && model != null) windows.push({ label: '模型', percentage: Math.round(model * 100) })
   return {
     source: 'antigravity', skin: hudSkin.value, theme: hudTheme(),
