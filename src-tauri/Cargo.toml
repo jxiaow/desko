@@ -1,5 +1,5 @@
 [workspace]
-members = ["fileshare-core", "codex-core", "netguard-core"]
+members = ["disk-core", "fileshare-core", "codex-core", "netguard-core"]
 exclude = ["vendor/tiny_http"]
 
 [package]
@@ -13,6 +13,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+disk-core = { path = "disk-core" }
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-shell = "2"
 tauri-plugin-single-instance = "2"

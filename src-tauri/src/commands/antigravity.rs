@@ -361,7 +361,7 @@ pub async fn antigravity_action(
         Request::List { background } => {
             let targets = worker(move || Ok(runtime::account_targets(background))).await?;
             alive(&state, epoch)?;
-            return Ok(json!({"accounts": agy::public(&accounts(&state)?), "targets": targets}));
+            return Ok(json!({"accounts": agy::public(&accounts(&state)?), "targets": targets, "cleanupPending": runtime::cleanup_pending()}));
         }
         Request::Status { target, background } => {
             let _guard = STATUS_SWITCH.lock().await;

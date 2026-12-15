@@ -377,70 +377,31 @@ fn quota_root(profile: &Path) -> PathBuf {
         .unwrap_or_else(|| profile.join("agy-quota"))
 }
 
+#[path = "cleanup.rs"]
+mod cleanup;
+
+pub(crate) fn cleanup_pending() -> bool {
+    cleanup::unresolved()
+}
+
 fn clean_quota_children(root: &Path, prefix: &str) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(root) {
-        Ok(metadata) if !metadata.is_dir() => return Ok(()),
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    }
-    let entries = match std::fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let mut cleanup_error = None;
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        let valid = name.to_str().and_then(|name| name.strip_prefix(prefix))
-            .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok());
-        if valid && entry.file_type()?.is_dir() {
-            if let Err(error) = std::fs::remove_dir_all(entry.path()) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    cleanup_error.get_or_insert(error);
-                }
-            }
-        }
-    }
-    cleanup_error.map_or(Ok(()), Err)
+    cleanup::children(root, prefix, true)
 }
 
 pub(crate) fn clean_quota_homes(profile: &Path) -> Result<(), String> {
-    clean_quota_children(profile, ".agy-")
-        .and_then(|_| clean_quota_children(&quota_root(profile), ""))
-        .map_err(|error| format!("无法清理 AGY 临时凭据：{error}"))
+    let legacy = clean_quota_children(profile, ".agy-");
+    let local = clean_quota_children(&quota_root(profile), "");
+    legacy.and(local).map_err(|error| format!("无法清理 AGY 临时凭据：{error}"))
 }
 
 pub(crate) fn clean_startup_quota_homes(profiles: &Path) {
-    // Include profiles that are no longer active or have already been removed.
-    for (base, prefix) in [(Some(profiles.to_path_buf()), ".agy-"), (quota_base(), "")] {
-        let Some(base) = base else { continue };
-        for entry in std::fs::read_dir(base).into_iter().flatten().flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let result = if prefix.is_empty() {
-                clean_quota_children(&entry.path(), "")
-            } else {
-                clean_quota_children(&entry.path(), prefix)
-                    .and_then(|_| clean_quota_children(&entry.path().join("agy-quota"), ""))
-            };
-            if let Err(error) = result {
-                eprintln!("无法清理 AGY 临时凭据：{error}");
-            }
-        }
-    }
+    cleanup::startup(profiles, quota_base());
 }
 
 struct QuotaHome(PathBuf);
 impl Drop for QuotaHome {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("无法清理 AGY 临时凭据：{error}");
-            }
-        }
+        cleanup::dispose(std::mem::take(&mut self.0));
     }
 }
 

@@ -144,6 +144,8 @@ fn clear_keys_for_epoch(state: &AppState, expected: Option<u64>) -> Result<bool,
 }
 
 fn clear_secondary_keys(state: &AppState) {
+    #[cfg(windows)]
+    super::disk::invalidate();
     if let Ok(mut backup_key) = state.backup_key.lock() {
         *backup_key = None;
     }

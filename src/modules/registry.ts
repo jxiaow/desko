@@ -1,3 +1,4 @@
+import { refreshDiskMonitor, stopDiskMonitor } from '../services/diskMonitor'
 import type { Component } from 'vue'
 import type { IconName } from '../utils/icons'
 import { useEntriesStore } from '../stores/entries'
@@ -23,6 +24,7 @@ export type ModuleId =
   | 'bypass'
   | 'codex'
   | 'antigravity'
+  | 'disk'
 
 /** 设置弹窗左导航的页签 id：固定页签 + 带配置页签的模块 id */
 export const FIXED_TAB_LABELS = {
@@ -203,6 +205,18 @@ export const MODULES: ModuleDef[] = [
       load: () => loadAgyQuotaSettings().catch(() => {}),
     },
   },
+  ...(!isWebRuntime() && /Windows/i.test(globalThis.navigator?.userAgent ?? '') ? [{
+    id: 'disk',
+    settingKey: 'disk_enabled',
+    boot: async () => { void refreshDiskMonitor() },
+    onLock: stopDiskMonitor,
+    onDisable: async () => stopDiskMonitor(),
+    title: '磁盘空间',
+    desc: '分析 Windows 磁盘增长，预览开发缓存与临时文件',
+    brief: '磁盘分析与缓存清理',
+    icon: 'disk',
+    view: async () => (await import('../views/DiskView.vue')).default,
+  } satisfies ModuleDef] : []),
 ]
 
 const BY_ID = new Map(MODULES.map((m) => [m.id, m]))

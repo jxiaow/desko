@@ -32,6 +32,7 @@ type Method = 'local' | 'json'
 type QuotaRefreshSource = 'all' | 'selected' | 'account'
 
 const accounts = ref<AgyAccount[]>([])
+const cleanupPending = ref(false)
 const distros = ref<string[]>([])
 const localTarget = ref('')
 const statuses = ref<Record<string, AgyStatus>>({})
@@ -175,6 +176,7 @@ watch([agyAccountsRevision, pageActive, view, checking, loaded], async ([revisio
   try {
     const inventory = await agyAction<AgyInventory>('list')
     if (current && revision === agyAccountsRevision.value && !checking.value) {
+      cleanupPending.value = !!inventory.cleanupPending
       accounts.value = inventory.accounts
       inventoryRevision = revision
     }
@@ -214,6 +216,7 @@ async function load() {
   await run('正在检查账号…', async () => {
     const revision = agyAccountsRevision.value
     const inventory = await agyAction<AgyInventory>('list')
+    cleanupPending.value = !!inventory.cleanupPending
     accounts.value = inventory.accounts
     inventoryRevision = revision
     distros.value = inventory.targets.distros
@@ -574,6 +577,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
     </div>
     <template v-else>
       <p v-if="checking && !modal && !quotaRefresh" class="switch-line" role="status"><AppIcon name="refresh" :size="12" />{{ checking }}</p>
+      <p v-if="cleanupPending" class="agy-error" role="status">AGY 临时凭据清理尚未完成。请稍后刷新，若提示仍在，请关闭 AGY 后重启 Desko 重试。</p>
       <p v-if="error && !modal && (saved.length || trash)" class="agy-error" role="alert">{{ error }}</p>
 
       <div v-if="trash" class="thr-view">

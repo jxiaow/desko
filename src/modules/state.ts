@@ -52,7 +52,8 @@ export const enabledModules = computed(() => MODULES.filter((m) => isModuleEnabl
 /** 桌面与浏览器共用分组，启停模块后同时更新各处导航。 */
 export const moduleGroups = computed(() => [
   { label: '日常工具', modules: enabledModules.value.filter(m => ['notes', 'entries', 'files', 'mfa'].includes(m.id)) },
-  { label: '开发与连接', modules: enabledModules.value.filter(m => !['notes', 'entries', 'files', 'mfa'].includes(m.id)) },
+  { label: '开发与连接', modules: enabledModules.value.filter(m => !['notes', 'entries', 'files', 'mfa', 'disk'].includes(m.id)) },
+  { label: '系统工具', modules: enabledModules.value.filter(m => m.id === 'disk') },
 ].filter(group => group.modules.length))
 export const webModuleGroups = moduleGroups
 

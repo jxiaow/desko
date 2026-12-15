@@ -649,7 +649,7 @@ export interface E2EBridge {
 
 const DEFAULT_MASTER_PASSWORD = 'e2e-master-123'
 // 与 src-tauri/src/commands/settings.rs 的 ALLOWED_KEYS 保持一致
-const SETTINGS_ALLOWED_KEYS = ['auto_lock_timeout', 'idle_lock_passwordless', 'lock_on_close', 'lock_on_system_lock', 'theme', 'accent', 'background_atmosphere', 'window_material', 'note_paste_cleanup', 'sidebar_collapsed', 'workspace_directory_open', 'workspace_directory_pinned', 'auto_backup_interval', 'auto_backup_realtime', 'keep_remote', 'terminal', 'notes_enabled', 'entries_enabled', 'files_enabled', 'mfa_enabled', 'fileshare_enabled', 'tunnel_enabled', 'codex_enabled', 'antigravity_enabled', 'antigravity_quota_settings', 'bypass_enabled', 'codex_quota_auto_refresh_minutes', 'codex_quota_alert_threshold', 'codex_hud_enabled', 'codex_hud_skin', 'codex_hud_ambient', 'codex_hud_pinned', 'hud_source']
+const SETTINGS_ALLOWED_KEYS = ['auto_lock_timeout', 'idle_lock_passwordless', 'lock_on_close', 'lock_on_system_lock', 'theme', 'accent', 'background_atmosphere', 'window_material', 'note_paste_cleanup', 'sidebar_collapsed', 'workspace_directory_open', 'workspace_directory_pinned', 'auto_backup_interval', 'auto_backup_realtime', 'keep_remote', 'terminal', 'notes_enabled', 'entries_enabled', 'files_enabled', 'mfa_enabled', 'fileshare_enabled', 'tunnel_enabled', 'codex_enabled', 'disk_enabled', 'antigravity_enabled', 'antigravity_quota_settings', 'bypass_enabled', 'codex_quota_auto_refresh_minutes', 'codex_quota_alert_threshold', 'codex_hud_enabled', 'codex_hud_skin', 'codex_hud_ambient', 'codex_hud_pinned', 'hud_source']
 
 /** 与 Rust 端 backup::LOCAL_FLOOR 对齐：传上云的包本地只留这么几份兜底 */
 const LOCAL_FLOOR = 3
@@ -2494,6 +2494,10 @@ class MockBackend {
     },
 
     // ===== settings.rs =====
+    disk_action: ({ request }) => {
+      if (request.action === 'monitor') return { limits: {}, low: [] }
+      throw new Error('Missing disk fixture')
+    },
     get_setting: ({ key }) => this.state.settings[key] ?? '',
 
     set_setting: ({ key, value }) => {

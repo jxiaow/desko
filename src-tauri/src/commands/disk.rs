@@ -1,0 +1,415 @@
+//! Native main window only. No command accepts a deletion path from the UI.
+use serde::Deserialize;
+use serde_json::Value;
+use tauri::WebviewWindow;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum Request {
+    Drives,
+    Branch { token: String, id: usize },
+    Rules,
+    SaveRules { rules: Vec<disk_core::rules::Rule> },
+    History { drive: String },
+    Scan { drive: String },
+    Cancel,
+    Progress,
+    Clean { token: String, indices: Vec<usize> },
+    Wsl { distro: Option<String> },
+    Distros,
+    Compact { token: String, distro: String },
+    Monitor { setting: Option<(String, u32)> },
+}
+
+#[tauri::command]
+pub async fn disk_action(window: WebviewWindow, request: Request) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("仅限主窗口".into());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = request;
+        Err("仅支持 Windows 桌面版".into())
+    }
+    #[cfg(windows)]
+    tauri::async_runtime::spawn_blocking(move || native::run(window, request))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(windows)]
+pub(super) use native::invalidate;
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use crate::AppState;
+    use disk_core::{
+        rules::{self, Rule},
+        tree::Tree,
+        windows, Candidate, Snapshot,
+    };
+    use rusqlite::Connection;
+    use serde_json::json;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            Mutex,
+        },
+        time::{Duration, Instant},
+    };
+    use tauri::Manager;
+    use tauri_plugin_notification::NotificationExt;
+    use windows::wsl::{distributions, Image};
+
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+    fn monitor(
+        window: &WebviewWindow,
+        setting: Option<(String, u32)>,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        let mut warned = WARNED.lock().map_err(|_| "无法读取提醒状态")?;
+        let db = Connection::open(crate::paths::profile_root().join("disk-history.sqlite"))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS alerts(drive TEXT PRIMARY KEY, gib INTEGER NOT NULL)",
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some((drive, gib)) = setting {
+            if gib > 65536 || !windows::drives().contains_key(&drive) {
+                return Err("无效磁盘或提醒阈值".into());
+            }
+            if gib == 0 {
+                db.execute("DELETE FROM alerts WHERE drive=?", [&drive])
+            } else {
+                db.execute("INSERT OR REPLACE INTO alerts VALUES(?,?)", (&drive, gib))
+            }
+            .map_err(|e| e.to_string())?;
+            warned.remove(&drive);
+        }
+        let mut stmt = db
+            .prepare("SELECT drive,gib FROM alerts")
+            .map_err(|e| e.to_string())?;
+        let limits = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<BTreeMap<_, _>, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut low = Vec::new();
+        let mut error = None;
+        if !limits.is_empty() {
+            let drives = windows::drives();
+            for (drive, &limit) in &limits {
+                let Some(&(_, free)) = drives.get(drive) else {
+                    continue;
+                };
+                if free >= u64::from(limit) << 30 {
+                    warned.remove(drive);
+                    continue;
+                }
+                low.push(drive);
+                if !warned.contains(drive) {
+                    check()?;
+                    match window
+                        .notification()
+                        .builder()
+                        .title("Desko 磁盘空间不足")
+                        .body(format!(
+                            "{drive} 剩余 {:.1} GiB，低于 {limit} GiB",
+                            free as f64 / 1073741824.0
+                        ))
+                        .show()
+                    {
+                        Ok(()) => {
+                            warned.insert(drive.clone());
+                        }
+                        Err(e) => error = Some(e.to_string()),
+                    }
+                }
+            }
+        }
+        Ok(json!({"limits":limits,"low":low,"error":error}))
+    }
+
+    struct Preview {
+        generation: u64,
+        token: String,
+        epoch: u64,
+        items: Vec<Candidate>,
+        tree: Tree,
+        images: BTreeMap<String, Image>,
+    }
+    static PREVIEW: Mutex<Option<Preview>> = Mutex::new(None);
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) fn invalidate() {
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut slot) = PREVIEW.try_lock() {
+            *slot = None;
+        }
+    }
+
+    fn cleanup_rules(update: Option<Vec<Rule>>) -> Result<Vec<Rule>, String> {
+        let db = Connection::open(crate::paths::profile_root().join("disk-history.sqlite"))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS cleanup_rules(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)").map_err(|e|e.to_string())?;
+        if let Some(rules) = update {
+            rules::validate(&rules)?;
+            let drives = windows::drives();
+            for r in rules.iter().filter(|r| r.enabled) {
+                let fixed = drives.keys().any(|root| {
+                    r.folder
+                        .to_string_lossy()
+                        .get(..3)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(root))
+                });
+                if !fixed || !r.folder.is_dir() {
+                    return Err(format!("{} 需要现有的本地固定磁盘目录", r.name));
+                }
+                let canonical = std::fs::canonicalize(&r.folder).map_err(|e| e.to_string())?;
+                let expected = format!(r"\\?\{}", r.folder.display());
+                if !canonical
+                    .as_os_str()
+                    .eq_ignore_ascii_case(std::ffi::OsStr::new(&expected))
+                {
+                    return Err(format!(
+                        "{} 请选择目录的真实路径，不支持链接或重定向",
+                        r.name
+                    ));
+                }
+            }
+            let data = serde_json::to_string(&rules).map_err(|e| e.to_string())?;
+            db.execute("INSERT OR REPLACE INTO cleanup_rules VALUES(1,?)", [data])
+                .map_err(|e| e.to_string())?;
+            return Ok(rules);
+        }
+        use rusqlite::OptionalExtension;
+        let data: Option<String> = db
+            .query_row("SELECT data FROM cleanup_rules WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        serde_json::from_str(data.as_deref().unwrap_or("[]")).map_err(|e| e.to_string())
+    }
+
+    fn history(drive: &str, save: Option<&Snapshot>) -> Result<Vec<Snapshot>, String> {
+        let db = Connection::open(crate::paths::profile_root().join("disk-history.sqlite"))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY, drive TEXT, data TEXT)",
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(s) = save {
+            let payload = serde_json::to_string(s).map_err(|e| e.to_string())?;
+            db.execute(
+                "INSERT INTO snapshots(drive,data) VALUES(?,?)",
+                (drive, payload),
+            )
+            .map_err(|e| e.to_string())?;
+            db.execute("DELETE FROM snapshots WHERE drive=?1 AND id NOT IN (SELECT id FROM snapshots WHERE drive=?1 ORDER BY id DESC LIMIT 90)",[drive]).map_err(|e|e.to_string())?;
+        }
+        let mut q = db
+            .prepare("SELECT data FROM snapshots WHERE drive=? ORDER BY id DESC LIMIT 90")
+            .map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map([drive], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.map(|r| {
+            serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        })
+        .collect()
+    }
+
+    // Explicit user action only: querying df can start the default distribution.
+    fn wsl(distro: Option<String>) -> Result<Value, String> {
+        let exe =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到 Windows 目录")?)
+                .join("System32/wsl.exe");
+        let mut cmd = Command::new(exe);
+        if let Some(name) = distro {
+            if !distributions().contains_key(&name) {
+                return Err("找不到所选 WSL 2 发行版".into());
+            }
+            cmd.args(["--distribution", &name]);
+        }
+        let mut child = cmd
+            .args(["--exec", "/bin/df", "-Pk", "/"])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let start = Instant::now();
+        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if start.elapsed() > Duration::from_secs(15) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("WSL 查询超时".into());
+            }
+            std::thread::sleep(Duration::from_millis(100))
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("无法读取发行版，请检查 WSL 和 df".into());
+        }
+        let (total, used, free) = disk_core::parse_df(&output.stdout).ok_or("WSL 输出格式异常")?;
+        Ok(json!({"total":total,"used":used,"free":free}))
+    }
+
+    pub fn run(window: WebviewWindow, request: Request) -> Result<Value, String> {
+        let state = window.state::<AppState>();
+        let epoch = state.lock_epoch.load(Ordering::Acquire);
+        let generation = GENERATION.load(Ordering::Acquire);
+        let check = || -> Result<(), String> {
+            let key = state.master_key.lock().map_err(|_| "应用已锁定")?;
+            if key.is_none() || state.lock_epoch.load(Ordering::Acquire) != epoch {
+                return Err("应用已锁定".into());
+            }
+            if generation != GENERATION.load(Ordering::Acquire) {
+                return Err("扫描已取消".into());
+            }
+            if state
+                .db
+                .lock()
+                .map_err(|_| "读取设置失败")?
+                .get_meta("disk_enabled")
+                .ok()
+                .flatten()
+                .as_deref()
+                != Some("true")
+            {
+                return Err("磁盘空间模块已关闭".into());
+            }
+            Ok(())
+        };
+        check()?;
+        let response = match request {
+            Request::Rules => json!(cleanup_rules(None)?),
+            Request::SaveRules { rules } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let saved = cleanup_rules(Some(rules))?;
+                *slot = None;
+                json!(saved)
+            }
+            Request::Branch { token, id } => {
+                let slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let preview = slot
+                    .as_ref()
+                    .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
+                    .ok_or("目录索引已失效，请重新扫描")?;
+                json!(preview.tree.branch(id).ok_or("找不到目录")?)
+            }
+            Request::Progress => json!(COUNT.load(Ordering::Relaxed)),
+            Request::Cancel => {
+                GENERATION.fetch_add(1, Ordering::AcqRel);
+                return Ok(Value::Null);
+            }
+            Request::Drives => json!(windows::drives()),
+            Request::History { drive } => json!(history(&drive, None)?),
+            Request::Wsl { distro } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                // Running df may start WSL. Invalidate all offline checks first.
+                if let Some(preview) = slot.as_mut() {
+                    preview.images.clear()
+                }
+                wsl(distro)?
+            }
+            Request::Distros => json!(distributions()),
+            Request::Monitor { setting } => monitor(&window, setting, check)?,
+            Request::Compact { token, distro } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let image = slot
+                    .as_mut()
+                    .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
+                    .and_then(|p| p.images.remove(&distro))
+                    .ok_or("压缩预览失效，请重新扫描")?;
+                let (before, after) = image.compact(&distro, check)?;
+                json!({"before":before,"after":after})
+            }
+            Request::Scan { drive } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                *slot = None;
+                COUNT.store(0, Ordering::Relaxed);
+                if !windows::drives().contains_key(&drive) {
+                    return Err("请选择本地固定磁盘".into());
+                }
+                let rules = cleanup_rules(None)?;
+                let (mut snap, items, tree) = disk_core::scan(
+                    std::path::Path::new(&drive),
+                    &std::env::temp_dir(),
+                    &rules,
+                    |n| {
+                        COUNT.store(n, Ordering::Relaxed);
+                        check()
+                    },
+                )?;
+                (snap.total, snap.free) = *windows::drives().get(&drive).ok_or("磁盘不可用")?;
+                snap.at = chrono::Utc::now().timestamp_millis() as u64;
+                let token = uuid::Uuid::new_v4().to_string();
+                let mut images = BTreeMap::new();
+                let mut matched = BTreeMap::new();
+                for (name, path) in distributions() {
+                    if let Some(found) = snap
+                        .wsl
+                        .keys()
+                        .find(|p| p.eq_ignore_ascii_case(&path.to_string_lossy()))
+                    {
+                        if let Some(image) = Image::preview(&path) {
+                            matched.insert(name.clone(), found);
+                            images.insert(name, image);
+                        }
+                    }
+                }
+                check()?;
+                let result = json!({"history":history(&drive,Some(&snap))?,"items":items,"token":token,"images":matched,"root":tree.branch(0),"large":tree.large});
+                *slot = Some(Preview {
+                    generation,
+                    token,
+                    epoch,
+                    items,
+                    tree,
+                    images,
+                });
+                result
+            }
+            Request::Clean { token, mut indices } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let preview = slot
+                    .as_ref()
+                    .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
+                    .ok_or("预览已失效，请重新扫描")?;
+                indices.sort_unstable();
+                indices.dedup();
+                if indices.is_empty() || indices.iter().any(|&i| i >= preview.items.len()) {
+                    return Err("所选文件无效".into());
+                }
+                let mut removed = 0;
+                let mut bytes = 0u64;
+                let selected = indices.len();
+                for i in indices {
+                    if check().is_err() {
+                        break;
+                    }
+                    let item = &preview.items[i];
+                    if windows::remove(item).is_some() {
+                        removed += 1;
+                        bytes += item.bytes
+                    }
+                }
+                *slot = None;
+                json!({"removed":removed,"bytes":bytes,"skipped":selected-removed})
+            }
+        };
+        check()?;
+        Ok(response)
+    }
+}

@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(dev), windows_subsystem = "windows")]
 
 mod commands;
 mod command_state;
@@ -302,6 +302,7 @@ fn main() {
             let base_invoke: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
                 tauri::generate_handler![
             quit_app,
+            commands::disk::disk_action,
             commands::window_material::set_window_material,
             web_access::web_access_status,
             web_access::web_access_start,

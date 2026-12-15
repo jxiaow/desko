@@ -19,4 +19,5 @@ pub mod note_export;
 pub mod hud;
 pub mod codex_bridge;
 pub mod antigravity;
+pub mod disk;
 pub mod window_material;

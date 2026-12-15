@@ -3,8 +3,10 @@ use crate::AppState;
 use tauri::{AppHandle, Emitter, State};
 
 pub(crate) fn notify_module_change(app: &AppHandle, key: &str, value: &str) {
+    #[cfg(windows)]
+    if key == "disk_enabled" && value != "true" { super::disk::invalidate(); }
     if key == "codex_enabled" && value != "true" { crate::services::codex_bridge::stop(app); }
-    if let Some(id) = key.strip_suffix("_enabled").filter(|id| matches!(*id, "notes" | "entries" | "files" | "mfa" | "codex" | "fileshare" | "tunnel" | "bypass" | "antigravity")) {
+    if let Some(id) = key.strip_suffix("_enabled").filter(|id| matches!(*id, "notes" | "entries" | "files" | "mfa" | "codex" | "fileshare" | "tunnel" | "bypass" | "antigravity" | "disk")) {
         let _ = app.emit("desko:module-changed", serde_json::json!({"id":id,"enabled":value == "true"}));
     }
 }
@@ -60,7 +62,7 @@ pub fn set_setting(state: State<AppState>, app: AppHandle, key: String, value: S
         }).map_err(AppError::Setting)?;
         return Ok(());
     }
-    const ALLOWED_KEYS: &[&str] = &["auto_lock_timeout", "idle_lock_passwordless", "lock_on_close", "lock_on_system_lock", "theme", "accent", "background_atmosphere", "window_material", "note_paste_cleanup", "sidebar_collapsed", "workspace_directory_open", "workspace_directory_pinned", "auto_backup_interval", "auto_backup_realtime", "keep_remote", "terminal", "notes_enabled", "entries_enabled", "files_enabled", "mfa_enabled", "fileshare_enabled", "tunnel_enabled", "codex_enabled", "antigravity_enabled", "antigravity_quota_settings", "bypass_enabled", "codex_quota_auto_refresh_minutes", "codex_quota_alert_threshold", "codex_hud_enabled", "codex_hud_skin", "codex_hud_ambient", "codex_hud_pinned", "hud_source"];
+    const ALLOWED_KEYS: &[&str] = &["auto_lock_timeout", "idle_lock_passwordless", "lock_on_close", "lock_on_system_lock", "theme", "accent", "background_atmosphere", "window_material", "note_paste_cleanup", "sidebar_collapsed", "workspace_directory_open", "workspace_directory_pinned", "auto_backup_interval", "auto_backup_realtime", "keep_remote", "terminal", "notes_enabled", "entries_enabled", "files_enabled", "mfa_enabled", "fileshare_enabled", "tunnel_enabled", "codex_enabled", "disk_enabled", "antigravity_enabled", "antigravity_quota_settings", "bypass_enabled", "codex_quota_auto_refresh_minutes", "codex_quota_alert_threshold", "codex_hud_enabled", "codex_hud_skin", "codex_hud_ambient", "codex_hud_pinned", "hud_source"];
     if !ALLOWED_KEYS.contains(&key.as_str()) {
         return Err(AppError::Database(format!("setting key not allowed: {}", key)));
     }
