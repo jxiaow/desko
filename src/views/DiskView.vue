@@ -6,6 +6,7 @@ import { diskAlerts, refreshDiskMonitor } from '../services/diskMonitor'
 import { computed, watch, onBeforeUnmount, onMounted, ref, shallowRef, watchEffect } from 'vue'
 import { useWorkspaceLayout, workspaceToolbarTarget } from '../components/layout/workspaceLayout'
 import DiskAnalysis from '../components/disk/DiskAnalysis.vue'
+import CleanupTree from '../components/disk/CleanupTree.vue'
 import CleanupRules from '../components/disk/CleanupRules.vue'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import { usePageActive } from '../composables/usePageActive'
@@ -81,7 +82,7 @@ const items = computed(() => preview.value?.items ?? [])
 const cleanable = computed(() => items.value.reduce((n, item) => n + item.bytes, 0))
 const totalSelected = computed(() => selected.value.reduce((n, i) => n + items.value[i].bytes, 0))
 const hiddenSelected = computed(() => {
-  const shown = new Set(visible.value.map(item => item.index))
+  const shown = new Set(filtered.value.map(item => item.index))
   return selected.value.filter(index => !shown.has(index)).length
 })
 const capacity = computed(() => drives.value[drive.value])
@@ -141,7 +142,6 @@ function review(kind = '', folder = '') {
   scope.value = folder
   search.value = ''
   onlySelected.value = false
-  page.value = 0
   tab.value = '智能清理'
 }
 function compare() {
@@ -151,8 +151,6 @@ function compare() {
 watch(tab, name => {
   if (name !== '空间分析') initialFolder.value = initialFile.value = ''
 })
-const page = ref(0)
-const pageSize = 50
 const search = ref('')
 const onlySelected = ref(false)
 const ordered = computed(() => items.value.map((item, index) => ({ ...item, index }))
@@ -165,21 +163,15 @@ const filtered = computed(() => {
       (!checked || checked.has(item.index)) &&
       (item.path.toLowerCase().includes(needle) || item.kind.toLowerCase().includes(needle)))
 })
-watch([search, onlySelected, group, scope], () => { page.value = 0 })
-watch(filtered, list => { page.value = Math.max(0, Math.min(page.value, Math.ceil(list.length / pageSize) - 1)) })
-const visible = computed(() => filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
-const quick = computed(() => deficit.value && deficit.value <= totalSelected.value ? [] :
-  suggestedIndices(visible.value, selected.value, deficit.value - totalSelected.value))
+const recommended = computed(() => suggestedIndices(filtered.value,selected.value,0))
+const quick = computed(() => deficit.value <= totalSelected.value ? [] :
+  suggestedIndices(filtered.value, selected.value, deficit.value - totalSelected.value))
+const selectedGroups = computed(() => groupsFor(selected.value.map(i => items.value[i])))
 watch(selected, list => { if (!list.length) onlySelected.value = false }, { deep:true })
 const selectedRisk = computed(() => selectionImpact(selected.value.map(i => items.value[i])))
-const dependencyPage = computed(() => {
-  if (group.value !== 'Rust 依赖中间文件' && !scope.value) return []
-  const checked = new Set(selected.value)
-  return visible.value.filter(r => r.kind === 'Rust 依赖中间文件' && !checked.has(r.index)).map(r => r.index)
-})
 const dialog = computed(() => ({
   show: confirming.value && active.value, title: '永久删除所选文件？', actionLabel: '永久删除',
-  message: '共 ' + selected.value.length + ' 个文件，合计 ' + size(totalSelected.value) + (hiddenSelected.value ? '，含当前列表未显示的 ' + hiddenSelected.value + ' 项' : '') + '。不会进入回收站。' + selectedRisk.value
+  message: '已选 ' + selectedGroups.value.length + ' 个类别，共 ' + selected.value.length + ' 个文件，合计 ' + size(totalSelected.value) + (hiddenSelected.value ? '，含当前筛选未显示的 ' + hiddenSelected.value + ' 项' : '') + '。不会进入回收站。' + selectedRisk.value
 }))
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -197,7 +189,6 @@ function reset() {
   offline.value = undefined
   category.value = group.value = scope.value = initialFolder.value = initialFile.value = ''
   baseline.value = 1
-  page.value = 0
   search.value = ''
   onlySelected.value = false
   compactName.value = ''
@@ -405,52 +396,46 @@ function queryWsl() {
         <p v-else>此时间段至少需要两次扫描才能比较空间变化。快照仅保存在本机。</p>
       </section>
     </template>
-    <section v-else-if="tab === '智能清理'">
-      <details :open="!!ruleFolder">
+    <section v-else-if="tab === '智能清理'" class="cleanup" :class="{ populated:items.length }">
+      <details :open="!!ruleFolder" class="rules-toggle">
         <summary>自定义清理规则</summary>
         <CleanupRules :initial-folder="ruleFolder" :busy="!!busy" @saved="rulesSaved" @saving="busy = $event ? '保存规则' : ''"/>
       </details>
-      <div class="heading"><h3>清理预览 · {{ items.length }} 项</h3>
+      <div class="heading cleanup-title"><h3>清理预览 · {{ items.length }} 项</h3>
         <button v-if="!preview" class="btn-primary" :disabled="!!busy || !drive" @click="scan">扫描并生成预览</button>
       </div>
-      <div v-if="items.length" class="groups">
-        <button :aria-pressed="!group && !scope" @click="review()">全部文件 <strong>{{ size(cleanable) }}</strong></button>
-        <button v-for="g in groups" :key="g.kind" :aria-pressed="group === g.kind" @click="review(g.kind)">
-          {{ g.kind }} · {{ g.count }} 项<strong>{{ size(g.bytes) }}</strong>
-        </button>
-      </div>
-      <p v-if="scope">当前目录 · {{ scope }} <button class="btn-secondary" @click="review()">取消限定</button></p>
-      <p v-if="items.length" class="hint">{{ group ? explain(group) : '临时文件、浏览器缓存和增量索引至少保留 7 天。Rust 依赖中间文件保留 24 小时，崩溃转储保留 30 天。后两类和自定义项不参与快捷选择。' }}</p>
-      <p v-if="items.length >= 5000" class="warning">最多列出体积最大的 5,000 项，清理后可重新扫描。</p>
-      <div v-if="items.length" class="guide">
-        <div><h3>已选 {{ selected.length }} 项 · {{ size(totalSelected) }}</h3>
-          <template v-if="capacity">预计剩余 {{ size(Math.min(capacity[0],capacity[1] + totalSelected)) }}</template>
-          <template v-if="deficit"> · {{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</template>
-          <div v-if="quick.length">可选入本页 {{ quick.length }} 个内置项，合计 {{ size(quick.reduce((n,i) => n + items[i].bytes,0)) }}{{ deficit ? '，按大小选至达到提醒线' : '' }}。</div>
-          <div v-if="selectedRisk">{{ selectedRisk }}</div>
+      <template v-if="items.length">
+        <div class="filters">
+          <input v-model="search" type="search" placeholder="搜索类别、目录或文件名" aria-label="搜索清理文件">
+          <label><input v-model="onlySelected" type="checkbox" :disabled="!selected.length"> 只看已选</label>
+          <span v-if="scope || group">{{ scope || group }}</span>
+          <button v-if="scope || group || search || onlySelected" class="btn-secondary" @click="review()">取消限定</button>
         </div>
-        <button v-if="dependencyPage.length" class="btn-secondary" :disabled="!!busy" @click="selected.push(...dependencyPage)">勾选本页 {{ dependencyPage.length }} 个 Rust 依赖中间文件</button>
-        <button v-if="quick.length" class="btn-secondary" :disabled="!!busy" @click="selected.push(...quick)">选入 {{ quick.length }} 项</button>
-        <button class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">确认所选项目</button>
-      </div>
-      <div v-if="items.length" class="line">
-        <input v-model="search" type="search" placeholder="搜索路径或类型" aria-label="搜索清理文件">
-        <label><input v-model="onlySelected" type="checkbox" :disabled="!selected.length"> 只看已选</label>
-        <button class="btn-secondary" :disabled="!selected.length" @click="selected = []">清空选择</button>
-        <span>匹配 {{ filtered.length }} 项</span>
-        <template v-if="filtered.length > pageSize">
-        <button class="btn-secondary" :disabled="!page" @click="page--">上一页</button>
-        {{ page + 1 }} / {{ Math.max(1, Math.ceil(filtered.length / pageSize)) }}
-        <button class="btn-secondary" :disabled="(page + 1) * pageSize >= filtered.length" @click="page++">下一页</button>
-        </template>
-      </div>
-      <p v-if="hiddenSelected" class="warning">有 {{ hiddenSelected }} 个已选文件不在当前页，确认时会一起删除。<button class="btn-secondary" @click="review(); onlySelected = true">查看全部已选</button></p>
-      <p v-if="items.length && !filtered.length">没有匹配的文件 <button class="btn-secondary" @click="review()">重置筛选</button></p>
-      <label v-for="item in visible" :key="item.path" class="row">
-        <input v-model="selected" type="checkbox" :value="item.index">
-        <span><strong>{{ item.path.slice(item.path.lastIndexOf('\\') + 1) }}</strong><small>{{ item.kind }} · {{ item.path.slice(0,item.path.lastIndexOf('\\') + 1) }}</small></span>{{ size(item.bytes) }}
-      </label>
-      <small v-if="items.length">确认后永久删除。已变化、占用中或有多个硬链接的文件将跳过，实际释放空间以磁盘读数为准。</small>
+        <p class="hint">{{ search || group || scope || onlySelected ? '仅对筛选结果批量勾选。' : '勾选类别可选择该类全部文件，展开后可按目录或单个文件调整。' }}推荐选择仅追加标有「推荐」的项目。</p>
+        <p v-if="items.length >= 5000" class="warning">仅列出体积最大的 5,000 项，清理后可重新扫描。</p>
+        <CleanupTree v-if="filtered.length" :key="scope + group + !!search" v-model:selected="selected" :rows="filtered" :searching="!!search.trim()"/>
+        <p v-else>没有匹配的文件 <button class="btn-secondary" @click="review()">重置筛选</button></p>
+        <p class="hint">确认后永久删除，不进入回收站。已变化、占用中或有多个硬链接的文件将跳过。</p>
+        <footer class="cleanup-dock">
+          <div v-if="hiddenSelected" class="outside">有 {{ hiddenSelected }} 个已选文件不在当前筛选范围，确认时会一起删除。
+            <button class="btn-secondary" @click="review(); onlySelected = true">查看全部已选</button>
+          </div>
+          <div class="totals" aria-live="polite">
+            <strong>已选 {{ selectedGroups.length }} 个类别 · {{ selected.length }} 个文件</strong>
+            <span>预计释放 <strong class="accent">{{ size(totalSelected) }}</strong></span>
+            <small v-if="capacity">预计剩余 {{ size(Math.min(capacity[0],capacity[1] + totalSelected)) }}
+              <template v-if="deficit"> · {{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</template>
+            </small>
+          </div>
+          <div class="actions">
+            <button v-if="quick.length && quick.length < recommended.length" class="btn-secondary" :disabled="!!busy" @click="selected.push(...quick)">选至提醒线</button>
+            <button class="btn-secondary" :disabled="!recommended.length || !!busy" @click="selected.push(...recommended)">推荐选择</button>
+            <button class="btn-secondary" :disabled="!selected.length" @click="selected = []">取消全选</button>
+            <button class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
+          </div>
+          <small v-if="selectedRisk" class="risk">{{ selectedRisk }}</small>
+        </footer>
+      </template>
       <p v-if="!items.length">{{ preview ? '未发现符合条件的文件。' : '请先扫描磁盘以生成本次清理预览。' }}</p>
     </section>
     <template v-else-if="tab === '空间分析'">
@@ -479,27 +464,34 @@ function queryWsl() {
           <button v-if="cacheCandidates.has(path)" class="btn-secondary" @click="openCache(path)">检查 {{ size(cacheCandidates.get(path) ?? 0) }}</button>
         </div>
       </section>
-      <section v-if="hasWsl && expanded === 'wsl'" aria-label="WSL 详情">
-        <h3>虚拟磁盘 · {{ drive }}</h3>
-        <div v-for="(bytes, path) in latest?.wsl" :key="path" class="row"><span>{{ path }}</span>{{ size(bytes) }}</div>
-        <p v-if="!latest || !Object.keys(latest.wsl).length">{{ latest ? '未检测到 ext4.vhdx。' : '扫描后显示 ext4.vhdx 文件。' }}</p>
-        <div class="heading"><h3>离线压缩 · 所有本地磁盘</h3>
-          <button class="btn-secondary" :disabled="!!busy" @click="probeWsl">重新检测</button>
+      <section v-if="hasWsl && expanded === 'wsl'" aria-label="WSL 详情" class="wsl-panel">
+        <div class="wsl-block">
+          <h3>虚拟磁盘 · {{ drive }}</h3>
+          <div v-for="(bytes, path) in latest?.wsl" :key="path" class="row"><span>{{ path }}</span>{{ size(bytes) }}</div>
+          <p v-if="!latest || !Object.keys(latest.wsl).length">{{ latest ? '未检测到 ext4.vhdx。' : '扫描后显示 ext4.vhdx 文件。' }}</p>
         </div>
-        <p>先备份并保存工作，退出 Docker Desktop 等使用 WSL 的应用。在终端执行 <code>wsl --shutdown</code> 会停止所有发行版。停止后点「重新检测」，无需重扫整盘。</p>
-        <div v-for="row in offline?.rows" :key="row.name" class="row cache-row">
-          <span><strong>{{ row.name }}</strong> · {{ row.path }}
-            <small v-if="row.reason">{{ row.reason }}</small>
-          </span>
-          <button v-if="row.reason === null" class="btn-secondary" :disabled="!!busy" @click="compactName = row.name">压缩虚拟磁盘</button>
+        <div class="wsl-block offline">
+          <div class="heading"><h3>离线压缩 · 所有本地磁盘</h3>
+            <button class="btn-secondary" :disabled="!!busy" @click="probeWsl">重新检测</button>
+          </div>
+          <p>先备份并保存工作，退出 Docker Desktop 等使用 WSL 的应用。在终端执行 <code>wsl --shutdown</code> 会停止所有发行版。停止后点「重新检测」，无需重扫整盘。</p>
+          <div v-for="row in offline?.rows" :key="row.name" class="row cache-row">
+            <span><strong>{{ row.name }}</strong> · {{ row.path }}
+              <small v-if="row.reason">{{ row.reason }}</small>
+            </span>
+            <button v-if="row.reason === null" class="btn-secondary" :disabled="!!busy" @click="compactName = row.name">压缩虚拟磁盘</button>
+          </div>
+          <p v-if="!offline && !busy">请在停止 WSL 后重新检测磁盘状态。</p>
         </div>
-        <p v-if="!offline && !busy">请在停止 WSL 后重新检测磁盘状态。</p>
-        <h3>Linux 根分区</h3>
-        <OptionSelect :model-value="distro" @update:model-value="distro = String($event)" :disabled="!!busy" aria-label="WSL 发行版"
-          :options="['', ...Object.keys(distros)].map(value => ({value,label:value || '默认发行版'}))" :menu-width="220"/>
-        <p>查询可能启动所选发行版，之后需停止 WSL 并重新检测。Linux 内部可用空间不能直接换算为 Windows 可回收空间。</p>
-        <button class="btn-secondary" :disabled="!!busy" @click="queryWsl">读取内部空间</button>
-        <p v-if="wsl">总计 {{ size(wsl.total) }} · 已用 {{ size(wsl.used) }} · 可用 {{ size(wsl.free) }}</p>
+        <div class="wsl-block">
+          <div class="heading"><h3>Linux 根分区</h3>
+            <OptionSelect :model-value="distro" @update:model-value="distro = String($event)" :disabled="!!busy" aria-label="WSL 发行版"
+              :options="['', ...Object.keys(distros)].map(value => ({value,label:value || '默认发行版'}))" :menu-width="220"/>
+            <button class="btn-secondary" :disabled="!!busy" @click="queryWsl">读取内部空间</button>
+          </div>
+          <p>查询可能启动所选发行版，之后需停止 WSL 并重新检测。Linux 内部可用空间不能直接换算为 Windows 可回收空间。</p>
+          <p v-if="wsl">总计 {{ size(wsl.total) }} · 已用 {{ size(wsl.used) }} · 可用 {{ size(wsl.free) }}</p>
+        </div>
       </section>
       <p v-if="!latest">扫描所选磁盘后可查看目录和大文件。</p>
     </template>
@@ -542,14 +534,34 @@ summary { cursor:pointer; color:var(--text-brand); padding:6px 0; }
 .guide { border:1px solid color-mix(in srgb,var(--accent) 24%,var(--border)); background:linear-gradient(112deg,var(--accent-soft),var(--panel-bg)); padding:16px 20px; border-radius:10px; color:var(--text-secondary); line-height:1.65; }
 .guide > div { flex:1 1 250px; overflow-wrap:anywhere; }
 .guide h3 { margin:0 0 3px; color:var(--text); }
-.groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
-.groups button,.rank { text-align:left; cursor:pointer; color:inherit; background:transparent; border:0; font:inherit; }
-.groups button { padding:12px; border:1px solid var(--border); border-radius:8px; overflow-wrap:anywhere; }
-.groups strong { display:block; font-size:var(--text-base); margin-top:5px; }
-.groups button[aria-pressed=true] { border-color:var(--accent); color:var(--text-brand); background:var(--accent-soft); }
+.rank { text-align:left; cursor:pointer; color:inherit; background:transparent; border:0; font:inherit; }
+.wsl-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:22px; padding:22px; }
+.wsl-block { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.wsl-block :is(.heading,h3,p) { margin:0; }
+.wsl-block .heading { justify-content:flex-start; }
+.wsl-block .heading h3 { margin-right:auto; }
+.wsl-block .row { padding:10px 12px; background:var(--sunken); border:0; border-radius:8px; }
+.offline { padding:18px; border:1px solid var(--border); border-radius:10px; }
+.offline code { display:inline-block; }
+.offline .row small { color:var(--warning); }
+.cleanup { display:flex; flex-direction:column; min-height:calc(100% - 74px); padding-bottom:0; }
+.filters,.cleanup-dock,.actions,.totals { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.filters span { max-width:100%; overflow-wrap:anywhere; color:var(--text-secondary); }
+.filters input[type=search] { width:240px; max-width:100%; }
+.cleanup.populated { position:relative; }
+.populated .rules-toggle { margin-bottom:0; }
+.populated .rules-toggle summary { position:absolute; top:12px; right:16px; }
+.populated .rules-toggle[open] { margin-top:30px; }
+.populated .rules-toggle[open] + .cleanup-title { position:absolute; top:16px; left:16px; }
+.cleanup-dock { position:sticky; bottom:-22px; margin:auto -16px 0; padding:14px 16px; background:var(--panel-bg);
+  border-top:1px solid var(--border); border-radius:0 0 10px 10px; box-shadow:0 -6px 16px rgb(0 0 0 / 5%); }
+.totals { flex:1 1 260px; gap:4px 14px; }
+.totals small,.outside,.risk { flex-basis:100%; }
+.outside { color:var(--warning); }
+.totals .accent { font-size:var(--text-base); }
 .rank { width:100%; }
 .rank:disabled { cursor:default; }
-.rank:enabled:hover,.groups button:hover { background:var(--hover); }
+.rank:enabled:hover { background:var(--hover); }
 input[type=checkbox] { accent-color:var(--accent); }
 .metric-link { background:none; text-align:left; font:inherit; color:inherit; cursor:pointer; border:0; padding:0; width:100%; }
 .metric-link:hover { color:var(--accent); }
@@ -562,11 +574,9 @@ small { color:var(--text-muted); font-size:var(--text-xs); line-height:1.6; }
 .fill { margin-top:12px; height:5px; border-radius:4px; overflow:hidden; background:var(--border); }
 .fill i { display:block; height:100%; background:var(--accent); }
 .history { margin-top:14px; }
-.hint { font-size:var(--text-xs); }
+.cleanup .hint { font-size:var(--text-xs); margin:8px 0; }
 .rank:enabled:hover span { color:var(--text-brand); }
 .row strong { font-weight:500; }
-label.row { cursor:pointer; padding-inline:6px; }
-label.row:has(input:checked) { background:var(--accent-soft); }
 code { user-select:text; background:var(--sunken); padding:2px 5px; border-radius:4px; }
 .warning { padding: 10px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--text); }
 input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); background: var(--panel-bg); color: var(--text); border-radius: 6px; }

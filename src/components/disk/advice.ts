@@ -20,7 +20,7 @@ export function groupsFor(items: Candidate[]) {
   return [...groups.values()].sort((a,b) => b.bytes - a.bytes)
 }
 
-const quickKinds = ['Rust 增量缓存','临时文件','Chrome 网页缓存','Edge 网页缓存']
+export const quickKinds = ['Rust 增量缓存','临时文件','Chrome 网页缓存','Edge 网页缓存']
 export const builtin = (kind: string) => quickKinds.includes(kind) || kind === 'Rust 依赖中间文件' || kind === '应用崩溃转储'
 
 // Only include files below this exact directory, even when paths contain the label delimiter.
