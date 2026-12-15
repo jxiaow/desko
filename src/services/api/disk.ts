@@ -12,7 +12,7 @@ export interface Snapshot {
   skipped: number
 }
 export interface Candidate { path: string; bytes: number; kind: string }
-export interface Preview { root: Branch; large: [string, number][]; images: Record<string, string>; history: Snapshot[]; items: Candidate[]; token: string }
+export interface Preview { root: Branch; large: [string, number][]; history: Snapshot[]; items: Candidate[]; token: string }
 
 export function disk<T>(action: string, args: Record<string, unknown> = {}) {
   return invoke<T>('disk_action', { request: { action, ...args } })

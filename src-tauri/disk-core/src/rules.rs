@@ -15,7 +15,7 @@ pub struct Rule {
     pub enabled: bool,
 }
 
-fn protected(path: &Path) -> bool {
+pub(super) fn protected(path: &Path) -> bool {
     path.components().any(|part| match part {
         Component::Normal(n) => matches!(
             n.to_string_lossy().to_ascii_lowercase().as_str(),

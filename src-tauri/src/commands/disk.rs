@@ -17,6 +17,7 @@ pub enum Request {
     Clean { token: String, indices: Vec<usize> },
     Wsl { distro: Option<String> },
     Distros,
+    ProbeWsl,
     Compact { token: String, distro: String },
     Monitor { setting: Option<(String, u32)> },
 }
@@ -143,14 +144,23 @@ mod native {
         epoch: u64,
         items: Vec<Candidate>,
         tree: Tree,
+    }
+    struct Offline {
+        generation: u64,
+        token: String,
+        epoch: u64,
         images: BTreeMap<String, Image>,
     }
+    static OFFLINE: Mutex<Option<Offline>> = Mutex::new(None);
     static PREVIEW: Mutex<Option<Preview>> = Mutex::new(None);
     static COUNT: AtomicU64 = AtomicU64::new(0);
     static GENERATION: AtomicU64 = AtomicU64::new(0);
 
     pub(crate) fn invalidate() {
         GENERATION.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut slot) = OFFLINE.try_lock() {
+            *slot = None;
+        }
         if let Ok(mut slot) = PREVIEW.try_lock() {
             *slot = None;
         }
@@ -316,22 +326,59 @@ mod native {
             Request::Drives => json!(windows::drives()),
             Request::History { drive } => json!(history(&drive, None)?),
             Request::Wsl { distro } => {
-                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
-                // Running df may start WSL. Invalidate all offline checks first.
-                if let Some(preview) = slot.as_mut() {
-                    preview.images.clear()
-                }
+                let mut slot = OFFLINE.try_lock().map_err(|_| "虚拟磁盘任务进行中")?;
+                *slot = None;
                 wsl(distro)?
+            }
+            Request::ProbeWsl => {
+                // Resolve paths from the current user's registration, never from the renderer.
+                let mut slot = OFFLINE.try_lock().map_err(|_| "虚拟磁盘任务进行中")?;
+                *slot = None;
+                let token = uuid::Uuid::new_v4().to_string();
+                let mut images = BTreeMap::new();
+                let mut rows = Vec::new();
+                let drives = windows::drives();
+                for (name, path) in distributions() {
+                    check()?;
+                    let fixed = drives.keys().any(|drive| {
+                        path.to_string_lossy()
+                            .get(..3)
+                            .is_some_and(|root| root.eq_ignore_ascii_case(drive))
+                    });
+                    let status = if fixed {
+                        Image::preview(&path)
+                    } else {
+                        Err("所在磁盘不可用或不是本地固定磁盘".into())
+                    };
+                    let reason = match status {
+                        Ok(image) => {
+                            images.insert(name.clone(), image);
+                            None
+                        }
+                        Err(error) => Some(error),
+                    };
+                    rows.push(json!({"name":name, "path":path, "reason":reason}));
+                }
+                check()?;
+                let result = json!({"token":token,"rows":rows});
+                *slot = Some(Offline {
+                    epoch,
+                    generation,
+                    token,
+                    images,
+                });
+                result
             }
             Request::Distros => json!(distributions()),
             Request::Monitor { setting } => monitor(&window, setting, check)?,
             Request::Compact { token, distro } => {
-                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let _disk = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let mut slot = OFFLINE.try_lock().map_err(|_| "磁盘任务进行中")?;
                 let image = slot
                     .as_mut()
                     .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
                     .and_then(|p| p.images.remove(&distro))
-                    .ok_or("压缩预览失效，请重新扫描")?;
+                    .ok_or("压缩预览失效，请重新检测")?;
                 let (before, after) = image.compact(&distro, check)?;
                 json!({"before":before,"after":after})
             }
@@ -355,29 +402,14 @@ mod native {
                 (snap.total, snap.free) = *windows::drives().get(&drive).ok_or("磁盘不可用")?;
                 snap.at = chrono::Utc::now().timestamp_millis() as u64;
                 let token = uuid::Uuid::new_v4().to_string();
-                let mut images = BTreeMap::new();
-                let mut matched = BTreeMap::new();
-                for (name, path) in distributions() {
-                    if let Some(found) = snap
-                        .wsl
-                        .keys()
-                        .find(|p| p.eq_ignore_ascii_case(&path.to_string_lossy()))
-                    {
-                        if let Some(image) = Image::preview(&path) {
-                            matched.insert(name.clone(), found);
-                            images.insert(name, image);
-                        }
-                    }
-                }
                 check()?;
-                let result = json!({"history":history(&drive,Some(&snap))?,"items":items,"token":token,"images":matched,"root":tree.branch(0),"large":tree.large});
+                let result = json!({"history":history(&drive,Some(&snap))?,"items":items,"token":token,"root":tree.branch(0),"large":tree.large});
                 *slot = Some(Preview {
                     generation,
                     token,
                     epoch,
                     items,
                     tree,
-                    images,
                 });
                 result
             }

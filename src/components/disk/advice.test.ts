@@ -28,3 +28,11 @@ it('only explains the risks of the actual selection, including files outside the
   expect(selectionImpact([item,{ ...item, kind:'规则 · 旧日志' }])).toContain('1 个自定义')
   expect(selectionImpact([{ ...item, kind:'Rust 增量缓存' }])).toContain('编译')
 })
+
+it('does not include dependencies, dumps or custom rules in quick selections', () => {
+  const rows = ['Rust 依赖中间文件','应用崩溃转储','Edge 网页缓存','Chrome 网页缓存','规则 · 旧日志'].map((kind,index) =>
+    ({kind, path:String(index), index, bytes:10}))
+  expect(suggestedIndices(rows,[],0)).toEqual([2,3])
+  expect(selectionImpact(rows)).toContain('1 个自定义')
+  expect(selectionImpact(rows)).toContain('故障记录')
+})

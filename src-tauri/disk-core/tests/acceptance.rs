@@ -128,3 +128,49 @@ fn restricted_rule_and_changed_files() {
             && logs.join("recent.log").exists()
     );
 }
+
+#[test]
+fn dependency_intermediates_require_cargo_layout_hash_and_age() {
+    let fixture = Fixture::new();
+    let root = &fixture.0;
+    let deps = root.join("target/release/deps");
+    fs::create_dir_all(&deps).unwrap();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    let file = deps.join("libdemo-123456789abcdef0.rlib");
+    old(&file);
+    old(&deps.join("libdemo-123456789abcdef0.dll"));
+    old(&deps.join("libunhashed.rlib"));
+    fs::write(deps.join("libfresh-123456789abcdef0.rmeta"), "new").unwrap();
+    let preview = || scan(root, root, &[], |_| Ok(())).unwrap().1;
+    assert!(preview().is_empty());
+    fs::write(root.join("target/release/.cargo-lock"), "").unwrap();
+    let items = preview();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, file);
+    #[cfg(windows)]
+    {
+        let lock = fs::File::open(root.join("target/release/.cargo-lock")).unwrap();
+        assert!(disk_core::windows::remove(&items[0]).is_none());
+        drop(lock);
+        assert!(disk_core::windows::remove(&items[0]).is_some());
+        assert!(deps.join("libdemo-123456789abcdef0.dll").exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn offline_probe_rechecks_occupied_image_without_scanning() {
+    use disk_core::windows::wsl::Image;
+    let fixture = Fixture::new();
+    let path = fixture.0.join("ext4.vhdx");
+    assert!(Image::preview(&path).is_err());
+    // Test only the offline file check, never invoke VHD operations on the fixture.
+    let held = fs::File::create(&path).unwrap();
+    assert!(Image::preview(&path).is_err());
+    drop(held);
+    if let Err(error) = Image::preview(&path) {
+        panic!("idle probe failed: {error}");
+    }
+    fs::hard_link(&path, fixture.0.join("second.vhdx")).unwrap();
+    assert!(Image::preview(&path).is_err());
+}

@@ -61,10 +61,16 @@ pub fn remove(item: &Candidate) -> Option<()> {
         if !rule.matches(path, item.bytes, item.modified) {
             return None;
         }
-    } else if eligible(path, &std::env::temp_dir(), item.modified)? != item.kind {
+    } else if eligible(
+        path,
+        &std::env::temp_dir(),
+        std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
+        item.modified,
+    )? != item.kind
+    {
         return None;
     }
-    let _guard = if let Some(profile) = cargo_profile(path) {
+    let _guard = if let Some(profile) = cargo_profile(path).or_else(|| dependency_profile(path)) {
         let lock = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)

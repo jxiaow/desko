@@ -10,6 +10,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
     const backend = (await import(/* @vite-ignore */ path)).getBackend()
     const invoke = backend.invoke.bind(backend)
     let rules: unknown[] = []
+    let checks = 0
     const root = { total: 900e9, count: 182600, direct: 9e9, children:
       ['Users','Dev','Windows','Program Files','Downloads','Workspace','Tools'].map((name, i) =>
         ({ name, id: i+1, bytes: [362,274,97,82,42,27,7][i]*1e9, count: 2400 })) }
@@ -24,15 +25,23 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
       switch (args.request.action) {
         case 'drives': return { 'C:\\': [snap.total, snap.free] }
         case 'history': return []
-        case 'monitor': return args.request.setting[1] ? { limits: { 'C:\\': 100 }, low: ['C:\\'] } : { limits: {}, low: [] }
+        case 'monitor':
+          if (calls.filter((c:any) => c.action === 'monitor').length === 1) {
+            await new Promise<void>(resolve => { (window as any).finishReminder = resolve })
+          }
+          if (args.request.setting[1] === 50) throw new Error('模拟保存失败')
+          return {limits:{'C:\\':args.request.setting[1]},low:args.request.setting[1] === 100 ? ['C:\\'] : []}
         case 'distros': return { Ubuntu: 'ext4.vhdx' }
+        case 'probeWsl': return {token:'offline-'+(++checks),rows:[
+          {name:'Ubuntu',path:'D:\\Linux\\Ubuntu\\ext4.vhdx',reason:checks === 1 ? '虚拟磁盘正被占用' : null}
+        ]}
         case 'compact': return { before: 5e10, after: 4e10 }
         case 'branch': return args.request.id === 2
           ? { total: 274e9, direct: 272e9, count: 2400, children: [{id: 23, name: 'Tests', bytes: 2e9, count: 12}] }
           : { total: 2e9, direct: 2e9, count: 12, children: [] }
         case 'rules': return rules
         case 'saveRules': rules = args.request.rules; return rules
-        case 'scan': return { root, large, images: { Ubuntu: 'ext4.vhdx' }, token: 'once', history: [0,9,26,21,38,43,51].map((n,i) => ({
+        case 'scan': return { root, large, token: 'once', history: [0,9,26,21,38,43,51].map((n,i) => ({
           ...snap, folders:{...snap.folders, 'C:\\Dev':274e9-n*1e9}, at:snap.at-i*86400000, free:snap.free+n*1e9, caches: { [Object.keys(snap.caches)[0]]: 5e10 - n*7e8 }
         })),
           items: [
@@ -40,6 +49,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
             { path:'C:\\Users\\Alex\\AppData\\Local\\Temp\\b.tmp', kind:'临时文件',bytes:512 },
             { path:'C:\\Dev\\MoxuBuild\\target\\debug\\incremental\\core\\dep-graph.bin', kind:'Rust 增量缓存',bytes:6e9 },
             { path:'C:\\Dev\\MoxuBuild\\target\\debug\\incremental\\core\\query-cache.bin', kind:'Rust 增量缓存',bytes:3e9 },
+            { path:'C:\\Dev\\target\\release\\deps\\libdemo-123456789abcdef0.rlib',kind:'Rust 依赖中间文件',bytes:800e6 },
             { path:'C:\\Dev\\Logs\\build.log',kind:'规则 · 编译日志',bytes:2e9 }
           ] }
         case 'clean': return { removed: 1, skipped: 0, bytes: 512 }
@@ -56,10 +66,19 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   const calls = () => page.evaluate(() => (window as any).diskCalls)
   await expect(page.getByText('待扫描')).toBeVisible()
   expect(await calls()).toEqual([{ action: 'drives' }, { action: 'history', drive: 'C:\\' }])
+  const layout = () => page.locator('.disk-page .guide').boundingBox()
+  const before = await layout()
   await choose('剩余空间提醒','低于 100 GiB')
+  await page.waitForFunction(() => !!(window as any).finishReminder)
+  const saving = await layout()
+  const scanEnabled = await page.getByRole('button',{name:'开始扫描'}).isEnabled()
+  await page.evaluate(() => (window as any).finishReminder())
   await expect(page.getByText(/剩余空间低于 100/)).toBeVisible()
+  const warned = await layout()
   await choose('剩余空间提醒','关闭')
   await expect(page.getByText(/剩余空间低于 100/)).toHaveCount(0)
+  expect([saving, warned, await layout()]).toEqual([before, before, before])
+  expect(scanEnabled).toBe(true)
   await click('选择磁盘')
   await page.getByRole('menuitemradio').first().click()
   await click('开始扫描')
@@ -69,6 +88,26 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
     await page.setViewportSize({width,height})
     const view = page.locator('.disk-page')
     await expect.poll(() => view.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    // Let the responsive sidebar finish resizing before measuring the reminder interaction.
+    await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))
+    })
+    const position = await layout()
+    await choose('剩余空间提醒','低于 5 GiB')
+    await expect(page.getByLabel('剩余空间提醒')).toHaveText('低于 5 GiB')
+    expect(await layout()).toEqual(position)
+    await choose('剩余空间提醒','低于 50 GiB')
+    await expect(page.getByRole('alert').filter({hasText:'模拟保存失败'})).toBeVisible()
+    await expect(page.getByLabel('剩余空间提醒')).toHaveText('低于 5 GiB')
+    expect(await layout()).toEqual(position)
+    await choose('剩余空间提醒','低于 100 GiB')
+    await expect(page.getByText(/剩余空间低于 100/)).toBeVisible()
+    expect(await layout()).toEqual(position)
+    await page.screenshot({ path:test.info().outputPath('limit'+width+'.png') })
+    await choose('剩余空间提醒','关闭')
+    await expect(page.getByLabel('剩余空间提醒')).toHaveText('关闭')
+    expect(await layout()).toEqual(position)
     await page.screenshot({ path:test.info().outputPath('width'+width+'.png') })
   }
   await click('统计周期')
@@ -87,7 +126,13 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('检查该目录')
   await expect(page.getByLabel(/a.tmp/)).toHaveCount(0)
   await page.getByRole('button',{name:/全部文件/}).click()
+  await page.getByRole('button',{name:/^Rust 依赖中间文件/}).click()
+  await click('勾选本页 1 个 Rust 依赖中间文件')
+  await expect(page.getByLabel(/libdemo/)).toBeChecked()
+  await click('清空选择')
+  await page.getByRole('button',{name:/全部文件/}).click()
   await click('选入 4 项')
+  await expect(page.getByLabel(/libdemo/)).not.toBeChecked()
   await expect(page.getByLabel(/build\.log/)).not.toBeChecked()
   await page.screenshot({ path:test.info().outputPath('cleanup.png') })
   await page.getByLabel(/build\.log/).check()
@@ -148,6 +193,11 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('空间分析')
   await page.getByRole('button', {name:/^WSL 虚拟磁盘/}).click()
   expect((await calls()).some((c:any) => c.action === 'wsl')).toBe(false)
+  await expect(page.getByText('虚拟磁盘正被占用')).toBeVisible()
+  await expect(page.getByText('压缩虚拟磁盘')).toHaveCount(0)
+  await page.screenshot({path:test.info().outputPath('blocked.png')})
+  await click('重新检测')
+  await expect(page.getByText('压缩虚拟磁盘')).toBeVisible()
   await choose('WSL 发行版','Ubuntu')
   await page.screenshot({ path: test.info().outputPath('wsl.png') })
   await click('压缩虚拟磁盘')
@@ -156,11 +206,15 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('压缩虚拟磁盘')
   await click('已备份，开始压缩')
   await expect(page.getByText(/Ubuntu 压缩完成/)).toBeVisible()
-  expect(await calls()).toContainEqual({ action: 'compact', token: 'once', distro: 'Ubuntu' })
+  expect(await calls()).toContainEqual({ action: 'compact', token: 'offline-2', distro: 'Ubuntu' })
   await expect(page.getByText('压缩虚拟磁盘')).toHaveCount(0)
   await click('读取内部空间')
   await expect(page.getByText(/总计 300 B/)).toBeVisible()
   expect(await calls()).toContainEqual({ action: 'wsl', distro: 'Ubuntu' })
+  await expect(page.getByText('压缩虚拟磁盘')).toHaveCount(0)
+  await click('重新检测')
+  await expect(page.getByText('压缩虚拟磁盘')).toBeVisible()
+  expect((await calls()).filter((c:any) => c.action === 'scan')).toHaveLength(1)
   await click('历史记录')
   await expect(page.getByText(/净变化/)).toBeVisible()
   await click('智能清理')
@@ -225,7 +279,7 @@ test('ordinary drives have four tabs and no unrelated prompts', async ({page}) =
           return {root:{total:340e9,count:183200,direct:0,children:[
             {id:1,name:'Users',bytes:250e9,count:120000},{id:2,name:'Windows',bytes:90e9,count:63200}
           ]},history:[snap,{...snap,at:now-86400000,
-            caches:{'Node.js · C:\\Users\\test\\node_modules':200e6}}],images:{},large:[],items:[],token:'scan'}
+            caches:{'Node.js · C:\\Users\\test\\node_modules':200e6}}],large:[],items:[],token:'scan'}
         default: throw new Error('Unrequested action ' + args.request.action)
       }
     }

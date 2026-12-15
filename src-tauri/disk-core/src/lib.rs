@@ -3,11 +3,13 @@ pub mod rules;
 pub mod tree;
 use rules::Rule;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::time::Duration;
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 use tree::Tree;
 
@@ -94,14 +96,126 @@ fn cargo_profile(path: &Path) -> Option<&Path> {
     }
 }
 
-fn eligible(path: &Path, temp: &Path, modified: SystemTime) -> Option<&'static str> {
-    if modified.elapsed().ok()? < Duration::from_secs(7 * 86400) {
+// Cargo dependency intermediates only. Never include executables, DLLs or final outputs.
+fn dependency_profile(path: &Path) -> Option<&Path> {
+    let deps = path.parent()?;
+    if !deps.ends_with("deps") || !matches!(path.extension()?.to_str()?, "rlib" | "rmeta") {
         return None;
     }
-    if path.parent() == Some(temp) && path.extension()?.eq_ignore_ascii_case("tmp") {
+    let (name, hash) = path.file_stem()?.to_str()?.rsplit_once('-')?;
+    let profile = deps.parent()?;
+    let target = profile.parent()?;
+    if !name.starts_with("lib")
+        || hash.len() != 16
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        || !(profile.ends_with("debug") || profile.ends_with("release"))
+        || !target.ends_with("target")
+        || !target.parent()?.join("Cargo.toml").is_file()
+        || !profile.join(".cargo-lock").is_file()
+        || rules::protected(path)
+    {
+        return None;
+    }
+    Some(profile)
+}
+
+fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
+    let mut parts = path.strip_prefix(local).ok()?.iter().map(|p| p.to_str());
+    let file = path.file_name()?.to_str()?;
+    if path.parent()? == local.join("CrashDumps") && file.ends_with(".dmp") {
+        return Some("应用崩溃转储");
+    }
+    let kind = match (parts.next()??, parts.next()??, parts.next()??) {
+        ("Google", "Chrome", "User Data") => "Chrome 网页缓存",
+        ("Microsoft", "Edge", "User Data") => "Edge 网页缓存",
+        _ => return None,
+    };
+    let profile = parts.next()??;
+    if profile != "Default"
+        && !profile
+            .strip_prefix("Profile ")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    match (parts.next()??, parts.next()??) {
+        ("Cache", "Cache_Data") | ("Code Cache", "js" | "wasm") => (),
+        _ => return None,
+    }
+    let (key, stream) = file.split_once('_')?;
+    (parts.next()?? == file
+        && parts.next().is_none()
+        && key.len() == 16
+        && key.bytes().all(|b| b.is_ascii_hexdigit())
+        && matches!(stream, "0" | "1" | "s"))
+    .then_some(kind)
+}
+
+fn eligible(
+    path: &Path,
+    temp: &Path,
+    local: Option<&Path>,
+    modified: SystemTime,
+) -> Option<&'static str> {
+    let age = modified.elapsed().ok()?.as_secs() / 86400;
+    if age < 1 {
+        return None;
+    }
+    if dependency_profile(path).is_some() {
+        return Some("Rust 依赖中间文件");
+    }
+    if age < 7 {
+        return None;
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+        && path.starts_with(temp)
+        && !rules::protected(path)
+        && !path
+            .strip_prefix(temp)
+            .ok()?
+            .iter()
+            .any(|part| part.eq_ignore_ascii_case("target"))
+    {
         return Some("临时文件");
     }
-    cargo_profile(path).map(|_| "Rust 增量缓存")
+    if cargo_profile(path).is_some() {
+        return Some("Rust 增量缓存");
+    }
+    let kind = local_cache(path, local?)?;
+    if kind == "应用崩溃转储" && age < 30 {
+        return None;
+    }
+    Some(kind)
+}
+
+const MAX_ITEMS: usize = 5000;
+#[derive(Default)]
+struct Candidates {
+    items: Vec<Candidate>,
+    sizes: std::collections::BinaryHeap<std::cmp::Reverse<(u64, usize)>>,
+}
+impl Candidates {
+    fn accepts(&self, size: u64) -> bool {
+        self.items.len() < MAX_ITEMS
+            || self
+                .sizes
+                .peek()
+                .is_some_and(|&std::cmp::Reverse((min, _))| size > min)
+    }
+    fn push(&mut self, item: Candidate) {
+        let size = item.bytes;
+        let index = if self.items.len() < MAX_ITEMS {
+            self.items.push(item);
+            self.items.len() - 1
+        } else {
+            let std::cmp::Reverse((_, index)) = self.sizes.pop().unwrap();
+            self.items[index] = item;
+            index
+        };
+        self.sizes.push(std::cmp::Reverse((size, index)));
+    }
 }
 
 fn trim(map: &mut BTreeMap<String, u64>) {
@@ -119,7 +233,8 @@ pub fn scan(
     rules::validate(rules)?;
     let mut tree = Tree::new();
     let mut snap = Snapshot::default();
-    let mut candidates = Vec::new();
+    let mut candidates = Candidates::default();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let mut stack = vec![(root.to_owned(), 0, None::<String>, None::<String>)];
     let mut count = 0;
     while let Some((dir, node, top, category)) = stack.pop() {
@@ -174,9 +289,9 @@ pub fn scan(
                 let size = windows::allocated(&path).unwrap_or(size);
                 snap.wsl.insert(path.display().to_string(), size);
             }
-            if size > 0 && candidates.len() < 5000 && path.to_str().is_some() {
+            if size > 0 && candidates.accepts(size) && path.to_str().is_some() {
                 if let Ok(modified) = meta.modified() {
-                    let builtin = eligible(&path, temp, modified);
+                    let builtin = eligible(&path, temp, local.as_deref(), modified);
                     let rule = if builtin.is_none() {
                         rules.iter().find(|r| r.matches(&path, size, modified))
                     } else {
@@ -209,7 +324,7 @@ pub fn scan(
     trim(&mut snap.caches);
     tree.finish();
     snap.files = tree.large.iter().take(50).cloned().collect();
-    Ok((snap, candidates, tree))
+    Ok((snap, candidates.items, tree))
 }
 
 /// Parse the final POSIX df -Pk / row. Ignore the localized heading.
@@ -290,6 +405,66 @@ mod tests {
         assert_eq!(tree.large.len(), 61);
         assert_eq!(tree.large[0].1, min + 60);
         assert_eq!(tree.branch(0).unwrap().count, 62);
+    }
+
+    #[test]
+    fn restrict_browser_cache_to_specific_user_and_data_files() {
+        let local = Path::new("local");
+        let cache = local.join("Google/Chrome/User Data/Default/Cache/Cache_Data");
+        let file = "0123456789abcdef_0";
+        assert_eq!(
+            local_cache(&cache.join(file), local),
+            Some("Chrome 网页缓存")
+        );
+        assert_eq!(
+            local_cache(
+                &local
+                    .join("Microsoft/Edge/User Data/Profile 2/Code Cache/js")
+                    .join(file),
+                local
+            ),
+            Some("Edge 网页缓存")
+        );
+        for p in [
+            cache.join("index"),
+            cache.join("Cookies"),
+            cache.join("sub").join(file),
+            local
+                .join("Google/Chrome/User Data/Default/Service Worker/CacheStorage")
+                .join(file),
+        ] {
+            assert_eq!(local_cache(&p, local), None);
+        }
+        assert_eq!(local_cache(&cache.join(file), Path::new("other")), None);
+        assert_eq!(
+            eligible(
+                &cache.join(file),
+                Path::new("temp"),
+                Some(local),
+                SystemTime::now()
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn keep_large_late_entries() {
+        let mut list = Candidates::default();
+        for bytes in 1..=5001 {
+            assert!(list.accepts(bytes));
+            list.push(Candidate {
+                path: "item".into(),
+                bytes,
+                kind: "test".into(),
+                modified: SystemTime::now(),
+                rule: None,
+                #[cfg(windows)]
+                identity: [0; 3],
+            });
+        }
+        assert!(!list.accepts(1));
+        assert_eq!(list.items.len(), 5000);
+        assert_eq!(list.items.iter().map(|r| r.bytes).min(), Some(2));
     }
 
     #[test]

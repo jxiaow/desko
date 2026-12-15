@@ -37,18 +37,31 @@ const message = ref('')
 const wsl = ref<{ total: number; used: number; free: number }>()
 const distros = ref<Record<string, string>>({})
 const distro = ref('')
+interface OfflineCheck {
+  token: string
+  rows: {name:string; path:string; reason:string | null}[]
+}
+const offline = shallowRef<OfflineCheck>()
 const compactName = ref('')
+const targetImage = computed(() => offline.value?.rows.find(row => row.name === compactName.value && row.reason === null))
 const compactDialog = computed(() => ({
   show: !!compactName.value && active.value,
   title: '确认压缩离线虚拟磁盘？',
-  message: compactName.value + ' · ' + preview.value?.images[compactName.value] +
+  message: compactName.value + ' · ' + targetImage.value?.path +
     '。请先备份重要数据，确保发行版已停止。压缩可能持续数分钟，期间请勿启动 WSL、退出 Desko 或关闭电脑。操作无法撤销。',
   actionLabel: '已备份，开始压缩',
 }))
 const limit = computed(() => diskAlerts.value.limits[drive.value] ?? 0)
-function setLimit(value: number | string) {
-  const gib = Number(value)
-  return task('保存提醒', () => refreshDiskMonitor([drive.value, gib]))
+const savingLimit = ref(false)
+const lowSpace = computed(() => diskAlerts.value.low.includes(drive.value))
+async function setLimit(value: number | string) {
+  if (savingLimit.value) return
+  savingLimit.value = true
+  try {
+    await refreshDiskMonitor([drive.value, Number(value)])
+  } finally {
+    savingLimit.value = false
+  }
 }
 const period = ref(7)
 const baseline = ref(1)
@@ -75,7 +88,7 @@ const capacity = computed(() => drives.value[drive.value])
 const folders = computed(() => latest.value ? ranked(latest.value.folders) : [])
 const growth = computed(() => first.value ? changes(latest.value, first.value, 'caches').filter(r => r[1] >= 1024 ** 3) : [])
 const expanded = ref<'cache' | 'wsl' | ''>('')
-const hasWsl = computed(() => Object.keys(distros.value).length > 0 || Object.keys(preview.value?.images ?? {}).length > 0)
+const hasWsl = computed(() => Object.keys(distros.value).length > 0 || Object.keys(latest.value?.wsl ?? {}).length > 0)
 const cacheSize = computed(() => caches.value.reduce((total, [,bytes]) => total + bytes, 0))
 const category = ref('')
 const caches = computed(() => latest.value ? ranked(latest.value.caches) : [])
@@ -159,6 +172,11 @@ const quick = computed(() => deficit.value && deficit.value <= totalSelected.val
   suggestedIndices(visible.value, selected.value, deficit.value - totalSelected.value))
 watch(selected, list => { if (!list.length) onlySelected.value = false }, { deep:true })
 const selectedRisk = computed(() => selectionImpact(selected.value.map(i => items.value[i])))
+const dependencyPage = computed(() => {
+  if (group.value !== 'Rust 依赖中间文件' && !scope.value) return []
+  const checked = new Set(selected.value)
+  return visible.value.filter(r => r.kind === 'Rust 依赖中间文件' && !checked.has(r.index)).map(r => r.index)
+})
 const dialog = computed(() => ({
   show: confirming.value && active.value, title: '永久删除所选文件？', actionLabel: '永久删除',
   message: '共 ' + selected.value.length + ' 个文件，合计 ' + size(totalSelected.value) + (hiddenSelected.value ? '，含当前列表未显示的 ' + hiddenSelected.value + ' 项' : '') + '。不会进入回收站。' + selectedRisk.value
@@ -176,6 +194,7 @@ function reset() {
   preview.value = undefined
   selected.value = []
   expanded.value = ''
+  offline.value = undefined
   category.value = group.value = scope.value = initialFolder.value = initialFile.value = ''
   baseline.value = 1
   page.value = 0
@@ -230,7 +249,11 @@ function clean() {
 }
 // Enumerate registrations only. Starting a distro requires a separate explicit action.
 watch([tab, drive], async ([name], _, onCleanup) => {
-  if (name !== '空间分析') return
+  if (name !== '空间分析') {
+    if (expanded.value === 'wsl') expanded.value = ''
+    offline.value = undefined
+    return
+  }
   let stale = false
   onCleanup(() => { stale = true })
   try {
@@ -247,22 +270,38 @@ watch([tab, drive], async ([name], _, onCleanup) => {
   }
 })
 watch(distro, () => { wsl.value = undefined })
+function probeWsl() {
+  return task('检测虚拟磁盘', async () => {
+    offline.value = undefined
+    const result = await disk<OfflineCheck>('probeWsl')
+    if (expanded.value !== 'wsl') return
+    offline.value = result
+    distros.value = Object.fromEntries(result.rows.map(row => [row.name, row.path]))
+    if (!Object.prototype.hasOwnProperty.call(distros.value,distro.value)) distro.value = ''
+    if (!result.rows.length) message.value = '未发现当前账户注册的 WSL 2 虚拟磁盘。请用 wsl -l -v 核对发行版和版本。'
+  })
+}
+function toggleWsl() {
+  expanded.value = expanded.value === 'wsl' ? '' : 'wsl'
+  if (expanded.value === 'wsl') void probeWsl()
+}
 function compact() {
   const name = compactName.value
-  if (!name || !preview.value?.images[name] || busy.value) return
-  const token = preview.value.token
+  if (!targetImage.value || !offline.value || busy.value) return
+  const token = offline.value.token
   compactName.value = ''
-  preview.value = { ...preview.value, images: Object.fromEntries(Object.entries(preview.value.images).filter(([key]) => key !== name)) }
+  offline.value = undefined
   return task('正在压缩，请勿关闭应用或启动 WSL', async () => {
     const r = await disk<{ before: number; after: number }>('compact', { token, distro: name })
-    message.value = name + ' 压缩完成，磁盘占用从 ' + size(r.before) + ' 变为 ' + size(r.after) + '。请重新扫描以更新快照。'
+    message.value = name + ' 压缩完成，磁盘占用从 ' + size(r.before) + ' 变为 ' + size(r.after) +
+      (r.before > r.after ? '，释放 ' + size(r.before - r.after) + '。' : '。本次未释放额外空间，Linux 内部空闲空间不等于可压缩空间。')
     drives.value = await disk('drives')
   })
 }
 function queryWsl() {
   return task('读取 WSL', async () => {
     wsl.value = undefined
-    if (preview.value) preview.value = { ...preview.value, images: {} }
+    offline.value = undefined
     wsl.value = await disk('wsl', { distro: distro.value || null })
   })
 }
@@ -286,21 +325,25 @@ function queryWsl() {
       <span v-if="latest">上次扫描 {{ time(latest.at) }} · 跳过 {{ latest.skipped }} 项</span>
       <template v-if="drive && tab === '概览'">
         <div class="setting" title="解锁期间每 5 分钟检查容量，低于设定值时提醒一次。">剩余空间提醒
-          <OptionSelect aria-label="剩余空间提醒" :model-value="limit" :disabled="!!busy" @update:model-value="setLimit"
+          <OptionSelect aria-label="剩余空间提醒" :model-value="limit" :disabled="!!busy || savingLimit" :aria-busy="savingLimit" @update:model-value="setLimit"
             :options="[0,5,10,20,50,100].map(value => ({value,label:value ? '低于 ' + value + ' GiB' : '关闭'}))" :menu-width="162"/>
         </div>
         <OptionSelect aria-label="统计周期" :model-value="period" @update:model-value="period = Number($event)"
           :options="[1,7,30].map(value => ({value,label:'近 ' + value + ' 天'}))"/>
       </template>
     </div>
-    <p v-if="diskAlerts.error" role="alert">提醒服务异常 · {{ diskAlerts.error }}</p>
-    <p v-if="diskAlerts.low.includes(drive)" class="warning" role="alert">{{ drive }} 剩余空间低于 {{ limit }} GiB。可在清理预览中检查候选文件。</p>
+    <p v-if="diskAlerts.error && (tab !== '概览' || !capacity)" role="alert">提醒服务异常 · {{ diskAlerts.error }}</p>
+    <p v-if="lowSpace && tab !== '概览'" class="warning" role="alert">{{ drive }} 剩余空间低于 {{ limit }} GiB。可在清理预览中检查候选文件。</p>
     <p v-if="busy || message" role="status">{{ busy || message }} {{ busy === '扫描中' ? '已检查 ' + progress.toLocaleString() + ' 项' : '' }}</p>
     <template v-if="tab === '概览' && capacity">
       <div class="metrics">
         <section>已用空间 · {{ capacity[0] ? ((1 - capacity[1] / capacity[0]) * 100).toFixed(1) + '%' : '—' }}<b>{{ size(capacity[0] - capacity[1]) }}</b>
           <div class="fill"><i :style="{width: (capacity[0] ? 100 - capacity[1] / capacity[0] * 100 : 0) + '%'}"/></div></section>
-        <section>剩余空间<b>{{ size(capacity[1]) }}</b><small>共 {{ size(capacity[0]) }}</small></section>
+        <section :title="'共 ' + size(capacity[0])">剩余空间<b>{{ size(capacity[1]) }}</b>
+          <small v-if="diskAlerts.error" class="limit-note error" role="alert" :title="diskAlerts.error">提醒服务异常 · {{ diskAlerts.error }}</small>
+          <small v-else-if="lowSpace" class="limit-note low" role="alert" title="可在智能清理中检查候选文件">剩余空间低于 {{ limit }} GiB</small>
+          <small v-else class="limit-note">共 {{ size(capacity[0]) }}</small>
+        </section>
         <section><button class="metric-link" @click="review()">预计可清理 ↗<b class="accent">{{ preview ? size(cleanable) : '待扫描' }}</b></button></section>
         <section>已用空间变化<b>{{ first ? delta(used(latest) - used(first)) : '—' }}</b><small>{{ first ? '近 ' + period + ' 天内首尾两次扫描' : '需在所选时段扫描两次' }}</small></section>
       </div>
@@ -377,8 +420,8 @@ function queryWsl() {
         </button>
       </div>
       <p v-if="scope">当前目录 · {{ scope }} <button class="btn-secondary" @click="review()">取消限定</button></p>
-      <p v-if="items.length" class="hint">{{ group ? explain(group) : '内置项至少 7 天未修改。自定义规则匹配的文件需逐项核对。' }}</p>
-      <p v-if="items.length >= 5000" class="warning">已达到本次 5,000 项上限，预览仅包含部分候选文件。</p>
+      <p v-if="items.length" class="hint">{{ group ? explain(group) : '临时文件、浏览器缓存和增量索引至少保留 7 天。Rust 依赖中间文件保留 24 小时，崩溃转储保留 30 天。后两类和自定义项不参与快捷选择。' }}</p>
+      <p v-if="items.length >= 5000" class="warning">最多列出体积最大的 5,000 项，清理后可重新扫描。</p>
       <div v-if="items.length" class="guide">
         <div><h3>已选 {{ selected.length }} 项 · {{ size(totalSelected) }}</h3>
           <template v-if="capacity">预计剩余 {{ size(Math.min(capacity[0],capacity[1] + totalSelected)) }}</template>
@@ -386,6 +429,7 @@ function queryWsl() {
           <div v-if="quick.length">可选入本页 {{ quick.length }} 个内置项，合计 {{ size(quick.reduce((n,i) => n + items[i].bytes,0)) }}{{ deficit ? '，按大小选至达到提醒线' : '' }}。</div>
           <div v-if="selectedRisk">{{ selectedRisk }}</div>
         </div>
+        <button v-if="dependencyPage.length" class="btn-secondary" :disabled="!!busy" @click="selected.push(...dependencyPage)">勾选本页 {{ dependencyPage.length }} 个 Rust 依赖中间文件</button>
         <button v-if="quick.length" class="btn-secondary" :disabled="!!busy" @click="selected.push(...quick)">选入 {{ quick.length }} 项</button>
         <button class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">确认所选项目</button>
       </div>
@@ -417,7 +461,7 @@ function queryWsl() {
           <AppIcon name="chevDown" :size="12"/>
         </button>
         <button v-if="hasWsl" class="disclosure" :aria-expanded="expanded === 'wsl'"
-          @click="expanded = expanded === 'wsl' ? '' : 'wsl'">
+          :disabled="!!busy" @click="toggleWsl">
           WSL 虚拟磁盘 <span v-if="Object.keys(distros).length">{{ Object.keys(distros).length }} 个发行版</span>
           <AppIcon name="chevDown" :size="12"/>
         </button>
@@ -439,17 +483,21 @@ function queryWsl() {
         <h3>虚拟磁盘 · {{ drive }}</h3>
         <div v-for="(bytes, path) in latest?.wsl" :key="path" class="row"><span>{{ path }}</span>{{ size(bytes) }}</div>
         <p v-if="!latest || !Object.keys(latest.wsl).length">{{ latest ? '未检测到 ext4.vhdx。' : '扫描后显示 ext4.vhdx 文件。' }}</p>
-        <h3>离线压缩</h3>
-        <p>先备份并手动停止 WSL，再扫描所在磁盘。仅允许压缩已匹配的 WSL 2 虚拟磁盘，应用不会自动关停发行版或提权。</p>
-        <div v-for="(path, name) in preview?.images" :key="name" class="row">
-          <span>{{ name }} · {{ path }}</span>
-          <button class="btn-secondary" :disabled="!!busy" @click="compactName = String(name)">压缩虚拟磁盘</button>
+        <div class="heading"><h3>离线压缩 · 所有本地磁盘</h3>
+          <button class="btn-secondary" :disabled="!!busy" @click="probeWsl">重新检测</button>
         </div>
-        <p v-if="!preview || !Object.keys(preview.images).length">当前扫描没有可供压缩的已注册磁盘。</p>
+        <p>先备份并保存工作，退出 Docker Desktop 等使用 WSL 的应用。在终端执行 <code>wsl --shutdown</code> 会停止所有发行版。停止后点「重新检测」，无需重扫整盘。</p>
+        <div v-for="row in offline?.rows" :key="row.name" class="row cache-row">
+          <span><strong>{{ row.name }}</strong> · {{ row.path }}
+            <small v-if="row.reason">{{ row.reason }}</small>
+          </span>
+          <button v-if="row.reason === null" class="btn-secondary" :disabled="!!busy" @click="compactName = row.name">压缩虚拟磁盘</button>
+        </div>
+        <p v-if="!offline && !busy">请在停止 WSL 后重新检测磁盘状态。</p>
         <h3>Linux 根分区</h3>
         <OptionSelect :model-value="distro" @update:model-value="distro = String($event)" :disabled="!!busy" aria-label="WSL 发行版"
           :options="['', ...Object.keys(distros)].map(value => ({value,label:value || '默认发行版'}))" :menu-width="220"/>
-        <p>查询可能启动所选发行版，并使本次压缩预览失效。Linux 内部可用空间不能直接换算为 Windows 可回收空间。</p>
+        <p>查询可能启动所选发行版，之后需停止 WSL 并重新检测。Linux 内部可用空间不能直接换算为 Windows 可回收空间。</p>
         <button class="btn-secondary" :disabled="!!busy" @click="queryWsl">读取内部空间</button>
         <p v-if="wsl">总计 {{ size(wsl.total) }} · 已用 {{ size(wsl.used) }} · 可用 {{ size(wsl.free) }}</p>
       </section>
@@ -507,6 +555,10 @@ input[type=checkbox] { accent-color:var(--accent); }
 .metric-link:hover { color:var(--accent); }
 small { color:var(--text-muted); font-size:var(--text-xs); line-height:1.6; }
 .row small,.metrics small { display:block; margin-top:4px; }
+.setting :deep(.opt-trigger) { width:132px; }
+.limit-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.limit-note.low { color:var(--warning); }
+.limit-note.error { color:var(--danger); }
 .fill { margin-top:12px; height:5px; border-radius:4px; overflow:hidden; background:var(--border); }
 .fill i { display:block; height:100%; background:var(--accent); }
 .history { margin-top:14px; }
@@ -515,6 +567,7 @@ small { color:var(--text-muted); font-size:var(--text-xs); line-height:1.6; }
 .row strong { font-weight:500; }
 label.row { cursor:pointer; padding-inline:6px; }
 label.row:has(input:checked) { background:var(--accent-soft); }
+code { user-select:text; background:var(--sunken); padding:2px 5px; border-radius:4px; }
 .warning { padding: 10px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--text); }
 input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); background: var(--panel-bg); color: var(--text); border-radius: 6px; }
 .disk-page { font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text); }
