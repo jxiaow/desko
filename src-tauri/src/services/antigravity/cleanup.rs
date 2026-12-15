@@ -1,16 +1,35 @@
 //! Older AGY versions stored temporary homes under each profile. New sessions
 //! use LOCALAPPDATA. Only enqueue exact, already-observed temporary homes.
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::Mutex,
     time::Duration,
 };
 
-static UNRESOLVED: AtomicUsize = AtomicUsize::new(0);
+// Retain exact failed homes so that a later switch or refresh can retry
+// without walking a profile that may now contain an active login.
+static PENDING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 pub(super) fn unresolved() -> bool {
-    UNRESOLVED.load(Ordering::Acquire) != 0
+    !PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+fn finish(path: &Path) {
+    PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(path);
+}
+
+pub(super) fn retry_pending() {
+    let paths = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for path in paths {
+        if remove(&path).is_ok() {
+            finish(&path);
+        }
+    }
 }
 
 fn directory(path: &Path) -> io::Result<bool> {
@@ -58,7 +77,13 @@ pub(super) fn dispose(path: PathBuf) {
     let Err(first) = remove(&path) else { return };
     // A just-exited CLI or scanner can hold a handle briefly. Never wait for
     // that handle on the UI thread, change ACLs, or rescan for new sessions.
-    UNRESOLVED.fetch_add(1, Ordering::AcqRel);
+    if !PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.clone())
+    {
+        return;
+    }
     if let Err(e) = std::thread::Builder::new()
         .name("agy-cleanup".into())
         .spawn(move || {
@@ -66,15 +91,22 @@ pub(super) fn dispose(path: PathBuf) {
             let outcome = retry(
                 || match original.take() {
                     Some(e) => Err(e),
-                    None => remove(&path),
+                    None if PENDING
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(&path) =>
+                    {
+                        remove(&path)
+                    }
+                    None => Ok(()),
                 },
-                &[150, 600, 1800],
+                &[150, 600, 1800, 5000, 15000],
             );
             match outcome {
                 Ok(()) => {
-                    UNRESOLVED.fetch_sub(1, Ordering::AcqRel);
+                    finish(&path);
                 }
-                Err(e) => eprintln!("AGY 临时目录仍未清理，启动时将重试：{e}"),
+                Err(e) => eprintln!("AGY 临时目录仍未清理，切换或刷新时将重试：{e}"),
             }
         })
     {
@@ -120,6 +152,12 @@ pub(super) fn children(root: &Path, prefix: &str, strict: bool) -> io::Result<()
     })
 }
 
+static SCAN_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn scan_failed() -> bool {
+    SCAN_FAILED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 pub(super) fn startup(profiles: &Path, base: Option<PathBuf>) {
     let legacy = visit(profiles, |profile| {
         if !directory(&profile)? {
@@ -130,7 +168,9 @@ pub(super) fn startup(profiles: &Path, base: Option<PathBuf>) {
     });
     let local = base.map_or(Ok(()), |base| visit(&base, |p| children(&p, "", false)));
     if let Err(e) = legacy.and(local) {
-        UNRESOLVED.fetch_add(1, Ordering::AcqRel);
+        // An unreadable root is not a known temporary home. Never queue
+        // the profile itself for deletion or retry a broad scan at runtime.
+        SCAN_FAILED.store(true, std::sync::atomic::Ordering::Release);
         eprintln!("AGY 临时目录检查未完成：{e}");
     }
 }
@@ -175,6 +215,20 @@ mod tests {
         .is_err());
         assert_eq!(other, 1);
     }
+    #[test]
+    fn retry_removes_only_pending_homes_even_after_background_retries_end() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let stale = root.join(uuid::Uuid::new_v4().to_string());
+        let live = root.join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&stale).unwrap();
+        fs::create_dir(&live).unwrap();
+        PENDING.lock().unwrap().insert(stale.clone());
+        retry_pending();
+        assert!(!stale.exists() && live.is_dir());
+        assert!(!PENDING.lock().unwrap().contains(&stale));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn only_known_temporary_homes() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

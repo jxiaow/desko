@@ -10,6 +10,9 @@ use std::{
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod windows;
+#[cfg(windows)]
+#[path = "sessions.rs"]
+mod sessions;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -158,6 +161,16 @@ impl Target {
         }
     }
 
+    pub fn stop_sessions(&self) -> Result<(), String> {
+        match self {
+            Self::Wsl { .. } => self.wsl("stop", None).map(|_| ()),
+            #[cfg(windows)]
+            Self::Windows => sessions::stop(&native_bin()?),
+            #[cfg(not(windows))]
+            Self::Windows => Err("需要 Windows 桌面版 Desko".into()),
+        }
+    }
+
     pub fn switch(&self, credential: &Value) -> Result<(), String> {
         match self {
             Self::Wsl { .. } => self.wsl("switch", Some(credential)).map(|_| ()),
@@ -278,19 +291,6 @@ fn native_status() -> Result<Value, String> {
 #[cfg(windows)]
 fn native_switch(credential: &Value) -> Result<(), String> {
     let exe = native_bin()?;
-    let mut tasklist = background(Path::new("tasklist.exe"));
-    tasklist.args(["/FI", "IMAGENAME eq agy.exe", "/FO", "CSV", "/NH"]);
-    let (processes, success) = capture(tasklist, Duration::from_secs(8))?;
-    if !success {
-        return Err("无法确认 Windows AGY 是否已退出".into());
-    }
-    if String::from_utf8_lossy(&processes)
-        .to_ascii_lowercase()
-        .contains("\"agy.exe\"")
-    {
-        return Err("请先退出 Windows 上运行中的 AGY 会话".into());
-    }
-
     use codex_core::modules::atomic_write::{
         remove_file_locked, write_secret_string_atomic as write,
     };
@@ -299,6 +299,7 @@ fn native_switch(credential: &Value) -> Result<(), String> {
     let use_keyring = !file_only();
     let system = if use_keyring { windows::read()? } else { None };
     let serialized = serde_json::to_string(credential).map_err(|_| "AGY 凭据格式无效")?;
+    sessions::ensure_stopped(&exe)?;
     if use_keyring {
         windows::write(Some(&serialized))?;
     }
@@ -379,6 +380,14 @@ fn quota_root(profile: &Path) -> PathBuf {
 
 #[path = "cleanup.rs"]
 mod cleanup;
+
+pub(crate) fn retry_cleanup() {
+    cleanup::retry_pending();
+}
+
+pub(crate) fn cleanup_scan_failed() -> bool {
+    cleanup::scan_failed()
+}
 
 pub(crate) fn cleanup_pending() -> bool {
     cleanup::unresolved()

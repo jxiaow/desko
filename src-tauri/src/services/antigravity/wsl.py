@@ -3,10 +3,14 @@ import json
 import os
 import pathlib
 import re
+import select
+import signal
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import ExitStack
 
 HOME = pathlib.Path.home()
 GEMINI = pathlib.Path(os.environ.get("GEMINI_HOME") or HOME / ".gemini")
@@ -78,17 +82,70 @@ def store(tool, value):
         raise ValueError("无法更新 WSL 的 Antigravity Secret Service 凭据")
 
 
-def switch(exe, credential):
-    for path in pathlib.Path("/proc").glob("[0-9]*/comm"):
-        try:
-            if (path.stat().st_uid == os.getuid()) and path.read_text().strip() == "agy":
-                raise ValueError("请先退出此 WSL 用户下运行中的 AGY 会话")
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
+def sessions(exe):
+    for proc in pathlib.Path("/proc").iterdir():
+        if not proc.name.isdigit() or int(proc.name) == os.getpid():
             continue
+        try:
+            if proc.stat().st_uid != os.getuid() or (proc / "comm").read_text(errors="replace").strip() != "agy":
+                continue
+            if not (proc / "exe").samefile(exe):
+                raise ValueError("检测到不同安装路径的 AGY，未自动结束该进程，账号未切换")
+            yield proc
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except PermissionError as error:
+            raise ValueError("无法核实 WSL AGY 进程权限，账号未切换") from error
+
+
+def ensure_stopped(exe):
+    if next(sessions(exe), None) is not None:
+        raise ValueError("AGY 在切换期间重新启动，账号未切换，请重试")
+
+
+def stop_sessions(exe):
+    # Pin identity before signalling. Never use a process group or stop the distro.
+    poll = select.poll()
+    handles = set()
+    with ExitStack() as stack:
+        for proc in sessions(exe):
+            if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+                raise ValueError("自动退出 AGY 需要支持 pidfd 的 WSL 内核和 Python 3.9 或更高版本")
+            try:
+                fd = os.pidfd_open(int(proc.name))
+                stack.callback(os.close, fd)
+                if proc.stat().st_uid != os.getuid() or not (proc / "exe").samefile(exe):
+                    raise ValueError("AGY 进程已变化，请重试")
+                handles.add(fd)
+                poll.register(fd, select.POLLIN)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError as error:
+                raise ValueError("无法安全识别 WSL AGY 会话，账号未切换") from error
+        for fd in handles:
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except OSError as error:
+                raise ValueError("无法自动退出 WSL AGY，账号未切换") from error
+        end = time.monotonic() + 5
+        while handles:
+            ready = poll.poll(max(0, int((end - time.monotonic()) * 1000)))
+            if not ready:
+                raise ValueError("等待 WSL AGY 退出超时，账号未切换")
+            for fd, _ in ready:
+                poll.unregister(fd)
+                handles.remove(fd)
+    ensure_stopped(exe)
+
+
+def switch(exe, credential):
     tool, old_secret = keyring()
     path = GEMINI / TOKEN
     previous = read(path)
     encoded = json.dumps(credential, ensure_ascii=False)
+    ensure_stopped(exe)
     stored = False
     try:
         if old_secret is not None:
@@ -164,6 +221,9 @@ def main():
         _, secret = keyring()
         version = run([exe, "--version"], 8)
         return {"version": version.stdout.strip()[:100], "credential": json.loads(secret or read(GEMINI / TOKEN) or "null")}
+    elif action == "stop":
+        stop_sessions(exe)
+        return {}
     elif action == "switch":
         switch(exe, json.load(sys.stdin))
         return {}

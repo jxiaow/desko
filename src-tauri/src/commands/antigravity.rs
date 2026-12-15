@@ -23,6 +23,7 @@ static LOGIN_SESSION: std::sync::Mutex<Option<(u64, runtime::LoginSession)>> =
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Request {
     List { #[serde(default)] background: bool },
+    CleanupStatus,
     TodayUsage,
     History {
         query: Option<String>,
@@ -358,10 +359,14 @@ pub async fn antigravity_action(
             write_export(app.clone(), epoch, path, content).await?;
             return Ok(Value::Null);
         }
+        Request::CleanupStatus => return Ok(json!(runtime::cleanup_pending())),
         Request::List { background } => {
-            let targets = worker(move || Ok(runtime::account_targets(background))).await?;
+            let targets = worker(move || {
+                if !background { runtime::retry_cleanup(); }
+                Ok(runtime::account_targets(background))
+            }).await?;
             alive(&state, epoch)?;
-            return Ok(json!({"accounts": agy::public(&accounts(&state)?), "targets": targets, "cleanupPending": runtime::cleanup_pending()}));
+            return Ok(json!({"accounts": agy::public(&accounts(&state)?), "targets": targets, "cleanupPending": runtime::cleanup_pending(), "cleanupScanFailed": runtime::cleanup_scan_failed()}));
         }
         Request::Status { target, background } => {
             let _guard = STATUS_SWITCH.lock().await;
@@ -545,6 +550,15 @@ pub async fn antigravity_action(
             let handle = app.clone();
             worker(move || {
                 let state = handle.state::<AppState>();
+                // Validate the selection before interrupting an interactive CLI.
+                alive(&state, epoch)?;
+                agy::token(&active(&mut accounts(&state)?, &id)?.credential)?;
+                if LOGIN_SESSION.lock().map_err(|_| "无法检查 AGY 登录状态")?.is_some() {
+                    return Err("正在进行 AGY 授权，请先完成或取消授权".into());
+                }
+                target.stop_sessions()?;
+                runtime::retry_cleanup();
+                alive(&state, epoch)?;
                 let current = target.status()?["credential"].clone();
                 // A newer token from the same authorization can be kept after a successful switch.
                 alive(&state, epoch)?;
@@ -581,6 +595,7 @@ pub async fn antigravity_action(
             .await
         }
         Request::List { .. }
+        | Request::CleanupStatus
         | Request::Status { .. }
         | Request::TodayUsage
         | Request::History { .. }

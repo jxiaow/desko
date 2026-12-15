@@ -9,6 +9,7 @@ test('pending AGY cleanup does not block startup or other modules', async ({ pag
     const invoke = backend.invoke.bind(backend)
     backend.invoke = async (command: string, args: any) => {
       if (command !== 'antigravity_action') return invoke(command, args)
+      if (args.request.action === 'cleanupStatus') return false
       if (args.request.action === 'list') {
         return { accounts: [], cleanupPending: true, targets: { distros: [], runningDistros: [] } }
       }
@@ -19,6 +20,9 @@ test('pending AGY cleanup does not block startup or other modules', async ({ pag
   await expect(warning).toHaveCount(0)
   await page.getByRole('link', { name: 'Antigravity', exact: true }).click()
   await expect(warning).toBeVisible()
+  await expect(warning).not.toContainText('重启')
+  await expect(warning).toHaveCount(0)
+  await expect(page.locator('.agy-page')).toBeVisible()
   await page.getByRole('link', { name: /笔记/ }).click()
   await expect(warning).not.toBeVisible()
 })

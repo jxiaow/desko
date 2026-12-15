@@ -30,6 +30,7 @@ export interface AgyImportResult {
 }
 export interface AgyInventory {
   cleanupPending?: boolean
+  cleanupScanFailed?: boolean
   accounts: AgyAccount[]
   targets: { distros: string[]; runningDistros: string[]; wslError?: string }
 }

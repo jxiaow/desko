@@ -33,6 +33,7 @@ type QuotaRefreshSource = 'all' | 'selected' | 'account'
 
 const accounts = ref<AgyAccount[]>([])
 const cleanupPending = ref(false)
+const cleanupScanFailed = ref(false)
 const distros = ref<string[]>([])
 const localTarget = ref('')
 const statuses = ref<Record<string, AgyStatus>>({})
@@ -168,6 +169,19 @@ watch(agyAccountsViewRequest, () => changeView('accounts'))
 watch([view, pageActive], ([section, active]) => {
   if (active && ['sessions', 'usage'].includes(section) && !history.value) void loadHistory()
 })
+// Check only the outstanding counter while the native cleanup worker retries.
+// Do not refresh quotas, enumerate WSL or stop a CLI on page entry.
+watch([cleanupPending, pageActive, checking], ([pending, active, busy], _, onCleanup) => {
+  if (!pending || !active || busy) return
+  let cancelled = false
+  const timers = [1000, 3500, 9000, 25000].map(ms => setTimeout(async () => {
+    try {
+      const remaining = await agyAction<boolean>('cleanupStatus')
+      if (!cancelled && remaining === false) cleanupPending.value = false
+    } catch { /* The next inventory refresh will reconcile the status. */ }
+  }, ms))
+  onCleanup(() => { cancelled = true; timers.forEach(timer => clearTimeout(timer)) })
+})
 let inventoryRevision = -1
 watch([agyAccountsRevision, pageActive, view, checking, loaded], async ([revision, active, section, busy, ready], _, onCleanup) => {
   if (!active || !ready || busy || (section !== 'accounts' && section !== 'trash') || revision === inventoryRevision) return
@@ -176,6 +190,7 @@ watch([agyAccountsRevision, pageActive, view, checking, loaded], async ([revisio
   try {
     const inventory = await agyAction<AgyInventory>('list')
     if (current && revision === agyAccountsRevision.value && !checking.value) {
+      cleanupScanFailed.value = !!inventory.cleanupScanFailed
       cleanupPending.value = !!inventory.cleanupPending
       accounts.value = inventory.accounts
       inventoryRevision = revision
@@ -216,6 +231,7 @@ async function load() {
   await run('正在检查账号…', async () => {
     const revision = agyAccountsRevision.value
     const inventory = await agyAction<AgyInventory>('list')
+    cleanupScanFailed.value = !!inventory.cleanupScanFailed
     cleanupPending.value = !!inventory.cleanupPending
     accounts.value = inventory.accounts
     inventoryRevision = revision
@@ -412,7 +428,7 @@ async function applySwitch() {
   if (!switchRow.value) return
   const row = switchRow.value
   const next = switchTarget.value
-  await run('正在切换账号…', async () => {
+  await run('正在退出目标环境的 AGY 并切换账号…', async () => {
     const result = await agyAction<{ email: string }>('switch', {
       id: row.id, target: agyTarget(next),
     })
@@ -577,7 +593,10 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
     </div>
     <template v-else>
       <p v-if="checking && !modal && !quotaRefresh" class="switch-line" role="status"><AppIcon name="refresh" :size="12" />{{ checking }}</p>
-      <p v-if="cleanupPending" class="agy-error" role="status">AGY 临时凭据清理尚未完成。请稍后刷新，若提示仍在，请关闭 AGY 后重启 Desko 重试。</p>
+      <p v-if="cleanupPending" class="agy-error" role="status">AGY 临时凭据清理尚未完成。切换账号时会自动重试。
+        <button type="button" class="btn-secondary" :disabled="!!checking" @click="load">重试清理</button>
+      </p>
+      <p v-if="cleanupScanFailed" class="agy-error" role="status">启动时无法检查部分 AGY 临时目录，请检查目录访问权限。</p>
       <p v-if="error && !modal && (saved.length || trash)" class="agy-error" role="alert">{{ error }}</p>
 
       <div v-if="trash" class="thr-view">
@@ -773,7 +792,7 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
         </div>
         <p v-if="statuses[switchTarget]?.email" class="switch-scope"><span>当前账号</span><span>{{ statuses[switchTarget].email }}</span></p>
       </div>
-      <p class="switch-note warn"><AppIcon name="alert" :size="12" /><span>切号前请退出{{ switchWsl ? '目标发行版' : ' Windows' }}中正在运行的 AGY 会话。</span></p>
+      <p class="switch-note warn"><AppIcon name="alert" :size="12" /><span>确认后将自动{{ switchWsl ? '退出所选发行版当前用户的' : '结束当前 Windows 登录会话中的' }} AGY 进程。正在执行的任务会中断，请先保存工作。</span></p>
     </CodexAccountConfirm>
 
     <Teleport to="body">
