@@ -4,9 +4,20 @@ use serde_json::Value;
 use tauri::WebviewWindow;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Target {
+    Folder(usize),
+    Large(usize),
+    Cache(String),
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Request {
     Drives,
+    Reveal { token: String, target: Target },
+    PrepareRecycle { token: String, targets: Vec<Target> },
+    Recycle { token: String, ticket: String },
     Branch { token: String, id: usize },
     Rules,
     SaveRules { rules: Vec<disk_core::rules::Rule> },
@@ -144,7 +155,79 @@ mod native {
         epoch: u64,
         items: Vec<Candidate>,
         tree: Tree,
+        drive: std::path::PathBuf,
+        caches: BTreeMap<String, u64>,
+        pending: Option<(String, Vec<(windows::RecycleItem, bool)>)>,
     }
+    impl Preview {
+        fn resolve(&self, target: Target) -> Option<(std::path::PathBuf, bool, u64)> {
+            match target {
+                Target::Folder(id) => Some((
+                    self.tree.folder(&self.drive, id)?,
+                    true,
+                    self.tree.branch(id)?.total,
+                )),
+                Target::Large(index) => {
+                    let (path, size) = self.tree.large.get(index)?;
+                    if path.contains(char::REPLACEMENT_CHARACTER) {
+                        return None;
+                    }
+                    Some((path.into(), false, *size))
+                }
+                Target::Cache(key) => {
+                    let size = *self.caches.get(&key)?;
+                    let (_, path) = key.split_once(" · ")?;
+                    if path.contains(char::REPLACEMENT_CHARACTER) {
+                        return None;
+                    }
+                    Some((path.into(), true, size))
+                }
+            }
+        }
+    }
+
+    // Keep Explorer's native warnings, including the warning when the bin cannot fit the item.
+    // Never retry a failed Shell operation with a filesystem delete.
+    fn recycle(paths: Vec<std::path::PathBuf>) -> Result<(), String> {
+        use ::windows::{
+            core::HSTRING,
+            Win32::{System::Com::*, UI::Shell::*},
+        };
+        std::thread::spawn(move || unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+                .ok()
+                .map_err(|e| e.to_string())?;
+            let result = (|| -> ::windows::core::Result<bool> {
+                let operation: IFileOperation =
+                    CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+                operation.SetOperationFlags(
+                    FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING,
+                )?;
+                for path in &paths {
+                    let item: IShellItem =
+                        SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None)?;
+                    operation.DeleteItem(&item, None)?;
+                }
+                operation.PerformOperations()?;
+                Ok(!operation.GetAnyOperationsAborted()?.as_bool())
+            })();
+            CoUninitialize();
+            match result {
+                Ok(true)
+                    if paths
+                        .iter()
+                        .all(|path| matches!(path.try_exists(), Ok(false))) =>
+                {
+                    Ok(())
+                }
+                Ok(_) => Err("回收操作已取消或未完成，请检查文件状态".to_string()),
+                Err(e) => Err(format!("Windows 回收操作失败：{e}")),
+            }
+        })
+        .join()
+        .map_err(|_| "无法调用 Windows 回收站".to_string())?
+    }
+
     struct Offline {
         generation: u64,
         token: String,
@@ -302,6 +385,7 @@ mod native {
             Ok(())
         };
         check()?;
+
         let response = match request {
             Request::Rules => json!(cleanup_rules(None)?),
             Request::SaveRules { rules } => {
@@ -410,13 +494,85 @@ mod native {
                     epoch,
                     items,
                     tree,
+                    drive: drive.into(),
+                    caches: snap.caches,
+                    pending: None,
                 });
                 result
+            }
+            Request::Reveal { token, target } => {
+                let slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let preview = slot
+                    .as_ref()
+                    .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
+                    .ok_or("预览已失效，请重新扫描")?;
+                let (path, _, _) = preview.resolve(target).ok_or("扫描结果中找不到此项目")?;
+                tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            Request::PrepareRecycle { token, targets } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let preview = slot
+                    .as_mut()
+                    .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
+                    .ok_or("预览已失效，请重新扫描")?;
+                preview.pending = None;
+                if targets.is_empty() || targets.len() > 100 {
+                    return Err("每次可回收 1 至 100 个项目".into());
+                }
+                let mut pending: Vec<(windows::RecycleItem, bool)> = vec![];
+                let mut rows = vec![];
+                for target in targets {
+                    let (path, directory, size) =
+                        preview.resolve(target).ok_or("扫描结果中找不到此项目")?;
+                    if pending.iter().any(|(item, _)| {
+                        item.path.starts_with(&path) || path.starts_with(&item.path)
+                    }) {
+                        return Err("列表中存在重复项目或包含关系，请只选择上级目录".into());
+                    }
+                    let profile = crate::paths::profile_root();
+                    if profile.starts_with(&path) || path.starts_with(&profile) {
+                        return Err("不能移除 Desko 档案".into());
+                    }
+                    let item = windows::RecycleItem::inspect(&path, directory, size, &check)
+                        .map_err(|e| format!("{} · {e}", path.display()))?;
+                    rows.push(json!({"path":path,"bytes":item.bytes,"files":item.files}));
+                    pending.push((item, directory));
+                }
+                let ticket = uuid::Uuid::new_v4().to_string();
+                let result = json!({"ticket":ticket,"rows":rows});
+                preview.pending = Some((ticket, pending));
+                result
+            }
+            Request::Recycle { token, ticket } => {
+                let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                let preview = slot
+                    .as_mut()
+                    .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
+                    .ok_or("预览已失效，请重新扫描")?;
+                let (_, pending) = preview
+                    .pending
+                    .take()
+                    .filter(|(id, _)| *id == ticket)
+                    .ok_or("请重新检查要移除的项目")?;
+                let mut paths = Vec::new();
+                for (item, directory) in pending {
+                    if windows::RecycleItem::inspect(&item.path, directory, item.bytes, &check)?
+                        != item
+                    {
+                        return Err("确认期间项目已发生变化，请重新扫描".into());
+                    }
+                    paths.push(item.path);
+                }
+                check()?;
+                *slot = None;
+                recycle(paths)?;
+                Value::Null
             }
             Request::Clean { token, mut indices } => {
                 let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
                 let preview = slot
-                    .as_ref()
+                    .as_mut()
                     .filter(|p| p.token == token && p.epoch == epoch && p.generation == generation)
                     .ok_or("预览已失效，请重新扫描")?;
                 indices.sort_unstable();
@@ -427,18 +583,35 @@ mod native {
                 let mut removed = 0;
                 let mut bytes = 0u64;
                 let selected = indices.len();
+                let mut failures = Vec::new();
+                let mut retry = Vec::new();
                 for i in indices {
                     if check().is_err() {
                         break;
                     }
                     let item = &preview.items[i];
-                    if windows::remove(item).is_some() {
-                        removed += 1;
-                        bytes += item.bytes
+                    match windows::remove_checked(item) {
+                        Ok(()) => {
+                            removed += 1;
+                            bytes += item.bytes;
+                        }
+                        Err(reason) => {
+                            failures.push(json!({"path":item.path,"reason":reason}));
+                            retry.push(item.clone());
+                        }
                     }
                 }
-                *slot = None;
-                json!({"removed":removed,"bytes":bytes,"skipped":selected-removed})
+                let next = uuid::Uuid::new_v4().to_string();
+                let result = json!({"removed":removed,"bytes":bytes,"skipped":selected-removed,
+                    "failures":failures,"retry":retry,"token":next});
+                if retry.is_empty() {
+                    *slot = None;
+                } else {
+                    preview.token = next;
+                    preview.items = retry;
+                    preview.pending = None;
+                }
+                result
             }
         };
         check()?;

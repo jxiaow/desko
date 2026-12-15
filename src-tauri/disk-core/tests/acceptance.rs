@@ -145,14 +145,16 @@ fn dependency_intermediates_require_cargo_layout_hash_and_age() {
     assert!(preview().is_empty());
     fs::write(root.join("target/release/.cargo-lock"), "").unwrap();
     let items = preview();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].path, file);
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().any(|item| item.kind == "Rust 近期构建文件"));
+    let original = items.iter().find(|item| item.path == file).unwrap();
+    assert_eq!(original.kind, "Rust 依赖中间文件");
     #[cfg(windows)]
     {
         let lock = fs::File::open(root.join("target/release/.cargo-lock")).unwrap();
-        assert!(disk_core::windows::remove(&items[0]).is_none());
+        assert!(disk_core::windows::remove(original).is_none());
         drop(lock);
-        assert!(disk_core::windows::remove(&items[0]).is_some());
+        assert!(disk_core::windows::remove(original).is_some());
         assert!(deps.join("libdemo-123456789abcdef0.dll").exists());
     }
 }
@@ -173,4 +175,45 @@ fn offline_probe_rechecks_occupied_image_without_scanning() {
     }
     fs::hard_link(&path, fixture.0.join("second.vhdx")).unwrap();
     assert!(Image::preview(&path).is_err());
+}
+
+#[test]
+fn detached_cargo_cache_needs_build_markers() {
+    let f = Fixture::new();
+    let profile = f.0.join("MoxuBuild/target/debug");
+    let deps = profile.join("deps");
+    fs::create_dir_all(&deps).unwrap();
+    fs::write(profile.join(".cargo-lock"), "").unwrap();
+    for name in [
+        "libcore-0123456789abcdef.rlib",
+        "libcore-0123456789abcdef.dll",
+        "run.exe",
+        "private.pdb",
+    ] {
+        fs::write(deps.join(name), "data").unwrap();
+    }
+    let preview = || scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    assert!(preview().is_empty());
+    fs::create_dir(profile.join(".fingerprint")).unwrap();
+    fs::create_dir(profile.join("build")).unwrap();
+    let items = preview();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].kind, "Rust 近期构建文件");
+}
+
+#[cfg(windows)]
+#[test]
+fn recycle_rejects_virtual_disks_and_changed_directories() {
+    use disk_core::windows::RecycleItem;
+    let f = Fixture::new();
+    let dir = f.0.join("folder");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("test.txt");
+    fs::write(&path, "123").unwrap();
+    let inspect = || RecycleItem::inspect(&dir, true, 3, || Ok(()));
+    let first = inspect().unwrap();
+    fs::rename(&path, dir.join("new.txt")).unwrap();
+    assert!(first != inspect().unwrap());
+    fs::rename(dir.join("new.txt"), dir.join("ext4.vhdx")).unwrap();
+    assert!(inspect().is_err());
 }

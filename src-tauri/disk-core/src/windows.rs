@@ -1,5 +1,9 @@
 use super::*;
-use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+use std::os::windows::{
+    ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use windows_sys::Win32::Storage::FileSystem::*;
 
 fn wide(path: &Path) -> Vec<u16> {
@@ -56,19 +60,33 @@ pub(super) fn preview_identity(path: &Path) -> Option<[u32; 3]> {
 // Match the opened object against its original absolute path, including all parents.
 // Delete via the checked handle so a later path swap cannot redirect deletion.
 pub fn remove(item: &Candidate) -> Option<()> {
+    remove_checked(item).ok()
+}
+
+fn io_reason(err: std::io::Error) -> String {
+    match err.raw_os_error() {
+        Some(32 | 33) => "文件正在使用，请关闭相关应用后重试".into(),
+        Some(5) => "访问被拒绝，请检查权限和只读属性".into(),
+        Some(2 | 3) => "文件已不存在，请重新扫描".into(),
+        _ => err.to_string(),
+    }
+}
+pub fn remove_checked(item: &Candidate) -> Result<(), String> {
     let path = &item.path;
     if let Some(rule) = &item.rule {
         if !rule.matches(path, item.bytes, item.modified) {
-            return None;
+            return Err("文件状态或清理规则已变化，请重新扫描".into());
         }
     } else if eligible(
         path,
         &std::env::temp_dir(),
         std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
         item.modified,
-    )? != item.kind
+    )
+    .ok_or("不再符合清理规则")?
+        != item.kind
     {
-        return None;
+        return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     let _guard = if let Some(profile) = cargo_profile(path).or_else(|| dependency_profile(path)) {
         let lock = fs::OpenOptions::new()
@@ -76,9 +94,15 @@ pub fn remove(item: &Candidate) -> Option<()> {
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(profile.join(".cargo-lock"))
-            .ok()?;
-        if !plain(&lock.metadata().ok()?) {
-            return None;
+            .map_err(|e| {
+                if matches!(e.raw_os_error(), Some(32 | 33)) {
+                    "项目正在构建，请结束构建后重试".to_string()
+                } else {
+                    io_reason(e)
+                }
+            })?;
+        if !plain(&lock.metadata().map_err(io_reason)?) {
+            return Err("文件状态或清理规则已变化，请重新扫描".into());
         }
         Some(lock)
     } else {
@@ -89,14 +113,14 @@ pub fn remove(item: &Candidate) -> Option<()> {
         .share_mode(0)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
+        .map_err(io_reason)?;
+    let meta = file.metadata().map_err(io_reason)?;
     if !plain(&meta)
         || !meta.is_file()
         || meta.len() != item.bytes
-        || meta.modified().ok()? != item.modified
+        || meta.modified().map_err(io_reason)? != item.modified
     {
-        return None;
+        return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     let mut expected: Vec<u16> = "\\\\?\\".encode_utf16().collect();
     expected.extend(path.as_os_str().encode_wide());
@@ -105,10 +129,10 @@ pub fn remove(item: &Candidate) -> Option<()> {
     let n =
         unsafe { GetFinalPathNameByHandleW(handle, actual.as_mut_ptr(), actual.len() as u32, 0) };
     if n as usize != expected.len() || actual[..expected.len()] != expected {
-        return None;
+        return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
-    if identity(&file)? != item.identity {
-        return None;
+    if identity(&file).ok_or("文件存在硬链接或无法验证身份")? != item.identity {
+        return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     (unsafe {
@@ -120,6 +144,7 @@ pub fn remove(item: &Candidate) -> Option<()> {
         )
     } != 0)
         .then_some(())
+        .ok_or_else(|| io_reason(std::io::Error::last_os_error()))
 }
 
 #[cfg(test)]
@@ -171,3 +196,129 @@ mod tests {
 }
 
 pub mod wsl;
+
+// The UI only gets a one-use ticket. Recheck the entire item before handing it to Explorer.
+#[derive(PartialEq)]
+pub struct RecycleItem {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub files: u64,
+    entries: BTreeMap<PathBuf, ([u32; 3], SystemTime, u64)>,
+}
+impl RecycleItem {
+    pub fn inspect(
+        path: &Path,
+        directory: bool,
+        expected: u64,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut result = Self {
+            path: path.into(),
+            bytes: 0,
+            files: 0,
+            entries: BTreeMap::new(),
+        };
+        let user = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        if path.parent().is_none()
+            || path.to_str().is_none()
+            || path.components().count() < 3
+            || user
+                .as_ref()
+                .is_some_and(|u| u.starts_with(path) || (path.parent() == Some(u) && directory))
+        {
+            return Err("不能移除磁盘根目录、用户目录或个人库根目录".into());
+        }
+        let temp = std::env::temp_dir();
+        let inside_temp = path.starts_with(&temp) && path != temp;
+        let mut pending = vec![path.to_owned()];
+        while let Some(entry) = pending.pop() {
+            if result.entries.len() % 256 == 0 {
+                check()?
+            }
+            let meta = fs::symlink_metadata(&entry).map_err(io_reason)?;
+            if entry == path && directory != meta.is_dir() {
+                return Err("项目类型已变化，请重新扫描".into());
+            }
+            if !plain(&meta)
+                || meta.file_attributes() & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN) != 0
+                || rules::protected(&entry)
+                || entry.components().any(|part| {
+                    (!inside_temp && part.as_os_str().eq_ignore_ascii_case("appdata"))
+                        || matches!(
+                            part.as_os_str()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .as_str(),
+                            ".cargo"
+                                | ".aws"
+                                | ".kube"
+                                | ".config"
+                                | "recovery"
+                                | "boot"
+                                | "efi"
+                                | "windowsapps"
+                                | "perflogs"
+                                | "msocache"
+                                | "target"
+                                | ".cargo-lock"
+                                | "ntuser.dat"
+                        )
+                })
+                || entry.extension().is_some_and(|e| {
+                    matches!(
+                        e.to_string_lossy().to_ascii_lowercase().as_str(),
+                        "vhdx" | "vhd" | "sys" | "vmdk" | "vdi" | "qcow2" | "avhdx"
+                    )
+                })
+                || entry
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("Users"))
+                || entry.to_str().is_none()
+            {
+                return Err(format!(
+                    "包含受保护、链接或虚拟磁盘项目，无法移入回收站：{}",
+                    entry.display()
+                ));
+            }
+            if entry == path {
+                let actual = fs::canonicalize(&entry).map_err(io_reason)?;
+                if actual.as_os_str() != std::ffi::OsStr::new(&format!(r"\\?\{}", entry.display()))
+                {
+                    return Err("路径已重定向，请重新扫描".into());
+                }
+            }
+            let file = fs::OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(if meta.is_dir() {
+                    FILE_SHARE_READ | FILE_SHARE_WRITE
+                } else {
+                    0
+                })
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(&entry)
+                .map_err(io_reason)?;
+            let meta = file.metadata().map_err(io_reason)?;
+            if !plain(&meta) {
+                return Err("项目已变化".into());
+            }
+            let id = identity(&file).ok_or("包含硬链接或文件标识不可用")?;
+            if meta.is_dir() {
+                for child in fs::read_dir(&entry).map_err(io_reason)? {
+                    pending.push(child.map_err(io_reason)?.path());
+                }
+            } else if meta.is_file() {
+                result.bytes += meta.len();
+                result.files += 1;
+            } else {
+                return Err("不支持此文件类型".into());
+            }
+            result
+                .entries
+                .insert(entry, (id, meta.modified().map_err(io_reason)?, meta.len()));
+        }
+        if result.bytes != expected {
+            return Err("内容与扫描结果不符，请重新扫描".into());
+        }
+        Ok(result)
+    }
+}

@@ -54,3 +54,9 @@ export interface CleanupRule {
   recursive: boolean
   enabled: boolean
 }
+
+export interface ManualItem {
+  target: { folder: number } | { large: number } | { cache: string }
+  path: string
+  bytes: number
+}

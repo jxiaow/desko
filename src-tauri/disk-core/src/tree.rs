@@ -77,6 +77,24 @@ impl Tree {
         }
         self.large.sort_unstable_by_key(|r| std::cmp::Reverse(r.1));
     }
+    pub fn folder(&self, root: &Path, mut id: usize) -> Option<std::path::PathBuf> {
+        if id == 0 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        while id != 0 {
+            let node = self.nodes.get(id)?;
+            if node.unreadable || node.name.contains(char::REPLACEMENT_CHARACTER) {
+                return None;
+            }
+            parts.push(&node.name);
+            id = node.parent;
+        }
+        let mut path = root.to_owned();
+        path.extend(parts.into_iter().rev());
+        Some(path)
+    }
+
     pub fn branch(&self, id: usize) -> Option<Branch<'_>> {
         let n = self.nodes.get(id)?;
         let mut children: Vec<_> = n

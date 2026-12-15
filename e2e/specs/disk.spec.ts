@@ -42,18 +42,23 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
         case 'rules': return rules
         case 'saveRules': rules = args.request.rules; return rules
         case 'scan': return { root, large, token: 'once', history: [0,9,26,21,38,43,51].map((n,i) => ({
-          ...snap, folders:{...snap.folders, 'C:\\Dev':274e9-n*1e9}, at:snap.at-i*86400000, free:snap.free+n*1e9, caches: { [Object.keys(snap.caches)[0]]: 5e10 - n*7e8 }
+          ...snap, folders:{...snap.folders, 'C:\\Dev':274e9-n*1e9}, at:snap.at-i*86400000, free:snap.free+n*1e9, caches: { [Object.keys(snap.caches)[0]]: 5e10 - n*7e8,
+            'Rust 构建产物 · C:\\Dev\\MoxuBuild\\target\\release\\deps':4e9,
+            'Rust 构建产物 · C:\\Dev\\MoxuBuild\\target\\debug\\build':1e9 }
         })),
           items: [
             { path:'C:\\Users\\Alex\\AppData\\Local\\Temp\\a.tmp', kind:'临时文件',bytes:922e6 },
             { path:'C:\\Users\\Alex\\AppData\\Local\\Temp\\b.tmp', kind:'临时文件',bytes:512 },
             { path:'C:\\Dev\\MoxuBuild\\target\\debug\\incremental\\core\\dep-graph.bin', kind:'Rust 增量缓存',bytes:6e9 },
             { path:'C:\\Dev\\MoxuBuild\\target\\debug\\incremental\\core\\query-cache.bin', kind:'Rust 增量缓存',bytes:3e9 },
-            { path:'C:\\Dev\\target\\release\\deps\\libdemo-123456789abcdef0.rlib',kind:'Rust 依赖中间文件',bytes:800e6 },
+            { path:'C:\\Dev\\MoxuBuild\\target\\release\\deps\\libdemo-123456789abcdef0.rlib',kind:'Rust 依赖中间文件',bytes:800e6 },
             { path:'C:\\Dev\\Logs\\build.log',kind:'规则 · 编译日志',bytes:2e9 },
             ...Array.from({length:61},(_,i) => ({path:'C:\\Temp\\Batch\\cache-'+i+'.tmp',kind:'临时文件',bytes:1000+i}))
           ] }
-        case 'clean': return { removed: 1, skipped: 0, bytes: 512 }
+        case 'prepareRecycle': return {ticket:'ticket1',rows:[{path:large[3][0],files:1,bytes:400e6}]}
+        case 'clean': if (args.request.token === 'once') return { removed:0,skipped:1,bytes:0,token:'retry',
+          failures:[{path:'C:\\Temp\\b.tmp',reason:'文件正在使用'}],retry:[{path:'C:\\Temp\\b.tmp',kind:'临时文件',bytes:512}] }
+          return { removed: 1, skipped: 0, bytes: 512 }
         case 'wsl': return { total: 300, used: 100, free: 200 }
       }
     }
@@ -162,7 +167,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('立即清理')
   await expect(page.getByRole('dialog')).toContainText('1 个自定义规则文件')
   await expect(page.getByRole('dialog')).toContainText('未显示的 65 项')
-  await page.getByRole('dialog').getByText('取消').click()
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
   await click('取消全选')
   await page.getByLabel('搜索清理文件').fill('')
   await click('概览')
@@ -196,6 +201,16 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await expect(page.getByRole('navigation',{name:'目录路径'})).toContainText('Tests')
   await expect(page.getByLabel('搜索大文件')).toHaveValue('run')
   await expect(page.getByText(/run\.log/)).toBeVisible()
+  await choose('操作 C:\\Dev\\Tests\\run.log','加入回收列表')
+  await click('查看回收列表（1）')
+  await click('检查并回收')
+  await expect(page.getByRole('dialog')).toContainText('run.log')
+  expect(await calls()).toContainEqual({action:'prepareRecycle',token:'once',targets:[{large:3}]})
+  await page.screenshot({path:test.info().outputPath('recycle.png')})
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
+  expect((await calls()).some((c:any)=>c.action === 'recycle')).toBe(false)
+  await click('移出列表')
+  await click('空间分析')
   await expect(page.getByText(/build\.pdb/)).toHaveCount(0)
   await page.getByRole('navigation', {name: '目录路径'}).getByRole('button').first().click()
   await expect(page.getByText(/archive\.zip/)).toBeVisible()
@@ -206,6 +221,13 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('取消')
   await click('空间分析')
   await page.getByRole('button', {name:/^开发缓存/}).click()
+  await page.locator('.disk-page').evaluate(e=>e.scrollTop=0)
+  await page.screenshot({path:test.info().outputPath('projects.png')})
+  await click('检查项目 9.13 GiB')
+  await click('勾选当前范围')
+  await expect(page.getByText(/已选 2 个类别 · 3 个文件/)).toBeVisible()
+  await click('取消全选')
+  await click('空间分析')
   await choose('缓存类型','Rust 增量缓存')
   await expect(page.getByText(/MoxuBuild/)).toBeVisible()
   await page.screenshot({path:test.info().outputPath('cache.png')})
@@ -227,7 +249,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await page.locator('.disk-page').evaluate(e=>e.scrollTop=0)
   await page.screenshot({ path: test.info().outputPath('wsl.png') })
   await click('压缩虚拟磁盘')
-  await page.getByRole('dialog').getByText('取消').click()
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
   expect((await calls()).some((c: any) => c.action === 'compact')).toBe(false)
   await click('压缩虚拟磁盘')
   await click('已备份，开始压缩')
@@ -252,11 +274,15 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('查看全部已选')
   await expect(page.getByLabel(/a.tmp/)).toHaveCount(0)
   await click('立即清理')
-  await page.getByRole('dialog').getByText('取消').click()
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
   expect((await calls()).some((c: any) => c.action === 'clean')).toBe(false)
   await click('立即清理')
   await expect(page.getByRole('dialog')).not.toContainText('Rust')
   await click('永久删除')
+  await expect(page.getByText('文件正在使用')).toBeVisible()
+  await click('重试失败项')
+  await click('永久删除')
+  expect(await calls()).toContainEqual({ action:'clean', indices:[0],token:'retry' })
   await expect(page.getByText(/已删除 1 个/)).toBeVisible()
   expect(await calls()).toContainEqual({ action: 'clean', indices: [1], token: 'once' })
   await expect(page.getByText(/请先扫描/)).toBeVisible()
@@ -281,7 +307,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('移除')
   await click('确认移除')
   await expect(page.getByText('构建日志')).toHaveCount(0)
-  expect((await calls()).filter((c: any) => c.action === 'clean')).toHaveLength(1)
+  expect((await calls()).filter((c: any) => c.action === 'clean')).toHaveLength(2)
 })
 
 test('ordinary drives have four tabs and no unrelated prompts', async ({page}) => {

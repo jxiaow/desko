@@ -78,13 +78,13 @@ fn cargo_profile(path: &Path) -> Option<&Path> {
     let session = path.parent()?;
     let inc = session.parent()?.parent()?;
     let profile = inc.parent()?;
-    let target = profile.parent()?;
     let file = path.file_name()?.to_str()?;
     if session.file_name()?.to_str()?.starts_with("s-")
         && inc.ends_with("incremental")
-        && (profile.ends_with("debug") || profile.ends_with("release"))
-        && target.ends_with("target")
-        && target.parent()?.join("Cargo.toml").is_file()
+        && (cargo_layout(profile)
+            || (profile.parent()?.ends_with("target")
+                && (profile.ends_with("debug") || profile.ends_with("release"))
+                && profile.parent()?.parent()?.join("Cargo.toml").is_file()))
         && matches!(
             file,
             "dep-graph.bin" | "query-cache.bin" | "work-products.bin"
@@ -97,22 +97,37 @@ fn cargo_profile(path: &Path) -> Option<&Path> {
 }
 
 // Cargo dependency intermediates only. Never include executables, DLLs or final outputs.
+fn cargo_layout(profile: &Path) -> bool {
+    let Some(target) = profile.parent() else {
+        return false;
+    };
+    target.ends_with("target")
+        && (profile.ends_with("debug") || profile.ends_with("release"))
+        && profile.join(".cargo-lock").is_file()
+        && !rules::protected(profile)
+        && (target
+            .parent()
+            .is_some_and(|root| root.join("Cargo.toml").is_file())
+            || (profile.join(".fingerprint").is_dir()
+                && (target.join(".rustc_info.json").is_file()
+                    || target.join("CACHEDIR.TAG").is_file()
+                    || profile.join("build").is_dir())))
+}
+
 fn dependency_profile(path: &Path) -> Option<&Path> {
     let deps = path.parent()?;
-    if !deps.ends_with("deps") || !matches!(path.extension()?.to_str()?, "rlib" | "rmeta") {
+    if !deps.ends_with("deps") {
         return None;
     }
+    let ext = path.extension()?.to_str()?;
     let (name, hash) = path.file_stem()?.to_str()?.rsplit_once('-')?;
     let profile = deps.parent()?;
-    let target = profile.parent()?;
-    if !name.starts_with("lib")
+    if name.is_empty()
+        || !matches!(ext, "rlib" | "rmeta" | "pdb" | "d")
+        || (matches!(ext, "rlib" | "rmeta") && !name.starts_with("lib"))
         || hash.len() != 16
         || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-        || !(profile.ends_with("debug") || profile.ends_with("release"))
-        || !target.ends_with("target")
-        || !target.parent()?.join("Cargo.toml").is_file()
-        || !profile.join(".cargo-lock").is_file()
-        || rules::protected(path)
+        || !cargo_layout(profile)
     {
         return None;
     }
@@ -122,6 +137,24 @@ fn dependency_profile(path: &Path) -> Option<&Path> {
 fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
     let mut parts = path.strip_prefix(local).ok()?.iter().map(|p| p.to_str());
     let file = path.file_name()?.to_str()?;
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Ok(relative) = path.strip_prefix(local.join("npm-cache/_cacache/content-v2/sha512")) {
+        let fields: Vec<_> = relative.iter().filter_map(|v| v.to_str()).collect();
+        if let [a, b, c] = fields.as_slice() {
+            if hex(a, 2) && hex(b, 2) && hex(c, 124) {
+                return Some("npm 下载缓存");
+            }
+        }
+    }
+    if path.parent()? == local.join("npm-cache/_logs")
+        && file.ends_with("-debug-0.log")
+        && file.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return Some("npm 运行日志");
+    }
+    if path.parent()? == local.join("D3DSCache") && file.ends_with(".cache") {
+        return Some("DirectX 着色器缓存");
+    }
     if path.parent()? == local.join("CrashDumps") && file.ends_with(".dmp") {
         return Some("应用崩溃转储");
     }
@@ -158,11 +191,12 @@ fn eligible(
     modified: SystemTime,
 ) -> Option<&'static str> {
     let age = modified.elapsed().ok()?.as_secs() / 86400;
-    if age < 1 {
-        return None;
-    }
     if dependency_profile(path).is_some() {
-        return Some("Rust 依赖中间文件");
+        return Some(if age < 1 {
+            "Rust 近期构建文件"
+        } else {
+            "Rust 依赖中间文件"
+        });
     }
     if age < 7 {
         return None;
@@ -184,7 +218,7 @@ fn eligible(
         return Some("Rust 增量缓存");
     }
     let kind = local_cache(path, local?)?;
-    if kind == "应用崩溃转储" && age < 30 {
+    if matches!(kind, "应用崩溃转储" | "npm 下载缓存" | "npm 运行日志") && age < 30 {
         return None;
     }
     Some(kind)
@@ -465,6 +499,36 @@ mod tests {
         assert!(!list.accepts(1));
         assert_eq!(list.items.len(), 5000);
         assert_eq!(list.items.iter().map(|r| r.bytes).min(), Some(2));
+    }
+
+    #[test]
+    fn caches_require_exact_roots_and_retention() {
+        let local = Path::new("Local");
+        let classify = |path: &str, days: u64| {
+            eligible(
+                &local.join(path),
+                Path::new("Temp"),
+                Some(local),
+                SystemTime::now() - Duration::from_secs(days * 86400),
+            )
+        };
+        let npm = format!(
+            "npm-cache/_cacache/content-v2/sha512/ab/01/{}",
+            "b".repeat(124)
+        );
+        assert_eq!(classify(&npm, 30), Some("npm 下载缓存"));
+        assert_eq!(classify(&npm, 29), None);
+        assert_eq!(
+            classify("npm-cache/_logs/2026-01-01-debug-0.log", 30),
+            Some("npm 运行日志")
+        );
+        assert_eq!(classify("npm-cache/_logs/keep.log", 90), None);
+        assert_eq!(
+            classify("D3DSCache/demo.cache", 7),
+            Some("DirectX 着色器缓存")
+        );
+        assert_eq!(classify("D3DSCache/demo.cache", 6), None);
+        assert_eq!(classify("Other/D3DSCache/demo.cache", 7), None);
     }
 
     #[test]

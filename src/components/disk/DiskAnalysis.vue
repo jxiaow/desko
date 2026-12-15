@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { isIgnored } from './advice'
+import DiskActions from './DiskActions.vue'
 import OptionSelect from "../shared/OptionSelect.vue"
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
-import { disk, ranked, size, type Branch, type Child, type Preview, type Snapshot } from '../../services/api/disk'
+import { disk, ranked, size, type ManualItem, type Branch, type Child, type Preview, type Snapshot } from '../../services/api/disk'
 import { fileType, treemap } from './analysis'
 
-const emit = defineEmits<{ rule: [folder: string] }>()
+const emit = defineEmits<{ action: [name:string,item:ManualItem]; rule: [folder: string] }>()
 const folderLimit = ref(100)
-const props = defineProps<{ drive: string; snapshot: Snapshot; preview?: Preview; initialFolder?: string; initialFile?: string }>()
+const props = defineProps<{ busy:boolean; ignored:string[]; drive: string; snapshot: Snapshot; preview?: Preview; initialFolder?: string; initialFile?: string }>()
 const trail = ref<{ id: number; name: string }[]>([{ id: 0, name: props.drive }])
 const current = shallowRef(props.preview?.root)
 const loading = ref(false)
@@ -26,8 +28,9 @@ const total = computed(() => current.value?.total ?? folders.value.reduce((n,r) 
 const tiles = computed(() => treemap(folders.value))
 const prefix = computed(() => props.drive + trail.value.slice(1).map(t => t.name + '\\').join(''))
 const data = computed(() => (props.preview?.large ?? props.snapshot.files)
-  .filter(([path]) => trail.value.length === 1 || path.startsWith(prefix.value))
-  .map(([path, bytes]) => ({ path, bytes, kind: fileType(path) })))
+  .map(([path, bytes], index) => ({ path, bytes, kind: fileType(path), index }))
+  .filter(file => (trail.value.length === 1 || file.path.startsWith(prefix.value)) && !isIgnored(file.path, props.ignored)))
+function forward(name:string,item:ManualItem) { emit('action',name,item) }
 const matching = computed(() => {
   const needle = query.value.toLowerCase().trim()
   return data.value.filter(file => file.bytes >= minimum.value * 1024 ** 2 &&
@@ -83,6 +86,8 @@ const filePanel = ref<HTMLElement>()
         <button v-for="(crumb, i) in trail" :key="crumb.id" :disabled="loading || i === trail.length-1"
           @click="navigate(trail.slice(0,i+1))">{{ crumb.name }}</button>
       </nav>
+      <DiskActions v-if="preview && trail.length > 1 && !isIgnored(prefix.slice(0,-1),ignored)" :busy="busy || loading"
+        :item="{target:{folder:trail[trail.length-1].id},path:prefix.slice(0,-1),bytes:total}" @action="forward"/>
       <button v-if="trail.length > 1" class="btn-secondary" :disabled="loading" @click="emit('rule', prefix.slice(0,-1))">为此目录新建规则</button>
       <span>{{ size(total) }} <template v-if="current"> · {{ current.count.toLocaleString() }} 个文件</template></span>
     </header>
@@ -128,7 +133,9 @@ const filePanel = ref<HTMLElement>()
     </div>
     <p>{{ files.length ? '匹配 ' + files.length + ' 项 · ' + size(files.reduce((s,f) => s + f.bytes,0)) : data.length ? '没有匹配的文件，请调整筛选条件。' : '此目录下没有扫描到 ≥ 100 MiB 的文件。' }}
       <button v-if="query || filter || minimum !== 100" class="clear" @click="clearFilters">清除筛选</button></p>
-    <div class="file" v-for="file in files.slice(0, limit)" :key="file.path"><small>{{ file.kind }}</small><span :title="file.path"><strong>{{ file.path.slice(file.path.lastIndexOf('\\') + 1) }}</strong><small>{{ file.path.slice(0,file.path.lastIndexOf('\\') + 1) }}</small></span>{{ size(file.bytes) }}</div>
+    <div class="file" v-for="file in files.slice(0, limit)" :key="file.path"><small>{{ file.kind }}</small><span :title="file.path"><strong>{{ file.path.slice(file.path.lastIndexOf('\\') + 1) }}</strong><small>{{ file.path.slice(0,file.path.lastIndexOf('\\') + 1) }}</small></span>{{ size(file.bytes) }}
+      <DiskActions v-if="preview" :item="{target:{large:file.index},path:file.path,bytes:file.bytes}" :busy="busy" @action="forward"/>
+    </div>
     <button v-if="files.length > limit" class="btn-secondary" @click="limit+=50">显示更多</button>
   </section>
 </template>
