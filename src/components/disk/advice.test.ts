@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { isIgnored, cacheProjects, selectionImpact, cacheFolder, groupsFor, priorityDrive, suggestedIndices } from './advice'
+import { diagnosis, isIgnored, cacheProjects, selectionImpact, cacheFolder, groupsFor, priorityDrive, suggestedIndices } from './advice'
 
 it('prioritizes actual alert deficits then free fraction', () => {
   const drives: Record<string,[number,number]> = { C:[100e9,30e9], D:[500e9,40e9] }
@@ -50,4 +50,23 @@ it('excludes ignored paths and descendants but keeps similarly named siblings', 
   expect(isIgnored('C:\\Dev\\target',ignored)).toBe(true)
   expect(isIgnored('C:\\Dev\\target\\release\\deps',ignored)).toBe(true)
   expect(isIgnored('C:\\Dev\\target2',ignored)).toBe(false)
+})
+
+it('attributes growth to shared project paths and reports distinct library hashes',()=>{
+  const root='C:\\Build\\MoxuBuild\\target\\'
+  const deps='Rust 构建产物 · '+root+'debug\\deps'
+  const inc='Rust 增量缓存 · '+root+'debug\\incremental'
+  const other='Rust 构建产物 · '+root+'release\\deps'
+  const files=['1','2','3','3'].map(hash=>({
+    path:root+'debug\\deps\\libmoxu-'+hash.repeat(16)+'.rlib',kind:'Rust 近期构建文件',bytes:512,
+  }))
+  const result=diagnosis({[deps]:3e9,[inc]:2e9,[other]:15e9},{[deps]:2e9,[inc]:1e9},files)
+  expect(result).toMatchObject({growth:2e9,title:'MoxuBuild',bytes:20e9,available:2048,repeat:{count:3,name:'moxu'}})
+  expect(diagnosis({[other]:15e9},{},[])).toBeUndefined()
+})
+it('never preselects recent outputs, logs or reports',()=>{
+  const rows=['Rust 近期增量缓存','设备日志','本地构建记录','历史测试报告','测试报告'].map((kind,index)=>({kind,index,path:'x',bytes:1}))
+  expect(suggestedIndices(rows,[],0)).toEqual([])
+  expect(selectionImpact(rows)).toContain('编译')
+  expect(selectionImpact(rows)).not.toContain('自定义')
 })

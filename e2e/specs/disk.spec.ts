@@ -59,6 +59,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
         case 'clean': if (args.request.token === 'once') return { removed:0,skipped:1,bytes:0,token:'retry',
           failures:[{path:'C:\\Temp\\b.tmp',reason:'文件正在使用'}],retry:[{path:'C:\\Temp\\b.tmp',kind:'临时文件',bytes:512}] }
           return { removed: 1, skipped: 0, bytes: 512 }
+        case 'linuxCache': return {token:'fixture',root:false,rows:[{label:'/var/tmp',total:300e9,count:42,bytes:200e9,skipped:2}]}
         case 'wsl': return { total: 300, used: 100, free: 200 }
       }
     }
@@ -127,7 +128,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('推荐选择')
   await expect(page.getByText(/预计可达到提醒线/)).toBeVisible()
   await click('取消全选')
-  await click('概览')
+  await click('智能清理')
   await choose('剩余空间提醒','关闭')
   await click('检查该目录')
   await expect(page.getByLabel('选择类别 临时文件')).toHaveCount(0)
@@ -170,13 +171,15 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
   await click('取消全选')
   await page.getByLabel('搜索清理文件').fill('')
-  await click('概览')
-  await click('对比这段时间')
+  await click('智能清理')
+  await click('历史记录')
   await expect(page.getByText(/C:\\Dev 变化最大/)).toBeVisible()
   await page.screenshot({path:test.info().outputPath('history.png')})
   await click('选择对比快照')
   await page.getByRole('menuitemradio').first().click()
-  await click('概览')
+  await click('智能清理')
+  await click('空间管理')
+  await page.getByText('查看占用最多的目录').click()
   await page.getByRole('button',{name:/^C:\\Dev/}).click()
   await expect(page.getByRole('navigation',{name:'目录路径'})).toContainText('Dev')
   await page.getByRole('navigation',{name:'目录路径'}).getByRole('button').first().click()
@@ -196,8 +199,8 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await expect(page.getByText(/archive\.zip/)).toHaveCount(0)
   await page.getByRole('group', { name: '目录列表' }).getByRole('button', { name: /Tests/ }).click()
   await page.getByLabel('搜索大文件').fill('run')
-  await click('概览')
-  await click('空间分析')
+  await click('智能清理')
+  await click('空间管理')
   await expect(page.getByRole('navigation',{name:'目录路径'})).toContainText('Tests')
   await expect(page.getByLabel('搜索大文件')).toHaveValue('run')
   await expect(page.getByText(/run\.log/)).toBeVisible()
@@ -210,7 +213,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
   expect((await calls()).some((c:any)=>c.action === 'recycle')).toBe(false)
   await click('移出列表')
-  await click('空间分析')
+  await click('空间管理')
   await expect(page.getByText(/build\.pdb/)).toHaveCount(0)
   await page.getByRole('navigation', {name: '目录路径'}).getByRole('button').first().click()
   await expect(page.getByText(/archive\.zip/)).toBeVisible()
@@ -219,7 +222,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('为此目录新建规则')
   await expect(page.getByLabel('目标目录')).toHaveValue('C:\\Dev')
   await click('取消')
-  await click('空间分析')
+  await click('空间管理')
   await page.getByRole('button', {name:/^开发缓存/}).click()
   await page.locator('.disk-page').evaluate(e=>e.scrollTop=0)
   await page.screenshot({path:test.info().outputPath('projects.png')})
@@ -227,14 +230,14 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('勾选当前范围')
   await expect(page.getByText(/已选 2 个类别 · 3 个文件/)).toBeVisible()
   await click('取消全选')
-  await click('空间分析')
+  await click('空间管理')
   await choose('缓存类型','Rust 增量缓存')
   await expect(page.getByText(/MoxuBuild/)).toBeVisible()
   await page.screenshot({path:test.info().outputPath('cache.png')})
   await click('检查 8.38 GiB')
   await expect(page.getByLabel(/a.tmp/)).toHaveCount(0)
   await click('取消限定')
-  await click('空间分析')
+  await click('空间管理')
   await page.getByRole('button', {name:/^WSL 虚拟磁盘/}).click()
   expect((await calls()).some((c:any) => c.action === 'wsl')).toBe(false)
   await expect(page.getByText('虚拟磁盘正被占用')).toBeVisible()
@@ -259,6 +262,11 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('读取内部空间')
   await expect(page.getByText(/总计 300 B/)).toBeVisible()
   expect(await calls()).toContainEqual({ action: 'wsl', distro: 'Ubuntu' })
+  await click('分析 Linux 缓存')
+  await click('清理 Linux 缓存')
+  await expect(page.getByRole('dialog')).toContainText('42 个文件')
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
+  expect((await calls()).some((c:any)=>c.action==='cleanLinux')).toBe(false)
   await expect(page.getByText('压缩虚拟磁盘')).toHaveCount(0)
   await click('重新检测')
   await expect(page.getByText('压缩虚拟磁盘')).toBeVisible()
@@ -295,7 +303,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await page.screenshot({ path: test.info().outputPath('rules.png') })
   await click('保存规则')
   await expect(page.getByText(/规则已保存/)).toBeVisible()
-  await click('概览')
+  await click('空间管理')
   await click('智能清理')
   await page.locator('summary').filter({hasText:'自定义清理规则'}).click()
   await expect(page.getByText('构建日志')).toBeVisible()
@@ -310,7 +318,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   expect((await calls()).filter((c: any) => c.action === 'clean')).toHaveLength(2)
 })
 
-test('ordinary drives have four tabs and no unrelated prompts', async ({page}) => {
+test('ordinary drives have two tabs and no unrelated prompts', async ({page}) => {
   await bootUnlocked(page, { settings: {disk_enabled:'true'} }, '/notes')
   await page.evaluate(async () => {
     const path = '/e2e/mocks/backend.ts'
@@ -338,21 +346,65 @@ test('ordinary drives have four tabs and no unrelated prompts', async ({page}) =
   })
   await page.getByRole('link',{name:'磁盘空间'}).click()
   const tabs = page.getByRole('navigation',{name:'磁盘空间视图'})
-  await expect(tabs.getByRole('button')).toHaveText(['概览','空间分析','智能清理','历史记录'])
+  await expect(tabs.getByRole('button')).toHaveText(['智能清理','空间管理'])
   await page.getByRole('button',{name:'重新扫描'}).click()
   await expect(page.getByText('未发现清理候选或大文件')).toBeVisible()
   await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL/)
-  await tabs.getByText('空间分析').click()
+  await tabs.getByText('空间管理').click()
   await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
   await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL/)
   await page.screenshot({path:test.info().outputPath('ordinary.png')})
-  await tabs.getByText('概览').click()
+  await tabs.getByText('智能清理').click()
   await page.getByRole('button',{name:'重新扫描'}).click()
-  await expect(page.getByText('对比这段时间')).toBeVisible()
+  await expect(page.getByText('历史记录')).toBeVisible()
   await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|Node.js|WSL/)
-  await tabs.getByText('空间分析').click()
+  await tabs.getByText('空间管理').click()
   await expect(page.getByRole('button',{name:/^开发缓存/})).toBeVisible()
   await expect(page.locator('.disk-page')).not.toContainText('WSL')
-  await tabs.getByText('历史记录').click()
+  await page.getByRole('button',{name:'历史记录'}).click()
   await expect(page.getByText(/Node\.js/)).toBeVisible()
+})
+
+test('rapid build growth, distinct hashes and report retention', async ({page})=>{
+  await bootUnlocked(page,{settings:{disk_enabled:'true'}},'/notes')
+  await page.evaluate(async()=>{
+    const path='/e2e/mocks/backend.ts'
+    const backend=(await import(/* @vite-ignore */ path)).getBackend()
+    const invoke=backend.invoke.bind(backend)
+    const gb=1024**3
+    const root='C:\\Users\\demo\\AppData\\Local\\MoxuBuild\\target\\debug\\'
+    const snapshot=(hours:number,inc:number,deps:number)=>({
+      at:Date.now()-hours*3600000,total:952*gb,free:(118-inc-deps)*gb,
+      caches:{['Rust 增量缓存 · '+root+'incremental']:inc*gb,['Rust 构建产物 · '+root+'deps']:deps*gb},
+      folders:{},wsl:{},files:[],skipped:0
+    })
+    backend.invoke=async(command:string,args:any)=>{
+      if(command!=='disk_action')return invoke(command,args)
+      switch(args.request.action){
+        case 'drives':return {'C:\\':[952*gb,16*gb]}
+        case 'history':return []
+        case 'scan':return {root:{children:[],direct:0,count:0,total:0},token:'fixture',large:[],
+          history:[snapshot(0,60,42),snapshot(8,2,2),snapshot(16,24,19)],
+          items:[
+            ...Array.from({length:14},(_,i)=>({kind:'Rust 近期构建文件',path:root+'deps\\libmoxu-'+i.toString(16).repeat(16)+'.rlib',bytes:1.5*gb})),
+            {kind:'Rust 近期增量缓存',path:root+'incremental\\moxu-11\\s-test\\dep-graph.bin',bytes:gb},
+            ...[8,32].map(ageDays=>({kind:'历史测试报告',path:'C:\\Dev\\hmtest\\reports\\pc\\'+ageDays+'\\report.html',bytes:4096,ageDays}))
+          ]}
+        default:throw Error('Unexpected disk operation '+args.request.action)
+      }
+    }
+  })
+  await page.getByRole('link',{name:'磁盘空间'}).click()
+  await page.getByRole('button',{name:'开始扫描'}).click()
+  await expect(page.getByText(/14 种构建哈希/)).toBeVisible()
+  await expect(page.getByText(/现已再次增长/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'推荐选择'})).toBeDisabled()
+  await page.screenshot({path:test.info().outputPath('diagnosis.png')})
+  await page.getByLabel('选择类别 历史测试报告').check()
+  await page.getByLabel('测试报告保留期限').click()
+  await page.getByRole('menuitemradio',{name:'报告保留 30 天'}).click()
+  await expect(page.getByText('已选 1 个类别 · 1 个文件')).toBeVisible()
+  await page.getByRole('button',{name:'立即清理'}).click()
+  await expect(page.getByRole('dialog')).toContainText('4.00 KiB')
+  await page.getByRole('dialog').getByRole('button',{name:'取消'}).click()
 })

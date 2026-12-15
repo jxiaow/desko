@@ -11,7 +11,7 @@ export interface Snapshot {
   wsl: Sizes
   skipped: number
 }
-export interface Candidate { path: string; bytes: number; kind: string }
+export interface Candidate { ageDays?:number; path: string; bytes: number; kind: string }
 export interface Preview { root: Branch; large: [string, number][]; history: Snapshot[]; items: Candidate[]; token: string }
 
 export function disk<T>(action: string, args: Record<string, unknown> = {}) {

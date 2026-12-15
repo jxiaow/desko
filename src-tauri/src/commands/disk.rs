@@ -27,6 +27,8 @@ pub enum Request {
     Progress,
     Clean { token: String, indices: Vec<usize> },
     Wsl { distro: Option<String> },
+    LinuxCache { distro: String },
+    CleanLinux { token: String },
     Distros,
     ProbeWsl,
     Compact { token: String, distro: String },
@@ -321,6 +323,59 @@ mod native {
         .collect()
     }
 
+    struct LinuxPlan {
+        distro: String,
+        token: String,
+        digest: String,
+        epoch: u64,
+        generation: u64,
+    }
+    static LINUX: Mutex<Option<LinuxPlan>> = Mutex::new(None);
+
+    fn linux_cache(name: &str, expected: Option<&str>) -> Result<Value, String> {
+        if !distributions().contains_key(name) {
+            return Err("请选择已注册的 WSL 2 发行版".into());
+        }
+        let exe =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到 Windows 目录")?)
+                .join("System32/wsl.exe");
+        let mut cmd = Command::new(exe);
+        cmd.args([
+            "--distribution",
+            name,
+            "--exec",
+            "/usr/bin/python3",
+            "-I",
+            "-S",
+            "-c",
+            include_str!("disk_wsl.py"),
+        ]);
+        if let Some(hash) = expected {
+            cmd.arg(hash);
+        }
+        let mut child = cmd
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let start = Instant::now();
+        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if start.elapsed() > Duration::from_secs(90) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("WSL 操作超时，请重新检查内部空间".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("缓存已变化或无法检查，请确认发行版有 Python 3 后重新分析".into());
+        }
+        serde_json::from_slice(&output.stdout).map_err(|_| "WSL 返回的数据无效".into())
+    }
+
     // Explicit user action only: querying df can start the default distribution.
     fn wsl(distro: Option<String>) -> Result<Value, String> {
         let exe =
@@ -409,6 +464,43 @@ mod native {
             }
             Request::Drives => json!(windows::drives()),
             Request::History { drive } => json!(history(&drive, None)?),
+            Request::LinuxCache { distro } => {
+                let mut slot = OFFLINE.try_lock().map_err(|_| "虚拟磁盘任务进行中")?;
+                *slot = None;
+                let mut plan = LINUX.try_lock().map_err(|_| "WSL 检查中")?;
+                *plan = None;
+                let mut result = linux_cache(&distro, None)?;
+                let digest = result["digest"]
+                    .take()
+                    .as_str()
+                    .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or("WSL 校验失败")?
+                    .to_owned();
+                let token = uuid::Uuid::new_v4().to_string();
+                result["token"] = json!(token);
+                *plan = Some(LinuxPlan {
+                    distro,
+                    digest,
+                    token,
+                    epoch,
+                    generation,
+                });
+                result
+            }
+            Request::CleanLinux { token } => {
+                let mut slot = OFFLINE.try_lock().map_err(|_| "虚拟磁盘任务进行中")?;
+                *slot = None;
+                let plan = LINUX
+                    .try_lock()
+                    .map_err(|_| "WSL 检查中")?
+                    .take()
+                    .filter(|plan| {
+                        plan.epoch == epoch && plan.generation == generation && plan.token == token
+                    })
+                    .ok_or("请重新分析 Linux 缓存")?;
+                check()?;
+                linux_cache(&plan.distro, Some(&plan.digest))?
+            }
             Request::Wsl { distro } => {
                 let mut slot = OFFLINE.try_lock().map_err(|_| "虚拟磁盘任务进行中")?;
                 *slot = None;

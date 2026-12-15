@@ -1,4 +1,5 @@
 //! Read-only inventory. Cleanup receives only entries from the current in-memory scan.
+mod generated;
 pub mod rules;
 pub mod tree;
 use rules::Rule;
@@ -35,11 +36,15 @@ pub struct Candidate {
     pub kind: String,
     #[serde(skip)]
     rule: Option<Rule>,
-    #[serde(skip)]
+    #[serde(rename = "ageDays", serialize_with = "age_days")]
     modified: SystemTime,
     #[cfg(windows)]
     #[serde(skip)]
     identity: [u32; 3],
+}
+
+fn age_days<S: serde::Serializer>(modified: &SystemTime, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u64(modified.elapsed().unwrap_or_default().as_secs() / 86400)
 }
 
 fn plain(meta: &fs::Metadata) -> bool {
@@ -61,7 +66,9 @@ fn cache(path: &Path) -> Option<&'static str> {
         "node_modules" => Some("Node.js"),
         ".gradle" => Some("Gradle"),
         ".hvigor" | ".ohpm" => Some("HarmonyOS"),
-        "playwright-report" | "test-results" | "allure-results" => Some("测试报告"),
+        "worktrees" if parent.ends_with(".codex") => Some("Codex 工作树"),
+        "store" if parent.ends_with("pnpm") => Some("pnpm 存储"),
+        "cache" if parent.ends_with(".hvigor") => Some("HarmonyOS"),
         "incremental" | "deps" | "build" if parent.parent()?.ends_with("target") => {
             Some(if name == "incremental" {
                 "Rust 增量缓存"
@@ -69,7 +76,7 @@ fn cache(path: &Path) -> Option<&'static str> {
                 "Rust 构建产物"
             })
         }
-        _ => None,
+        _ => generated::category(path),
     }
 }
 
@@ -80,15 +87,19 @@ fn cargo_profile(path: &Path) -> Option<&Path> {
     let profile = inc.parent()?;
     let file = path.file_name()?.to_str()?;
     if session.file_name()?.to_str()?.starts_with("s-")
+        && !session.file_name()?.to_str()?.ends_with("-working")
         && inc.ends_with("incremental")
         && (cargo_layout(profile)
             || (profile.parent()?.ends_with("target")
                 && (profile.ends_with("debug") || profile.ends_with("release"))
                 && profile.parent()?.parent()?.join("Cargo.toml").is_file()))
-        && matches!(
+        && (matches!(
             file,
             "dep-graph.bin" | "query-cache.bin" | "work-products.bin"
-        )
+        ) || (file.strip_suffix(".o").is_some_and(|stem| {
+            stem.len() >= 16 && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) && session.join("dep-graph.bin").is_file()
+            && cargo_layout(profile)))
     {
         Some(profile)
     } else {
@@ -191,12 +202,27 @@ fn eligible(
     modified: SystemTime,
 ) -> Option<&'static str> {
     let age = modified.elapsed().ok()?.as_secs() / 86400;
+    if path
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(".codex") || p.eq_ignore_ascii_case("state-generic"))
+    {
+        return None;
+    }
     if dependency_profile(path).is_some() {
         return Some(if age < 1 {
             "Rust 近期构建文件"
         } else {
             "Rust 依赖中间文件"
         });
+    }
+    if let Some(profile) = cargo_profile(path) {
+        return if age >= 7 {
+            Some("Rust 增量缓存")
+        } else if cargo_layout(profile) {
+            Some("Rust 近期增量缓存")
+        } else {
+            None
+        };
     }
     if age < 7 {
         return None;
@@ -214,8 +240,8 @@ fn eligible(
     {
         return Some("临时文件");
     }
-    if cargo_profile(path).is_some() {
-        return Some("Rust 增量缓存");
+    if let Some(kind) = generated::classify(path, temp, local) {
+        return Some(kind);
     }
     let kind = local_cache(path, local?)?;
     if matches!(kind, "应用崩溃转储" | "npm 下载缓存" | "npm 运行日志") && age < 30 {
@@ -224,7 +250,7 @@ fn eligible(
     Some(kind)
 }
 
-const MAX_ITEMS: usize = 5000;
+const MAX_ITEMS: usize = 50_000;
 #[derive(Default)]
 struct Candidates {
     items: Vec<Candidate>,
@@ -420,7 +446,7 @@ mod tests {
             name: "日志".into(),
             ..first.clone()
         };
-        let (_, items, _) = scan(&root, &root, &[first, second], |_| Ok(())).unwrap();
+        let (_, items, _) = scan(&root, &root.join("Temp"), &[first, second], |_| Ok(())).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, "规则 · 构建");
         assert!(path.is_file());
@@ -484,7 +510,7 @@ mod tests {
     #[test]
     fn keep_large_late_entries() {
         let mut list = Candidates::default();
-        for bytes in 1..=5001 {
+        for bytes in 1..=MAX_ITEMS as u64 + 1 {
             assert!(list.accepts(bytes));
             list.push(Candidate {
                 path: "item".into(),
@@ -497,7 +523,7 @@ mod tests {
             });
         }
         assert!(!list.accepts(1));
-        assert_eq!(list.items.len(), 5000);
+        assert_eq!(list.items.len(), MAX_ITEMS);
         assert_eq!(list.items.iter().map(|r| r.bytes).min(), Some(2));
     }
 

@@ -107,7 +107,7 @@ fn restricted_rule_and_changed_files() {
         recursive: true,
         enabled: true,
     };
-    let (_, items, _) = scan(root, root, &[rule], |_| Ok(())).unwrap();
+    let (_, items, _) = scan(root, &root.join("Temp"), &[rule], |_| Ok(())).unwrap();
     assert_eq!(items.len(), 3);
     for path in [&keep, &selected, &changed] {
         assert!(items.iter().any(|item| item.path == *path))
@@ -216,4 +216,51 @@ fn recycle_rejects_virtual_disks_and_changed_directories() {
     assert!(first != inspect().unwrap());
     fs::rename(dir.join("new.txt"), dir.join("ext4.vhdx")).unwrap();
     assert!(inspect().is_err());
+}
+
+#[test]
+fn recent_incremental_is_opt_in_and_only_generated_objects_match() {
+    let f = Fixture::new();
+    let profile = f.0.join("MoxuBuild/target/debug");
+    let session = profile.join("incremental/moxu-123/s-a-b");
+    fs::create_dir_all(&session).unwrap();
+    fs::create_dir(profile.join(".fingerprint")).unwrap();
+    fs::create_dir(profile.join("build")).unwrap();
+    fs::write(profile.join(".cargo-lock"), "").unwrap();
+    for file in [
+        "dep-graph.bin",
+        "abcdef1234567890abcdef.o",
+        "private.o",
+        "my.exe",
+        "notes.md",
+    ] {
+        fs::write(session.join(file), "data").unwrap();
+    }
+    let items = scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|x| x.kind == "Rust 近期增量缓存"));
+}
+
+#[test]
+fn expired_log_in_temp_uses_one_builtin_rule() {
+    let f = Fixture::new();
+    let path = f.0.join("old.log");
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(100).unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9 * 86400))
+        .unwrap();
+    drop(file);
+    fs::write(f.0.join("new.log"), "keep").unwrap();
+    let rule = disk_core::rules::Rule {
+        name: "log".into(),
+        folder: f.0.clone(),
+        extension: "log".into(),
+        mib: 0,
+        days: 7,
+        recursive: true,
+        enabled: true,
+    };
+    let items = scan(&f.0, &f.0, &[rule], |_| Ok(())).unwrap().1;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].kind, "临时诊断文件");
 }

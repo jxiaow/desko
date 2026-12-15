@@ -25,6 +25,8 @@ pub(super) fn protected(path: &Path) -> bool {
                 | "programdata"
                 | "system volume information"
                 | "$recycle.bin"
+                | ".codex"
+                | "state-generic"
                 | ".git"
                 | ".ssh"
                 | ".gnupg"
