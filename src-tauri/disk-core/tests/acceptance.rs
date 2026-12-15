@@ -264,3 +264,78 @@ fn expired_log_in_temp_uses_one_builtin_rule() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].kind, "临时诊断文件");
 }
+
+#[test]
+fn msvc_debug_symbols_require_dep_info_and_cargo_layout() {
+    let f = Fixture::new();
+    let deps = f.0.join("target/debug/deps");
+    fs::create_dir_all(&deps).unwrap();
+    fs::write(f.0.join("Cargo.toml"), "").unwrap();
+    fs::write(deps.parent().unwrap().join(".cargo-lock"), "").unwrap();
+    for name in [
+        "demo_core_0123456789abcdef.pdb",
+        "private_0123456789abcdef.pdb",
+        "demo_core_0123456789abcdef.exe",
+        "demo_core-0123456789abcdef.d",
+        "demo_core.pdb",
+    ] {
+        fs::write(deps.join(name), "test").unwrap();
+    }
+    let items = scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    assert_eq!(items.len(), 2);
+    assert!(items
+        .iter()
+        .any(|item| item.path.ends_with("demo_core_0123456789abcdef.pdb")));
+}
+
+#[test]
+fn batch_removes_generated_objects_before_their_validation_marker() {
+    let f = Fixture::new();
+    let session = f.0.join("target/debug/incremental/demo/s-final");
+    fs::create_dir_all(&session).unwrap();
+    fs::write(f.0.join("Cargo.toml"), "").unwrap();
+    fs::write(f.0.join("target/debug/.cargo-lock"), "").unwrap();
+    for file in [
+        "dep-graph.bin",
+        "abcdef0123456789.obj",
+        "abcdef0123456789.o",
+    ] {
+        fs::write(session.join(file), "data").unwrap();
+    }
+    let mut items = scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    items.sort_by_key(|item| item.is_build_marker());
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].required_marker().as_ref(), Some(&items[2].path));
+    #[cfg(windows)]
+    for item in items {
+        disk_core::windows::remove_checked(&item).unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn manual_delete_checks_files_and_never_recurses_into_new_content() {
+    use disk_core::windows::{direct_files, RecycleItem};
+    let f = Fixture::new();
+    let folder = f.0.join("personal");
+    fs::create_dir_all(folder.join("nested")).unwrap();
+    let file = folder.join("small.txt");
+    fs::write(&file, "abc").unwrap();
+    fs::write(folder.join("nested/other.txt"), "def").unwrap();
+    let rows = direct_files(&folder, || Ok(())).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, file);
+    let plan = RecycleItem::inspect(&folder, true, 6, || Ok(())).unwrap();
+    assert!(plan.delete_confirmed(|| Err("cancel".into())).is_err());
+    let new = folder.join("unseen.txt");
+    fs::write(&new, "keep").unwrap();
+    assert!(plan.delete_confirmed(|| Ok(())).is_err());
+    assert!(new.exists());
+    let changed = RecycleItem::inspect(&new, false, 4, || Ok(())).unwrap();
+    fs::write(&new, "changed").unwrap();
+    assert!(changed.delete_confirmed(|| Ok(())).is_err());
+    assert!(new.exists());
+    let plan = RecycleItem::inspect(&folder, true, 13, || Ok(())).unwrap();
+    plan.delete_confirmed(|| Ok(())).unwrap();
+    assert!(!folder.exists());
+}

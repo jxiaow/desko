@@ -62,11 +62,17 @@ it('attributes growth to shared project paths and reports distinct library hashe
   }))
   const result=diagnosis({[deps]:3e9,[inc]:2e9,[other]:15e9},{[deps]:2e9,[inc]:1e9},files)
   expect(result).toMatchObject({growth:2e9,title:'MoxuBuild',bytes:20e9,available:2048,repeat:{count:3,name:'moxu'}})
-  expect(diagnosis({[other]:15e9},{},[])).toBeUndefined()
+  expect(diagnosis({[other]:15e9},{[other]:1e9},[])).toBeUndefined()
 })
 it('never preselects recent outputs, logs or reports',()=>{
   const rows=['Rust 近期增量缓存','设备日志','本地构建记录','历史测试报告','测试报告'].map((kind,index)=>({kind,index,path:'x',bytes:1}))
   expect(suggestedIndices(rows,[],0)).toEqual([])
   expect(selectionImpact(rows)).toContain('编译')
   expect(selectionImpact(rows)).not.toContain('自定义')
+})
+
+it('offers sizeable Rust build selections on a first scan without claiming growth',()=>{
+  const root='C:\\Dev\\MoxuBuild\\target\\debug\\deps'
+  const item={kind:'Rust 近期构建文件',path:root+'\\libdemo-0123456789abcdef.rlib',bytes:2**30}
+  expect(diagnosis({['Rust 构建产物 · '+root]:2**31},{},[item])).toMatchObject({title:'MoxuBuild',growth:0,buildBytes:2**30})
 })

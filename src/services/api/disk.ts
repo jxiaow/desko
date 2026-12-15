@@ -56,7 +56,8 @@ export interface CleanupRule {
 }
 
 export interface ManualItem {
-  target: { folder: number } | { large: number } | { cache: string }
+  protected?: boolean
+  target: { file: [number, number] } | { folder: number } | { large: number } | { cache: string }
   path: string
   bytes: number
 }

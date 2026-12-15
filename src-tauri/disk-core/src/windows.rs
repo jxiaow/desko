@@ -122,6 +122,10 @@ pub fn remove_checked(item: &Candidate) -> Result<(), String> {
     {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
+    dispose(&file, path, item.identity)
+}
+
+fn dispose(file: &fs::File, path: &Path, id: [u32; 3]) -> Result<(), String> {
     let mut expected: Vec<u16> = "\\\\?\\".encode_utf16().collect();
     expected.extend(path.as_os_str().encode_wide());
     let mut actual = vec![0; expected.len() + 1];
@@ -131,7 +135,7 @@ pub fn remove_checked(item: &Candidate) -> Result<(), String> {
     if n as usize != expected.len() || actual[..expected.len()] != expected {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
-    if identity(&file).ok_or("文件存在硬链接或无法验证身份")? != item.identity {
+    if identity(file).ok_or("文件存在硬链接或无法验证身份")? != id {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
@@ -203,9 +207,71 @@ pub struct RecycleItem {
     pub path: PathBuf,
     pub bytes: u64,
     pub files: u64,
-    entries: BTreeMap<PathBuf, ([u32; 3], SystemTime, u64)>,
+    entries: BTreeMap<PathBuf, ([u32; 3], SystemTime, u64, bool)>,
 }
+// Resolve direct files lazily, so a full-volume scan need not retain every pathname.
+pub fn direct_files(
+    dir: &Path,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<Vec<(PathBuf, u64, bool)>, String> {
+    if fs::canonicalize(dir).map_err(io_reason)?.as_os_str()
+        != std::ffi::OsStr::new(&format!(r"\\?\{}", dir.display()))
+    {
+        return Err("路径已重定向，请重新扫描".into());
+    }
+    let mut files = Vec::new();
+    for (i, child) in fs::read_dir(dir).map_err(io_reason)?.enumerate() {
+        if i % 256 == 0 {
+            check()?;
+        }
+        let Ok(child) = child else { continue };
+        let Ok(meta) = child.metadata() else { continue };
+        let path = child.path();
+        if meta.is_file() && plain(&meta) && path.to_str().is_some() {
+            let protected =
+                meta.file_attributes() & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN) != 0
+                    || rules::protected(&path);
+            files.push((path, meta.len(), protected));
+        }
+    }
+    files.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    Ok(files)
+}
+
 impl RecycleItem {
+    // Only remove the exact objects confirmed in the preview. Descendants sort
+    // before parents in reverse path order. Windows refuses nonempty directories.
+    pub fn delete_confirmed(&self, check: impl Fn() -> Result<(), String>) -> Result<(), String> {
+        let directory = self.entries.get(&self.path).ok_or("确认记录无效")?.3;
+        if Self::inspect(&self.path, directory, self.bytes, &check)? != *self {
+            return Err("确认期间项目已发生变化，请重新扫描".into());
+        }
+        for (path, &(id, modified, len, directory)) in self.entries.iter().rev() {
+            check()?;
+            let file = fs::OpenOptions::new()
+                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+                .share_mode(if directory {
+                    FILE_SHARE_READ | FILE_SHARE_WRITE
+                } else {
+                    0
+                })
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .map_err(io_reason)?;
+            let meta = file.metadata().map_err(io_reason)?;
+            if !plain(&meta)
+                || meta.is_dir() != directory
+                || meta.file_attributes() & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN) != 0
+                || (!directory
+                    && (meta.len() != len || meta.modified().map_err(io_reason)? != modified))
+            {
+                return Err("文件已变化，已停止删除，请重新扫描".into());
+            }
+            dispose(&file, path, id).map_err(|e| format!("{} · {e}", path.display()))?;
+        }
+        Ok(())
+    }
+
     pub fn inspect(
         path: &Path,
         directory: bool,
@@ -276,7 +342,7 @@ impl RecycleItem {
                 || entry.to_str().is_none()
             {
                 return Err(format!(
-                    "包含受保护、链接或虚拟磁盘项目，无法移入回收站：{}",
+                    "包含受保护、链接或虚拟磁盘项目，无法移除：{}",
                     entry.display()
                 ));
             }
@@ -312,9 +378,15 @@ impl RecycleItem {
             } else {
                 return Err("不支持此文件类型".into());
             }
-            result
-                .entries
-                .insert(entry, (id, meta.modified().map_err(io_reason)?, meta.len()));
+            result.entries.insert(
+                entry,
+                (
+                    id,
+                    meta.modified().map_err(io_reason)?,
+                    meta.len(),
+                    meta.is_dir(),
+                ),
+            );
         }
         if result.bytes != expected {
             return Err("内容与扫描结果不符，请重新扫描".into());

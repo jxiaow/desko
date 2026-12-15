@@ -54,8 +54,8 @@ const extra:Record<string,string> = {
 }
 const impact: Record<string, string> = {
   ...extra,
-  '临时文件': '用户临时目录中至少 7 天未修改的 .tmp 文件。请先保存工作并关闭相关软件。',
-  'Rust 增量缓存': '用于加快编译。删除旧索引后，下次构建可能更慢，编译器会重新生成索引。',
+  '临时文件': '至少 7 天未修改的 .tmp 文件，请先保存工作并关闭相关软件。',
+  'Rust 增量缓存': '旧索引可重新生成，下次编译会变慢。',
   'Rust 依赖中间文件': '只列出至少 24 小时未修改、带构建哈希的 .rlib、.rmeta、.d 和 .pdb。请停止构建并确认可重新编译，删除后构建会变慢。',
   'Rust 近期构建文件': '24 小时内生成的依赖中间文件。请先停止构建，确认不再需要调试符号且可以重新编译。',
   'npm 运行日志': '至少 30 天未修改的 npm 调试日志。排查安装问题时请保留。',
@@ -120,9 +120,11 @@ export function diagnosis(now:Record<string,number>,before:Record<string,number>
     const paths=project.rows.map(r=>r.path+'\\')
     const names=new Map<string,Set<string>>()
     let available=0
+    let buildBytes=0
     for(const item of items){
       if(!item.path.startsWith(project.root) || !paths.some(path=>item.path.startsWith(path))) continue
       available+=item.bytes
+      if(item.kind.startsWith("Rust ")) buildBytes+=item.bytes
       const match=item.path.match(/\\deps\\lib([^\\]+)-([0-9a-f]{16})\.rlib$/i)
       if(!match) continue
       const hashes=names.get(match[1]) ?? new Set<string>()
@@ -131,6 +133,6 @@ export function diagnosis(now:Record<string,number>,before:Record<string,number>
     }
     const repeat=[...names].filter(([,set])=>set.size>=3).sort((a,b)=>b[1].size-a[1].size)[0]
     const title=project.root.replace(/\\target\\$/i,'\\').split('\\').filter(Boolean).pop()
-    return {...project,title,growth,available,repeat:repeat && {name:repeat[0],count:repeat[1].size}}
-  }).filter(p=>p.growth>=1024**3 || p.repeat).sort((a,b)=>b.growth-a.growth || b.available-a.available)[0]
+    return {...project,title,growth,available,buildBytes,repeat:repeat && {name:repeat[0],count:repeat[1].size}}
+  }).filter(p=>p.available>0 && (p.growth>=1024**3 || p.repeat || p.buildBytes>=1024**3)).sort((a,b)=>b.growth-a.growth || b.available-a.available)[0]
 }

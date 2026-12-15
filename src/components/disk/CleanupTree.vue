@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { size, type Candidate } from '../../services/api/disk'
-import { explain, quickKinds } from './advice'
+import { explain } from './advice'
 import AppIcon from '../shared/AppIcon.vue'
 
 type Entry = Candidate & { index: number }
@@ -27,8 +27,7 @@ const groups = computed(() => {
     if (checked.value.has(item.index)) group.count++
     map.set(name,group)
   }
-  const priority = (name:string) => props.folderLevel || quickKinds.includes(name) ? 0 : 1
-  return [...map.values()].sort((a,b) => priority(a.name)-priority(b.name) || b.bytes-a.bytes)
+  return [...map.values()].sort((a,b) => b.bytes-a.bytes)
 })
 function toggle(name:string) {
   if (!expanded.value.delete(name)) expanded.value.add(name)
@@ -55,10 +54,12 @@ watch(() => props.rows, rows => {
           :checked="g.count === g.files.length" :indeterminate="g.count > 0 && g.count < g.files.length"
           @change="select(g.files,g.count !== g.files.length)">
         <button :aria-expanded="expanded.has(g.name)" :aria-label="'查看明细 ' + g.name" @click="toggle(g.name)">
+          <span v-if="!folderLevel" class="symbol" :class="{build:g.name.startsWith('Rust'),report:g.name.includes('报告')}">
+            <AppIcon :name="g.name.startsWith('Rust')?'code':g.name.includes('报告')?'archive':g.name.includes('缓存')?'folder':'file'" :size="19"/>
+          </span>
           <span class="description">
             <strong>{{ g.name }}</strong>
             <template v-if="!folderLevel">
-              <span class="tag" :class="{ recommended:quickKinds.includes(g.name) }">{{ quickKinds.includes(g.name) ? '推荐' : '请核对' }}</span>
               <small>{{ explain(g.name) }}</small>
             </template>
           </span>
@@ -92,8 +93,6 @@ watch(() => props.rows, rows => {
 .summary button { flex:1; min-width:0; cursor:pointer; background:none; border:0; color:inherit; text-align:left; font:inherit; padding:12px 0 }
 .description,label span { flex:1; min-width:0; overflow-wrap:anywhere }
 small { display:block; color:var(--text-secondary); line-height:1.55; margin-top:5px }
-.tag { margin-left:8px; padding:2px 6px; border-radius:5px; background:var(--warning-soft); color:var(--warning); font-size:var(--text-xs) }
-.recommended { color:var(--text-brand); background:var(--accent-soft) }
 .count,.arrow { color:var(--text-muted); flex-shrink:0 }
 b { min-width:90px; text-align:right; font-weight:600 }
 [aria-expanded=true] .arrow { transform:rotate(180deg) }
@@ -103,8 +102,25 @@ b { min-width:90px; text-align:right; font-weight:600 }
 .files { padding:4px 16px 4px 42px; color:var(--text-secondary) }
 label { padding:8px 0; cursor:pointer }
 .summary:hover,label:hover { background:var(--hover) }
-.picked { background:var(--accent-soft) }
 input,button { scroll-margin-bottom:160px; }
 input { accent-color:var(--accent); cursor:pointer; flex-shrink:0; margin:0; width:15px; height:15px }
-@media(max-width:900px){.summary button { flex-wrap:wrap; gap:8px }.description{flex-basis:100%}.count {margin-right:auto}.folders{padding-left:14px}.files{padding-left:28px}}
+.symbol{width:32px;height:32px;flex-shrink:0;display:grid;place-items:center;color:var(--text-brand);background:var(--accent-soft);border-radius:9px}
+.symbol.build{color:#689ffa;background:#699eff1c}
+.symbol.report{color:var(--warning);background:var(--warning-soft)}
+.categories{background:var(--panel-bg);container-type:inline-size}
+.categories>.branch>.summary .description{display:flex;align-items:center;gap:14px}
+.description strong{min-width:105px;max-width:36%}
+.description small{margin:0;font-size:var(--text-xs)}
+.summary button{padding-block:10px}
+@container(max-width:760px){
+.categories>.branch>.summary .description{display:block}
+.description small{margin-top:3px}
+.summary,.summary button{gap:8px}
+.folders{padding-left:14px}.files{padding-left:22px}
+}
+@container(max-width:510px){
+.symbol,.count{display:none}
+.summary{padding:0 8px}
+b{min-width:auto}
+}
 </style>

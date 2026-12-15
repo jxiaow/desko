@@ -21,7 +21,8 @@ pub fn category(dir: &Path) -> Option<&'static str> {
     }
 }
 pub fn classify(path: &Path, temp: &Path, local: Option<&Path>) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?;
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ext = extension.as_str();
     let dir = path.parent()?;
     if !matches!(
         ext,
@@ -39,7 +40,7 @@ pub fn classify(path: &Path, temp: &Path, local: Option<&Path>) -> Option<&'stat
             | "body"
             | "bin"
             | "trace"
-            | "lastUpdated"
+            | "lastupdated"
     ) {
         return None;
     }
@@ -51,6 +52,19 @@ pub fn classify(path: &Path, temp: &Path, local: Option<&Path>) -> Option<&'stat
         })
     {
         return None;
+    }
+    if path
+        .strip_prefix(temp)
+        .ok()
+        .and_then(|p| p.iter().next())
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| {
+            s.strip_prefix("MoxuNativeTests-")
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        && matches!(ext, "log" | "dmp" | "etl" | "trace")
+    {
+        return Some("临时诊断文件");
     }
     if dir == temp && matches!(ext, "log" | "dmp" | "etl") {
         return Some("临时诊断文件");
@@ -83,7 +97,7 @@ pub fn classify(path: &Path, temp: &Path, local: Option<&Path>) -> Option<&'stat
             {
                 return Some("开发工具日志");
             }
-            if ext == "lastUpdated" && path.starts_with(home.join(".m2/repository")) {
+            if ext == "lastupdated" && path.starts_with(home.join(".m2/repository")) {
                 return Some("Maven 下载记录");
             }
         }

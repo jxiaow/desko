@@ -43,6 +43,26 @@ pub struct Candidate {
     identity: [u32; 3],
 }
 
+impl Candidate {
+    // Markers are needed by remove_checked even when the user selects the whole group.
+    pub fn is_build_marker(&self) -> bool {
+        self.kind.starts_with("Rust ")
+            && (self.path.ends_with("dep-graph.bin")
+                || self.path.extension().is_some_and(|ext| ext == "d"))
+    }
+    pub fn required_marker(&self) -> Option<PathBuf> {
+        let dir = self.path.parent()?;
+        match self.path.extension()?.to_str()? {
+            "o" | "obj" => Some(dir.join("dep-graph.bin")),
+            "pdb" => {
+                let (name, hash) = self.path.file_stem()?.to_str()?.rsplit_once('_')?;
+                Some(dir.join(format!("{name}-{hash}.d")))
+            }
+            _ => None,
+        }
+    }
+}
+
 fn age_days<S: serde::Serializer>(modified: &SystemTime, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_u64(modified.elapsed().unwrap_or_default().as_secs() / 86400)
 }
@@ -96,9 +116,13 @@ fn cargo_profile(path: &Path) -> Option<&Path> {
         && (matches!(
             file,
             "dep-graph.bin" | "query-cache.bin" | "work-products.bin"
-        ) || (file.strip_suffix(".o").is_some_and(|stem| {
-            stem.len() >= 16 && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        }) && session.join("dep-graph.bin").is_file()
+        ) || (file
+            .strip_suffix(".o")
+            .or_else(|| file.strip_suffix(".obj"))
+            .is_some_and(|stem| {
+                stem.len() >= 16 && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            && session.join("dep-graph.bin").is_file()
             && cargo_layout(profile)))
     {
         Some(profile)
@@ -131,7 +155,18 @@ fn dependency_profile(path: &Path) -> Option<&Path> {
         return None;
     }
     let ext = path.extension()?.to_str()?;
-    let (name, hash) = path.file_stem()?.to_str()?.rsplit_once('-')?;
+    let stem = path.file_stem()?.to_str()?;
+    // MSVC replaces the separator with an underscore in generated PDB names.
+    // Verify the matching Cargo dep-info before treating such a file as disposable.
+    let (name, hash) = if ext == "pdb" && !stem.contains('-') {
+        let (name, hash) = stem.rsplit_once('_')?;
+        if !deps.join(format!("{name}-{hash}.d")).is_file() {
+            return None;
+        }
+        (name, hash)
+    } else {
+        stem.rsplit_once('-')?
+    };
     let profile = deps.parent()?;
     if name.is_empty()
         || !matches!(ext, "rlib" | "rmeta" | "pdb" | "d")
@@ -146,9 +181,27 @@ fn dependency_profile(path: &Path) -> Option<&Path> {
 }
 
 fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
-    let mut parts = path.strip_prefix(local).ok()?.iter().map(|p| p.to_str());
     let file = path.file_name()?.to_str()?;
     let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some(roaming) = local
+        .parent()
+        .filter(|p| p.ends_with("AppData"))
+        .map(|p| p.join("Roaming"))
+    {
+        if let Some((key, stream)) = file.split_once('_') {
+            if hex(key, 16) && matches!(stream, "0" | "1" | "s") {
+                let dir = path.parent()?;
+                if ["Code", "Cursor", "Antigravity"].iter().any(|app| {
+                    let root = roaming.join(app);
+                    ["Cache/Cache_Data", "Code Cache/js", "Code Cache/wasm"]
+                        .iter()
+                        .any(|suffix| dir == root.join(suffix))
+                }) {
+                    return Some("编辑器缓存");
+                }
+            }
+        }
+    }
     if let Ok(relative) = path.strip_prefix(local.join("npm-cache/_cacache/content-v2/sha512")) {
         let fields: Vec<_> = relative.iter().filter_map(|v| v.to_str()).collect();
         if let [a, b, c] = fields.as_slice() {
@@ -169,6 +222,7 @@ fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
     if path.parent()? == local.join("CrashDumps") && file.ends_with(".dmp") {
         return Some("应用崩溃转储");
     }
+    let mut parts = path.strip_prefix(local).ok()?.iter().map(|p| p.to_str());
     let kind = match (parts.next()??, parts.next()??, parts.next()??) {
         ("Google", "Chrome", "User Data") => "Chrome 网页缓存",
         ("Microsoft", "Edge", "User Data") => "Edge 网页缓存",
@@ -525,6 +579,26 @@ mod tests {
         assert!(!list.accepts(1));
         assert_eq!(list.items.len(), MAX_ITEMS);
         assert_eq!(list.items.iter().map(|r| r.bytes).min(), Some(2));
+    }
+
+    #[test]
+    fn editor_cache_is_scoped_to_hashed_streams() {
+        let local = Path::new("user/AppData/Local");
+        let code = Path::new("user/AppData/Roaming/Code");
+        for suffix in ["Cache/Cache_Data", "Code Cache/js", "Code Cache/wasm"] {
+            assert_eq!(
+                local_cache(&code.join(suffix).join("fe00000000000011_0"), local),
+                Some("编辑器缓存")
+            );
+        }
+        for suffix in [
+            "User/fe00000000000011_0",
+            "Cache/Cache_Data/index",
+            "Cache/Cache_Data/profile_0",
+            "Code Cache/js/fe00000000000011_7",
+        ] {
+            assert_eq!(local_cache(&code.join(suffix), local), None);
+        }
     }
 
     #[test]
