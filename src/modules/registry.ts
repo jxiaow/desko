@@ -216,6 +216,11 @@ export const MODULES: ModuleDef[] = [
     brief: '磁盘分析与缓存清理',
     icon: 'disk',
     view: async () => (await import('../views/DiskView.vue')).default,
+    settings: {
+      label: '磁盘空间',
+      icon: 'disk',
+      pane: async () => (await import('../components/disk/CleanupRules.vue')).default,
+    },
   } satisfies ModuleDef] : []),
 ]
 

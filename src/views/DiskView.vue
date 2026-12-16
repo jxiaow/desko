@@ -12,7 +12,7 @@ import DiskAnalysis from '../components/disk/DiskAnalysis.vue'
 import CleanupMotion from '../components/disk/CleanupMotion.vue'
 import CleanupStage, {type CleanupStatus} from '../components/disk/CleanupStage.vue'
 import CleanupTree from '../components/disk/CleanupTree.vue'
-import CleanupRules from '../components/disk/CleanupRules.vue'
+import { openDiskRule, rulesRevision } from '../services/diskSettings'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import { usePageActive } from '../composables/usePageActive'
 import { usePageHeadStore } from '../stores/pageHead'
@@ -25,13 +25,6 @@ const head = usePageHeadStore()
 watchEffect(() => { if (active.value) head.setHead('磁盘空间') })
 const tabs = ['智能清理', '空间管理']
 const tab = ref('智能清理')
-const rulesOpen = ref(false)
-const ruleFolder = ref('')
-watch(tab, value => { if (value !== '智能清理') { ruleFolder.value = ''; rulesOpen.value=false } })
-function createRule(folder: string) {
-  ruleFolder.value = folder
-  tab.value = '智能清理'
-}
 const drives = ref<Record<string, [number, number]>>({})
 const drive = ref('')
 const history = shallowRef<Snapshot[]>([])
@@ -61,17 +54,7 @@ const compactDialog = computed(() => ({
   actionLabel: '已备份，开始压缩',
 }))
 const limit = computed(() => diskAlerts.value.limits[drive.value] ?? 0)
-const savingLimit = ref(false)
 const lowSpace = computed(() => diskAlerts.value.low.includes(drive.value))
-async function setLimit(value: number | string) {
-  if (savingLimit.value) return
-  savingLimit.value = true
-  try {
-    await refreshDiskMonitor([drive.value, Number(value)])
-  } finally {
-    savingLimit.value = false
-  }
-}
 const period = ref(7)
 const baseline = ref(1)
 const latest = computed(() => history.value[0])
@@ -281,10 +264,10 @@ async function readHistory() {
     preview.value = saved
   }
 }
-function rulesSaved() {
+watch(rulesRevision, () => {
   reset()
   message.value = '规则已保存。请重新扫描以生成新的预览。'
-}
+})
 function init() {
   return task('读取磁盘', async () => {
     drives.value = await disk('drives')
@@ -647,10 +630,6 @@ function showWsl(){
         @update:model-value="selectDrive"/>
       <span v-if="latest">{{ preview ? '本次扫描' : '上次扫描' }} {{ time(latest.at) }} · 跳过 {{ latest.skipped }} 项</span>
       <template v-if="drive && tab !== '历史记录'">
-        <div class="setting" title="解锁期间每 5 分钟检查容量，低于设定值时提醒一次。">剩余空间提醒
-          <OptionSelect aria-label="剩余空间提醒" :model-value="limit" :disabled="!!busy || savingLimit" :aria-busy="savingLimit" @update:model-value="setLimit"
-            :options="[0,5,10,20,50,100].map(value => ({value,label:value ? '低于 ' + value + ' GiB' : '关闭'}))" :menu-width="162"/>
-        </div>
         <OptionSelect aria-label="统计周期" :model-value="period" @update:model-value="period = Number($event)"
           :options="[1,7,30].map(value => ({value,label:'近 ' + value + ' 天'}))"/>
       </template>
@@ -762,10 +741,6 @@ function showWsl(){
         <button v-if="latest && Object.keys(latest.wsl).length" class="disclosure" @click="showWsl">管理 WSL <span>占用 {{ size(Object.values(latest.wsl).reduce((n,b)=>n+b,0)) }} · 单独处理</span></button>
       </div>
 
-      <details :open="!!ruleFolder || rulesOpen" @toggle="rulesOpen=($event.target as HTMLDetailsElement).open" class="rules-toggle">
-        <summary>自定义清理规则</summary>
-        <CleanupRules v-if="rulesOpen || ruleFolder" :initial-folder="ruleFolder" :busy="!!busy" @saved="rulesSaved" @saving="busy = $event ? '保存规则' : ''"/>
-      </details>
     </template>
     <template v-else-if="tab === '空间管理'">
       <div v-if="caches.length || hasWsl" class="extras">
@@ -882,7 +857,7 @@ function showWsl(){
     </template>
     <KeepAlive v-if="preview" :key="drive" :max="1">
       <DiskAnalysis v-if="tab === '空间管理'" :key="analysisVisit" @batch="prepare" :initial-folder="initialFolder" :initial-file="initialFile"
-        :drive="drive" :preview="preview" @rule="createRule" :busy="!!busy" :ignored="ignored" @action="manualAction"/>
+        :drive="drive" :preview="preview" @rule="openDiskRule" :busy="!!busy" :ignored="ignored" @action="manualAction"/>
     </KeepAlive>
     </template>
     <Teleport to="body"><ConfirmDialog :dialog="recycleDialog" @cancel="pending=undefined" @confirm="recycle"/></Teleport>
@@ -904,9 +879,7 @@ function showWsl(){
 .project .heading strong { flex:1; min-width:0 }
 .project .row:last-child { border:0; padding-bottom:0 }
 .scroll-rows { max-height:200px; overflow:auto }
-details { margin-bottom:16px; }
-summary { cursor:pointer; color:var(--text-brand); padding:6px 0; }
-.guide, .heading, .setting { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.guide, .heading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .heading { justify-content:space-between; margin-bottom:12px; }
 .heading h3 { margin:0; }
 .guide { border:1px solid color-mix(in srgb,var(--accent) 24%,var(--border)); background:linear-gradient(112deg,var(--accent-soft),var(--panel-bg)); padding:10px 14px; border-radius:10px; color:var(--text-secondary); line-height:1.5; }
@@ -955,7 +928,6 @@ input[type=checkbox] { accent-color:var(--accent); }
 .metric-link:hover { color:var(--accent); }
 small { color:var(--text-muted); font-size:var(--text-xs); line-height:1.6; }
 .row small { display:block; margin-top:4px; }
-.setting :deep(.opt-trigger) { width:132px; }
 .limit-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .limit-note.low { color:var(--warning); }
 .limit-note.error { color:var(--danger); }
