@@ -239,6 +239,23 @@ pub fn direct_files(
 }
 
 impl RecycleItem {
+    // After a cancelled or interrupted operation, count only paths confirmed
+    // absent. A missing directory covers every descendant in the ticket.
+    pub fn collect_missing(&self, removed: &mut BTreeMap<PathBuf, Option<u64>>) {
+        let mut missing_dir: Option<&Path> = None;
+        for (path, &(_, _, bytes, directory)) in &self.entries {
+            if missing_dir.is_some_and(|parent| path.starts_with(parent)) {
+                continue;
+            }
+            if matches!(path.try_exists(), Ok(false)) {
+                removed.insert(path.clone(), (!directory).then_some(bytes));
+                if directory {
+                    missing_dir = Some(path);
+                }
+            }
+        }
+    }
+
     // Only remove the exact objects confirmed in the preview. Descendants sort
     // before parents in reverse path order. Windows refuses nonempty directories.
     pub fn delete_confirmed(&self, check: impl Fn() -> Result<(), String>) -> Result<(), String> {

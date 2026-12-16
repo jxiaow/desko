@@ -778,16 +778,45 @@ mod native {
                     }
                 }
                 check()?;
-                *slot = None;
-                if permanent {
-                    for (item, _) in pending {
-                        item.delete_confirmed(&check)
-                            .map_err(|e| format!("删除中断，部分项目可能已删除。{e}"))?;
-                    }
+                let result = if permanent {
+                    pending
+                        .iter()
+                        .try_for_each(|(item, _)| item.delete_confirmed(&check))
                 } else {
-                    recycle(pending.into_iter().map(|(item, _)| item.path).collect())?;
+                    recycle(pending.iter().map(|(item, _)| item.path.clone()).collect())
+                };
+                check()?;
+                let mut removed = BTreeMap::new();
+                for (item, directory) in &pending {
+                    if result.is_ok() {
+                        removed.insert(item.path.clone(), (!*directory).then_some(item.bytes));
+                    } else {
+                        item.collect_missing(&mut removed);
+                    }
                 }
-                Value::Null
+                preview.files.clear();
+                preview.tree.apply_manual(
+                    &preview.drive,
+                    &removed,
+                    &mut preview.caches,
+                    |id, dir| {
+                        let files = windows::direct_files(dir, &check).ok()?;
+                        let stats = (files.iter().map(|row| row.1).sum(), files.len() as u64);
+                        preview.files.insert(id, files);
+                        Some(stats)
+                    },
+                );
+                preview.token = uuid::Uuid::new_v4().to_string();
+                if preview.directory_only {
+                    preview.items.clear();
+                } else {
+                    preview
+                        .items
+                        .retain(|item| !item.path.ancestors().any(|p| removed.contains_key(p)));
+                }
+                json!({"root":preview.tree.branch(0),"token":preview.token,"items":preview.items,
+                    "large":preview.tree.large,"caches":preview.caches,"error":result.err(),
+                    "changed":!removed.is_empty()})
             }
             Request::Clean { token, mut indices } => {
                 let mut slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;

@@ -485,18 +485,30 @@ for (const permanent of [true,false]) {
       const invoke=backend.invoke.bind(backend)
       const snap={at:Date.now(),total:500e9,free:150e9,folders:{},caches:{},wsl:{},files:[],skipped:0}
       let busy=true
+      const directory=(updated:boolean)=>({children:[],direct:updated?4:12,count:updated?1:2,total:updated?4:12})
+      const root=(updated:boolean)=>({...directory(updated),direct:0,children:[{id:1,name:'Work',count:updated?1:2,bytes:updated?4:12}]})
+      ;(window as any).scans=0
       backend.invoke=async(command:string,args:any)=>{
         if(command!=='disk_action')return invoke(command,args)
         const request=args.request
         switch(request.action){
           case 'drives':return {'C:\\':[snap.total,snap.free]}
           case 'history':return []
-          case 'scan':return {root:{children:[],direct:8,count:1,total:8},token:'t',large:[],history:[snap],items:[]}
-          case 'files':return [['C:\\example.txt',8,false]]
+          case 'distros':return {}
+          case 'scan':
+            ;(window as any).scans++
+            return {root:root(false),token:'t',large:[],history:[snap],items:[]}
+          case 'branch':return directory(request.token==='new')
+          case 'files':
+            if(!request.id)return []
+            return request.token==='new'?[['C:\\Work\\keep.txt',4,false]]:
+              [['C:\\Work\\example.txt',8,false],['C:\\Work\\keep.txt',4,false]]
           case 'prepareRecycle':
             if(busy){busy=false;throw Error('文件正在使用，请关闭相关应用后重试')}
-            return {ticket:request.permanent?'delete':'bin',rows:[{path:'C:\\example.txt',bytes:8,files:1}]}
-          case 'recycle': (window as any).lastOperation=request;return null
+            return {ticket:request.permanent?'delete':'bin',rows:[{path:'C:\\Work\\example.txt',bytes:8,files:1}]}
+          case 'recycle':
+            ;(window as any).lastOperation=request
+            return {root:root(true),token:'new',items:[],large:[],caches:{},error:null,changed:true}
           default:throw Error('Unexpected operation '+request.action)
         }
       }
@@ -505,6 +517,7 @@ for (const permanent of [true,false]) {
     const button=(name:string)=>page.getByRole('button',{name,exact:true})
     await button('开始扫描').click()
     await button('空间管理').click()
+    await button('Work').click()
     await page.getByLabel('选择 example.txt').check()
     const label=permanent?'永久删除':'移入回收站'
     await button(label).click()
@@ -515,6 +528,15 @@ for (const permanent of [true,false]) {
     await expect(modal).toContainText(permanent?'无法撤销':'仍占用空间')
     await modal.getByRole('button',{name:label}).click()
     await expect(page.getByText(permanent?/已永久删除所选项目/:/已完成回收操作/)).toBeVisible()
+    await expect(page.getByLabel('选择 keep.txt')).toBeVisible()
+    await expect(page.getByLabel('选择 example.txt')).toHaveCount(0)
+    await expect(page.locator('.analysis > header').first()).toContainText('4 B')
+    await expect(button('Work')).toBeDisabled()
+    if(permanent) await page.screenshot({path:test.info().outputPath('updated.png')})
+    await expect(page.locator('.notice')).not.toContainText('重新扫描')
+    await page.getByRole('navigation',{name:'目录路径'}).getByRole('button').first().click()
+    await expect(page.getByRole('group',{name:'目录列表'})).toContainText('4 B')
+    expect(await page.evaluate(()=>(window as any).scans)).toBe(1)
     expect(await page.evaluate(()=>(window as any).lastOperation)).toEqual({
       action:'recycle',ticket:permanent?'delete':'bin',token:'t',...(permanent?{permanent}: {})
     })
@@ -664,4 +686,55 @@ test('space management resumes a valid native index without scanning',async({pag
   await page.getByRole('button',{name:'空间管理'}).click()
   await expect(page.getByText('notes.log',{exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:/重新扫描|开始扫描/})).toHaveCount(0)
+})
+
+test('partial manual deletion keeps the large file filter and retries with fresh indices',async({page})=>{
+  await bootUnlocked(page,{settings:{disk_enabled:'true'}},'/notes')
+  await page.evaluate(async()=>{
+    const path='/e2e/mocks/backend.ts'
+    const backend=(await import(/* @vite-ignore */ path)).getBackend()
+    const invoke=backend.invoke.bind(backend)
+    const snap={at:Date.now(),total:500e9,free:50e9,folders:{},files:[],caches:{},wsl:{},skipped:0}
+    const size=2**30
+    const index=(updated:boolean)=>({
+      token:updated?'new':'old',items:[],caches:{},
+      root:{children:[],count:updated?1:2,total:updated?size:2*size,direct:updated?size:2*size},
+      large:(updated?['busy']:['gone','busy']).map(name=>['C:\\archive-'+name+'.zip',size])
+    })
+    backend.invoke=async(command:string,args:any)=>{
+      if(command!=='disk_action')return invoke(command,args)
+      const r=args.request
+      switch(r.action){
+        case 'drives':return {'C:\\':[snap.total,snap.free]}
+        case 'history':return []
+        case 'distros':return {}
+        case 'files':return []
+        case 'scan':return {...index(false),history:[snap]}
+        case 'prepareRecycle':
+          ;(window as any).prepared=r
+          return {ticket:'once',rows:[{path:'archive',bytes:size,files:1}]}
+        case 'recycle':return {...index(true),error:'文件正在使用',changed:true}
+      }
+      throw Error('Unexpected action '+r.action)
+    }
+  })
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  await page.getByRole('link',{name:'磁盘空间'}).click()
+  await click('开始扫描')
+  await click('空间管理')
+  await click('大文件 · 含子目录')
+  await page.getByLabel('搜索大文件').fill('archive-')
+  await page.getByLabel('选择 archive-gone.zip').check()
+  await page.getByLabel('选择 archive-busy.zip').check()
+  await click('永久删除')
+  await page.getByRole('dialog').getByRole('button',{name:'永久删除'}).click()
+  await expect(page.locator('.notice')).toContainText('部分项目已移除')
+  await expect(page.getByLabel('搜索大文件')).toHaveValue('archive-')
+  await expect(page.getByLabel('选择 archive-gone.zip')).toHaveCount(0)
+  await expect(page.getByLabel('选择 archive-busy.zip')).not.toBeChecked()
+  await expect(page.getByText(/匹配 1 项 · 1.00 GiB/)).toBeVisible()
+  await page.getByLabel('选择 archive-busy.zip').check()
+  await click('永久删除')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(await page.evaluate(()=>(window as any).prepared)).toMatchObject({token:'new',targets:[{large:0}]})
 })

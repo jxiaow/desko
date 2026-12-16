@@ -125,7 +125,7 @@ const scope = ref('')
 const deficit = computed(() => Math.max(0, limit.value * 1024 ** 3 - (capacity.value?.[1] ?? 0)))
 const finding = computed(() => {
   if (!latest.value) return
-  return diagnosis(latest.value.caches,history.value[1]?.caches ?? {},visibleItems.value)
+  return diagnosis(preview.value?.caches ?? latest.value.caches,history.value[1]?.caches ?? {},visibleItems.value)
 })
 const rebound = computed(()=>{
   const project=finding.value
@@ -245,6 +245,7 @@ async function task(label: string, fn: () => Promise<void>) {
   }
 }
 function reset() {
+  analysisVisit.value++
   cleanupStatus.value = undefined
   linux.value=undefined
   wsl.value=undefined
@@ -406,15 +407,25 @@ async function refreshCapacity(before:number|undefined) {
 function recycle() {
   if (!pending.value || !preview.value || busy.value) return
   const {permanent,ticket} = pending.value
-  const args = {token:preview.value.token,ticket,...(permanent ? {permanent} : {})}
-  reset()
+  const previous = preview.value
+  const args = {token:previous.token,ticket,...(permanent ? {permanent} : {})}
+  pending.value = undefined
   return task(permanent ? '正在永久删除' : '正在移入回收站',async () => {
     const before=await freeNow()
     try {
-      await disk('recycle',args)
-      message.value = permanent ? '已永久删除所选项目。' : '已完成回收操作。回收站中的文件仍占用磁盘空间。'
+      const result = await disk<DirectoryIndex & {
+        items: Preview['items']; error: string | null; changed: boolean
+      }>('recycle',args)
+      // File indices and confirmation tickets belong to the previous token.
+      selected.value = []
+      queue.value = []
+      confirming.value = false
+      const {error, changed, ...index} = result
+      preview.value = {...previous, ...index}
+      message.value = error
+        ? (changed ? '部分项目已移除，目录占用已更新。' : '') + error
+        : permanent ? '已永久删除所选项目。' : '已完成回收操作。回收站中的文件仍占用磁盘空间。'
     } catch (e) { message.value = String(e) }
-    message.value += ' 请重新扫描。'
     await refreshCapacity(before)
   })
 }
@@ -869,8 +880,8 @@ function showWsl(){
       <p v-else>再次扫描后可对比两次快照。</p>
     </section>
     </template>
-    <KeepAlive v-if="preview" :key="preview.token" :max="1">
-      <DiskAnalysis v-if="tab === '空间管理'" :key="analysisVisit + (preview?.token ?? drive)" @batch="prepare" :initial-folder="initialFolder" :initial-file="initialFile"
+    <KeepAlive v-if="preview" :key="drive" :max="1">
+      <DiskAnalysis v-if="tab === '空间管理'" :key="analysisVisit" @batch="prepare" :initial-folder="initialFolder" :initial-file="initialFile"
         :drive="drive" :preview="preview" @rule="createRule" :busy="!!busy" :ignored="ignored" @action="manualAction"/>
     </KeepAlive>
     </template>

@@ -9,7 +9,7 @@ import { fileType, isProtected, libraryRoot } from './analysis'
 const emit = defineEmits<{ batch:[items:ManualItem[], permanent:boolean]; action: [name:string,item:ManualItem]; rule: [folder: string] }>()
 const props = defineProps<{ busy:boolean; ignored:string[]; drive: string; preview: Preview; initialFolder?: string; initialFile?: string }>()
 const trail = ref<{ id: number; name: string }[]>([{ id: 0, name: props.drive }])
-const current = shallowRef(props.preview.root)
+const current = shallowRef<Branch | undefined>(props.preview.root)
 const loading = ref(false)
 const error = ref('')
 const query = ref(props.initialFile ?? '')
@@ -70,23 +70,43 @@ const picked = computed(() => eligible.value.filter(row => selected.value.includ
 const all = computed(() => eligible.value.slice(0,100).map(row => row.path))
 const locked = computed(() => props.busy || loading.value)
 watch([results,large,showProtected], () => { selected.value=[]; limit.value=50 })
-async function navigate(next:typeof trail.value) {
-  if (loading.value) return
+let navigation = 0
+async function navigate(next:typeof trail.value, refresh=false) {
+  if (loading.value && !refresh) return
+  const request = ++navigation
+  const {token,root} = props.preview
   loading.value=true
   error.value=''
   selected.value=[]
   try {
-    const id=next[next.length-1].id
-    const args={ token:props.preview.token,id }
-    const branch=id===0 ? props.preview.root : await disk<Branch>('branch',args)
+    let id=next[next.length-1].id
+    let branch=root
+    while (id !== 0) {
+      try {
+        branch=await disk<Branch>('branch',{token,id})
+        break
+      } catch (e) {
+        // An ancestor may have been removed from the queue in the other tab.
+        if (!refresh || !String(e).includes('找不到目录')) throw e
+        next=next.slice(0,-1)
+        id=next[next.length-1].id
+      }
+    }
+    if (request !== navigation) return
     if (id !== folderId.value) clearFilters()
     current.value=branch
     trail.value=next
     direct.value=[]
-    direct.value=await disk('files',args)
-  } catch(e) { error.value=String(e) }
-  finally { loading.value=false }
+    const files=await disk<[string,number,boolean][]>('files',{token,id})
+    if (request === navigation) direct.value=files
+  } catch(e) { if (request === navigation) error.value=String(e) }
+  finally { if (request === navigation) loading.value=false }
 }
+watch(()=>props.preview.token,()=>{
+  direct.value=[]
+  current.value=undefined
+  void navigate(trail.value,true)
+})
 onMounted(() => {
   const row=current.value?.children.find(child => props.drive + child.name === props.initialFolder)
   void navigate(row ? [...trail.value,{id:row.id,name:row.name}] : trail.value)
@@ -96,7 +116,7 @@ onMounted(() => {
   <section class="analysis" :aria-busy="loading">
     <header>
       <nav aria-label="目录路径">
-        <button v-for="(crumb,i) in trail" :key="crumb.id" :disabled="locked || i===trail.length-1"
+        <button v-for="(crumb,i) in trail" :key="crumb.id" :aria-label="crumb.name" :disabled="locked || i===trail.length-1"
           @click="navigate(trail.slice(0,i+1))">{{ crumb.name }}</button>
       </nav>
       <span>{{ size(total) }}</span>
