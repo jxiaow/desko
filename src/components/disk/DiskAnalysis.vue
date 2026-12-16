@@ -7,7 +7,7 @@ import { disk, ranked, size, type ManualItem, type Branch, type Preview } from '
 import { fileType, isProtected, libraryRoot } from './analysis'
 
 const emit = defineEmits<{ batch:[items:ManualItem[], permanent:boolean]; action: [name:string,item:ManualItem]; rule: [folder: string] }>()
-const props = defineProps<{ busy:boolean; ignored:string[]; drive: string; preview: Preview; initialFolder?: string; initialFile?: string }>()
+const props = defineProps<{ busy:boolean; ignored:string[]; drive: string; preview: Preview; initialFile?: string }>()
 const trail = ref<{ id: number; name: string }[]>([{ id: 0, name: props.drive }])
 const current = shallowRef<Branch | undefined>(props.preview.root)
 const loading = ref(false)
@@ -107,10 +107,7 @@ watch(()=>props.preview.token,()=>{
   current.value=undefined
   void navigate(trail.value,true)
 })
-onMounted(() => {
-  const row=current.value?.children.find(child => props.drive + child.name === props.initialFolder)
-  void navigate(row ? [...trail.value,{id:row.id,name:row.name}] : trail.value)
-})
+onMounted(() => { void navigate(trail.value) })
 </script>
 <template>
   <section class="analysis" :aria-busy="loading">

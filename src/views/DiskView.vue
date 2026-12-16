@@ -23,8 +23,11 @@ const active = usePageActive()
 const workspace = useWorkspaceLayout()
 const head = usePageHeadStore()
 watchEffect(() => { if (active.value) head.setHead('磁盘空间') })
-const tabs = ['智能清理', '空间管理']
-const tab = ref('智能清理')
+const historyOpen = ref(false)
+const managerOpen = ref(false)
+const managerVisible = computed(() => managerOpen.value && !historyOpen.value)
+const manager = ref<HTMLElement>()
+const queuePanel = ref<HTMLElement>()
 const drives = ref<Record<string, [number, number]>>({})
 const drive = ref('')
 const history = shallowRef<Snapshot[]>([])
@@ -101,7 +104,6 @@ const currentChanges = computed(() => prior.value ? {
   caches: changes(latest.value, prior.value, 'caches'),
 } : { folders: [], caches: [] })
 const biggestChange = computed(() => [...currentChanges.value.folders].sort((a,b) => Math.abs(b[1])-Math.abs(a[1]))[0])
-const initialFolder = ref('')
 const initialFile = ref('')
 const group = ref('')
 const scope = ref('')
@@ -154,17 +156,18 @@ function openCache(label: string) {
   if (cacheCandidates.value.has(label)) review('', cacheFolder(label))
   else {
     category.value = label.split(' · ')[0]
-    tab.value = '空间管理'
     expanded.value = 'cache'
   }
 }
 const largest = computed(() => preview.value?.large.find(([path])=>!isProtected(path) && !isIgnored(path,ignored.value)))
-function inspect(path = '', file = '') {
+function inspect(file = '') {
   expanded.value = ''
-  analysisVisit.value++
-  initialFolder.value = path
-  initialFile.value = file
-  tab.value = '空间管理'
+  if (file) {
+    analysisVisit.value++
+    initialFile.value = file
+  }
+  managerOpen.value = true
+  void nextTick(() => manager.value?.scrollIntoView({block:'start'}))
 }
 function review(kind = '', folder = '') {
   group.value = kind
@@ -172,16 +175,13 @@ function review(kind = '', folder = '') {
   scope.value = folder
   search.value = ''
   onlySelected.value = false
-  tab.value = '智能清理'
   if (kind || folder) void nextTick(()=>cleanupPanel.value?.scrollIntoView({block:'start'}))
 }
 function compare() {
   if (first.value) baseline.value = history.value.indexOf(first.value)
-  tab.value = '历史记录'
+  historyOpen.value = true
+  page.value?.scrollTo(0,0)
 }
-watch(tab, name => {
-  if (name !== '空间管理') initialFolder.value = initialFile.value = ''
-})
 const search = ref('')
 const onlySelected = ref(false)
 const ordered = computed(() => [...visibleItems.value]
@@ -227,8 +227,12 @@ async function task(label: string, fn: () => Promise<void>) {
     if (!active.value) message.value=''
   }
 }
-function reset() {
-  analysisVisit.value++
+function reset(keepDirectory = false) {
+  if (!keepDirectory) {
+    managerOpen.value = false
+    analysisVisit.value++
+    initialFile.value = ''
+  }
   cleanupStatus.value = undefined
   linux.value=undefined
   wsl.value=undefined
@@ -242,7 +246,7 @@ function reset() {
   selected.value = []
   expanded.value = ''
   offline.value = undefined
-  category.value = group.value = scope.value = initialFolder.value = initialFile.value = ''
+  category.value = group.value = scope.value = ''
   baseline.value = 1
   search.value = ''
   onlySelected.value = false
@@ -293,7 +297,7 @@ onBeforeUnmount(() => {
   if (busy.value === '扫描中') cancel()
 })
 function scan() {
-  const fromCleanup = tab.value === '智能清理'
+  historyOpen.value = false
   return task('扫描中', async () => {
     reset()
     page.value?.scrollTo(0,0)
@@ -314,7 +318,7 @@ function scan() {
     if (cancelling.value) return
     history.value = result.history
     preview.value = result
-    if (fromCleanup && tab.value==='智能清理') selected.value = suggestedIndices(visibleItems.value,[],0)
+    selected.value = suggestedIndices(visibleItems.value,[],0)
     drives.value[drive.value] = [latest.value.total, latest.value.free]
   })
 }
@@ -355,7 +359,7 @@ function manualAction(name:string,item:ManualItem) {
     message.value = '本次忽略此路径及其内容，磁盘占用统计保持不变。'
   } else if (name === 'queue') {
     if (!queue.value.some(row => row.path === item.path)) queue.value.push(item)
-    message.value = '已加入回收列表。可继续添加，或前往智能清理检查。'
+    message.value = '已加入回收列表。可继续添加，或在本页上方检查并回收。'
   }
 }
 function prepare(rows:ManualItem[], permanent=false) {
@@ -417,16 +421,12 @@ const page = ref<HTMLElement>()
 const stage = computed(() => scanning.value
   ? {drive:drive.value,processed:progress.value,cancelling:cancelling.value}
   : cleanupStatus.value)
-const managing = computed(() => tab.value === '空间管理' && !!preview.value)
-const reviewing = computed(() => tab.value === '智能清理' && items.value.length > 0)
-const heroSize = computed(() => {
-  const [total, free] = capacity.value ?? [0, 0]
-  return size(managing.value ? total - free : reviewing.value ? totalSelected.value : free).split(' ')
-})
+const reviewing = computed(() => items.value.length > 0)
+const heroSize = computed(() => size(reviewing.value ? totalSelected.value : capacity.value?.[1] ?? 0).split(' '))
 function dismissResult() {
   if (cleanupStatus.value?.result) {
     const current = preview.value
-    reset()
+    reset(true)
     if (current) preview.value = {...current, items: []}
   }
   message.value = ''
@@ -441,7 +441,7 @@ watch(active, visible => {
   linuxConfirm.value=false
   compactName.value=''
 })
-watch(tab, () => { if (!busy.value) message.value='' })
+watch(historyOpen, () => { if (!busy.value) message.value='' })
 function retryFailed(){
   selected.value = visibleItems.value.map(item=>item.index)
   confirming.value = !!selected.value.length
@@ -450,7 +450,7 @@ function clean() {
   const previous = preview.value
   if (!previous || !selected.value.length || !confirming.value || busy.value) return
   const args = { token: previous.token, indices: [...selected.value] }
-  reset()
+  reset(true)
   cleanupStatus.value = {total:args.indices.length, processed:0, bytes:0, kind:''}
   page.value?.scrollTo(0,0)
   return task('清理中', async () => {
@@ -492,8 +492,8 @@ function clean() {
   })
 }
 // Enumerate registrations only. Starting a distro requires a separate explicit action.
-watch([tab, drive], async ([name], _, onCleanup) => {
-  if (name !== '空间管理') {
+watch([managerVisible, drive], async ([visible], _, onCleanup) => {
+  if (!visible) {
     linux.value = undefined
     linuxConfirm.value = false
     if (expanded.value === 'wsl') expanded.value = ''
@@ -585,9 +585,9 @@ function queryLinux(){
     if (!wsl.value) {
       try { wsl.value=await disk('wsl',{distro:name}) } catch { /* Cache inspection can work without df. */ }
     }
-    if (tab.value!=='空间管理' || name!==distro.value) return
+    if (!managerVisible.value || name!==distro.value) return
     const report=await disk<LinuxReport>('linuxCache',{distro:distro.value})
-    if (tab.value==='空间管理') linux.value=report
+    if (managerVisible.value) linux.value=report
   })
 }
 function cleanLinux(){
@@ -603,22 +603,15 @@ function cleanLinux(){
     try { wsl.value=await disk('wsl',{distro:distro.value}) } catch { message.value+=' 内部容量刷新失败。' }
   })
 }
-function showWsl(){
-  tab.value='空间管理'
-  expanded.value='wsl'
-  void probeWsl()
-}
 </script>
 
 <template>
   <div ref="page" class="content-inner disk-page">
     <Teleport v-if="active" :to="workspaceToolbarTarget" :disabled="!workspace" defer>
-      <nav class="disk-tabs cx-header-tabs" aria-label="磁盘空间视图">
-        <button v-for="name in tabs" :key="name" :disabled="!!stage && !!busy" :aria-pressed="tab === name" @click="if(cleanupStatus) dismissResult(); tab = name">{{ name }}</button>
-      </nav>
       <div v-if="!stage" class="cx-band-controls bar-r">
-        <button class="btn-secondary" :aria-pressed="tab==='历史记录'" @click="compare">历史记录</button>
-        <button v-if="preview || tab === '历史记录' || !capacity" class="btn-secondary" :title="preview ? '重新扫描当前磁盘，重置勾选和回收列表' : undefined" :disabled="!!busy" @click="drive ? scan() : init()">{{ !drive ? '刷新磁盘' : preview ? '刷新结果' : latest ? '重新扫描' : '开始扫描' }}</button>
+        <button v-if="historyOpen" class="btn-secondary" @click="historyOpen=false">返回磁盘空间</button>
+        <button v-else class="btn-secondary" :disabled="!!busy" @click="compare">历史记录</button>
+        <button v-if="preview || historyOpen || !capacity" class="btn-secondary" :title="preview ? '重新扫描当前磁盘，重置勾选和回收列表' : undefined" :disabled="!!busy" @click="drive ? scan() : init()">{{ !drive ? '刷新磁盘' : preview ? '刷新结果' : latest ? '重新扫描' : '开始扫描' }}</button>
       </div>
     </Teleport>
     <CleanupStage v-if="stage" :status="stage" @cancel="cancel" :message="message" :failures="failures"
@@ -629,37 +622,35 @@ function showWsl(){
         :options="Object.keys(drives).map(value => ({value, label:value + ' · 可用 ' + size(drives[value][1])}))"
         @update:model-value="selectDrive"/>
       <span v-if="latest">{{ preview ? '本次扫描' : '上次扫描' }} {{ time(latest.at) }} · 跳过 {{ latest.skipped }} 项</span>
-      <template v-if="drive && tab !== '历史记录'">
+      <template v-if="drive && !historyOpen">
         <OptionSelect aria-label="统计周期" :model-value="period" @update:model-value="period = Number($event)"
           :options="[1,7,30].map(value => ({value,label:'近 ' + value + ' 天'}))"/>
       </template>
     </div>
-    <p v-if="diskAlerts.error && (tab === '历史记录' || !capacity)" role="alert">提醒服务异常 · {{ diskAlerts.error }}</p>
-    <p v-if="lowSpace && tab === '历史记录'" class="warning" role="alert">{{ drive }} 剩余空间低于 {{ limit }} GiB。可在清理预览中检查候选文件。</p>
-    <div class="extras" v-if="(tab === '空间管理' && queue.length) || ignored.length">
-      <button class="btn-secondary" v-if="queue.length && tab === '空间管理'" @click="tab='智能清理'">查看回收列表（{{ queue.length }}）</button>
-      <button class="btn-secondary" v-if="ignored.length" @click="ignored=[]">恢复显示（{{ ignored.length }}）</button>
+    <p v-if="diskAlerts.error && (historyOpen || !capacity)" role="alert">提醒服务异常 · {{ diskAlerts.error }}</p>
+    <p v-if="lowSpace && historyOpen" class="warning" role="alert">{{ drive }} 剩余空间低于 {{ limit }} GiB。可在清理预览中检查候选文件。</p>
+    <div class="extras" v-if="!historyOpen && ignored.length">
+      <button class="btn-secondary" @click="ignored=[]">恢复显示（{{ ignored.length }}）</button>
     </div>
     <p class="notice" ref="notice" v-if="busy || message" role="status">
       <span>{{ busy || message }}</span>
       <button v-if="!busy" class="btn-secondary" @click="message=''">关闭提示</button>
     </p>
-    <section v-if="tab !== '历史记录' && capacity" ref="cleanupPanel" class="cleanup">
-      <div class="cleanup-hero" :class="{ managed: managing }">
+    <section v-if="!historyOpen && capacity" ref="cleanupPanel" class="cleanup">
+      <div class="cleanup-hero">
         <CleanupMotion v-if="active"/>
-        <div>{{ managing ? drive+' 已用空间' : reviewing ? '预计可释放' : drive+' 可用空间' }}</div>
+        <div>{{ reviewing ? '预计可释放' : drive+' 可用空间' }}</div>
         <div aria-live="polite" class="estimate">{{ heroSize[0] }} <span>{{ heroSize[1] }}</span></div>
-        <div v-if="managing && preview" class="forecast">已统计 {{ preview.root.count.toLocaleString() }} 个文件 · {{ preview.root.children.length }} 个一级目录</div>
-        <div v-else-if="reviewing" class="forecast">{{ drive }} 可用空间　{{ size(capacity[1]) }}　→　<strong>{{ size(Math.min(capacity[0],capacity[1]+totalSelected)) }}</strong></div>
+        <div v-if="reviewing" class="forecast">{{ drive }} 可用空间　{{ size(capacity[1]) }}　→　<strong>{{ size(Math.min(capacity[0],capacity[1]+totalSelected)) }}</strong></div>
         <div v-else class="forecast">{{ preview?.directoryOnly ? '目录已更新，可继续查看文件占用' : preview ? '本次扫描未发现可清理项目' : '扫描统计磁盘占用，查找可清理项目' }}</div>
         <small class="goal" v-if="reviewing && deficit">{{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</small>
+        <div class="clean-action">
+          <button v-if="reviewing" class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
+          <button v-else-if="preview" class="btn-primary" @click="inspect()">查看目录</button>
+          <button v-else class="btn-primary" :disabled="!!busy" @click="scan">{{ latest ? '重新扫描' : '开始扫描' }}</button>
+        </div>
       </div>
-      <div v-if="!managing" class="clean-action">
-        <button v-if="reviewing" class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
-        <button v-else-if="preview" class="btn-primary" @click="inspect()">查看目录</button>
-        <button v-else class="btn-primary" :disabled="!!busy" @click="scan">{{ latest ? '重新扫描' : '开始扫描' }}</button>
-      </div>
-      <div v-if="tab === '智能清理' && queue.length" class="project">
+      <div ref="queuePanel" v-if="queue.length" class="project">
         <div class="heading"><h3>待回收 · {{ queue.length }} 项</h3>
           <button class="btn-secondary" :disabled="!!busy" @click="prepare(queue)">检查并回收</button>
         </div>
@@ -702,7 +693,7 @@ function showWsl(){
         <small class="risk">{{ selectedRisk }} 确认后永久删除，不进入回收站。</small>
       </template>
     </section>
-    <div v-if="tab !== '历史记录' && capacity" class="capacity">
+    <div v-if="!historyOpen && capacity" class="capacity">
         <div class="meter">
           <strong>可用 {{ size(capacity[1]) }}</strong> / {{ size(capacity[0]) }}
           <div class="fill"><i :style="{width: (capacity[0] ? 100 - capacity[1] / capacity[0] * 100 : 0) + '%'}"/></div>
@@ -715,7 +706,7 @@ function showWsl(){
         <button v-else-if="preview" class="metric-link" @click="review();cleanupPanel?.scrollIntoView()">可检查 <strong class="accent">{{ size(cleanable) }}</strong></button>
         <span v-else class="accent">待扫描</span>
       </div>
-    <template v-if="tab === '智能清理' && capacity">
+    <template v-if="!historyOpen && capacity">
       <section v-if="preview && !preview.directoryOnly && !scope && !group && (finding || !items.length)" class="guide">
         <template v-if="finding">
           <div :title="finding.root"><h3>{{ finding.title }} · {{ finding.growth >= 1024**3 ? interval+'内增长最多 '+delta(finding.growth) : finding.repeat ? '发现多份编译库' : '构建缓存可检查' }}</h3>
@@ -730,28 +721,16 @@ function showWsl(){
         </template>
         <template v-else-if="largest">
           <div><h3>未发现清理候选 · 最大文件 {{ size(largest[1]) }}</h3>{{ largest[0] }} 请先确认用途，再决定是否移除。</div>
-          <button class="btn-primary" @click="inspect('',largest[0])">定位大文件</button>
+          <button class="btn-primary" @click="inspect(largest[0])">定位大文件</button>
         </template>
         <template v-else>
           <div><h3>未发现清理候选或大文件</h3>可以逐级打开目录，勾选普通文件或文件夹进行处理。</div>
         </template>
       </section>
-      <div class="extras" v-if="preview && !scope && !group && (bigArchive || Object.keys(latest?.wsl ?? {}).length)">
-        <button v-if="bigArchive" class="disclosure" @click="inspect('',bigArchive[0])" :title="bigArchive[0]">检查压缩包 · {{ bigArchive[0].split('\\').pop() }} <span>{{ size(bigArchive[1]) }} · 可能是备份</span></button>
-        <button v-if="latest && Object.keys(latest.wsl).length" class="disclosure" @click="showWsl">管理 WSL <span>占用 {{ size(Object.values(latest.wsl).reduce((n,b)=>n+b,0)) }} · 单独处理</span></button>
-      </div>
-
-    </template>
-    <template v-else-if="tab === '空间管理'">
-      <div v-if="caches.length || hasWsl" class="extras">
-        <button v-if="caches.length" class="disclosure" :aria-expanded="expanded === 'cache'"
+      <div class="extras" v-if="caches.length">
+        <button class="disclosure" :aria-expanded="expanded === 'cache'"
           @click="expanded = expanded === 'cache' ? '' : 'cache'">
           开发缓存 <span>{{ caches.length }} 个目录 · {{ size(cacheSize) }}</span>
-          <AppIcon name="chevDown" :size="12"/>
-        </button>
-        <button v-if="hasWsl" class="disclosure" :aria-expanded="expanded === 'wsl'"
-          :disabled="!!busy" @click="toggleWsl">
-          WSL 虚拟磁盘 <span v-if="Object.keys(distros).length">{{ Object.keys(distros).length }} 个发行版</span>
           <AppIcon name="chevDown" :size="12"/>
         </button>
       </div>
@@ -760,7 +739,7 @@ function showWsl(){
           <OptionSelect aria-label="缓存类型" :model-value="category" @update:model-value="category = String($event)"
             :options="['', ...kinds].map(value => ({value,label:value || '全部类型'}))" :menu-width="180"/>
         </div>
-        <p>目录占用已计入下方统计。检查仅列出符合规则的文件，手动移除会处理整个所选目录。</p>
+        <p>目录占用已计入磁盘统计。检查仅列出符合规则的文件，手动移除会处理整个所选目录。</p>
         <article v-for="project in projects" :key="project.root" class="project">
           <div class="heading"><strong>{{ project.root }}</strong>{{ size(project.bytes) }}
             <button v-if="project.available && project.rows.length > 1" class="btn-secondary"
@@ -775,6 +754,24 @@ function showWsl(){
           </div>
         </article>
       </section>
+      <button ref="manager" class="manager-toggle" aria-label="空间管理" :aria-expanded="managerOpen"
+        :disabled="!!busy" @click="managerOpen ? (managerOpen=false) : inspect()">
+        <strong>空间管理</strong>
+        <span>{{ preview ? preview.root.count.toLocaleString() + ' 个文件 · ' + preview.large.length.toLocaleString() + ' 个大文件' : '目录浏览与大文件' }}</span>
+        <AppIcon name="chevDown" :size="16"/>
+      </button>
+    </template>
+    <template v-if="managerVisible">
+      <div class="extras" v-if="hasWsl || bigArchive || queue.length">
+        <button class="btn-secondary" v-if="queue.length" @click="queuePanel?.scrollIntoView({block:'start'})">查看回收列表（{{ queue.length }}）</button>
+        <button v-if="bigArchive" class="disclosure" @click="inspect(bigArchive[0])" :title="bigArchive[0]">检查压缩包 · {{ bigArchive[0].split('\\').pop() }} <span>{{ size(bigArchive[1]) }} · 可能是备份</span></button>
+        <button v-if="hasWsl" class="disclosure" :aria-expanded="expanded === 'wsl'"
+          :disabled="!!busy" @click="toggleWsl">
+          WSL 虚拟磁盘 <span v-if="Object.keys(distros).length">{{ Object.keys(distros).length }} 个发行版</span>
+          <AppIcon name="chevDown" :size="12"/>
+        </button>
+      </div>
+      <p v-if="!preview">扫描后可浏览目录和大文件。</p>
       <section v-if="hasWsl && expanded === 'wsl'" aria-label="WSL 详情" class="wsl-panel">
         <div class="wsl-block">
           <h3>虚拟磁盘 · {{ drive }}</h3>
@@ -818,8 +815,8 @@ function showWsl(){
         </div>
       </section>
     </template>
-    <p v-else-if="!latest">点击「开始扫描」生成首份磁盘快照。扫描只读取文件属性，不删除文件。</p>
-    <template v-else-if="tab === '历史记录'">
+    <p v-if="historyOpen && !latest">点击「开始扫描」生成首份磁盘快照。扫描只读取文件属性，不删除文件。</p>
+    <template v-else-if="historyOpen">
       <section v-if="latest">
         <div class="heading"><h3>已用空间趋势</h3>
           <OptionSelect aria-label="历史周期" :model-value="period" @update:model-value="period=Number($event)"
@@ -855,11 +852,11 @@ function showWsl(){
       <p v-else>再次扫描后可对比两次快照。</p>
     </section>
     </template>
-    <KeepAlive v-if="preview" :key="drive" :max="1">
-      <DiskAnalysis v-if="tab === '空间管理'" :key="analysisVisit" @batch="prepare" :initial-folder="initialFolder" :initial-file="initialFile"
+    </template>
+    <KeepAlive v-if="preview || cleanupStatus" :key="drive" :max="1">
+      <DiskAnalysis v-if="managerVisible && preview && !stage" :key="analysisVisit" @batch="prepare" :initial-file="initialFile"
         :drive="drive" :preview="preview" @rule="openDiskRule" :busy="!!busy" :ignored="ignored" @action="manualAction"/>
     </KeepAlive>
-    </template>
     <Teleport to="body"><ConfirmDialog :dialog="recycleDialog" @cancel="pending=undefined" @confirm="recycle"/></Teleport>
     <Teleport to="body"><ConfirmDialog :dialog="linuxDialog" @cancel="linuxConfirm=false" @confirm="cleanLinux"/></Teleport>
     <Teleport to="body"><ConfirmDialog :dialog="compactDialog" @cancel="compactName = ''" @confirm="compact"/></Teleport>
@@ -899,14 +896,13 @@ function showWsl(){
 .filters,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .filters span { max-width:100%; overflow-wrap:anywhere; color:var(--text-secondary); }
 section.cleanup {padding:0;background:none;border:0;max-width:1080px;margin:0 auto 18px}
-.cleanup-hero {isolation:isolate;text-align:center;position:relative;padding:16px 6px 56px;color:var(--text-secondary);background:radial-gradient(ellipse at center bottom,color-mix(in srgb,#4985df 14%, transparent),transparent 75%)}
-.cleanup-hero.managed {padding-bottom:24px}
+.cleanup-hero {isolation:isolate;text-align:center;position:relative;padding:16px 6px 5px;margin-bottom:28px;color:var(--text-secondary);background:radial-gradient(ellipse at center bottom,color-mix(in srgb,#4985df 14%, transparent),transparent 75%)}
 .cleanup-hero :deep(canvas) {z-index:-1}
 .estimate {font-size:clamp(36px,5.5vh,52px);font-weight:650;letter-spacing:-1.4px;color:var(--text);line-height:1.35}
 .estimate span {font-size:19px;letter-spacing:0;font-weight:500;color:var(--text-secondary)}
 .goal {position:absolute;bottom:12px;right:0;max-width:30%;text-align:right}
 .forecast strong {color:var(--text-brand)}
-.clean-action {position:sticky;top:0;z-index:2;align-self:center;margin:-43px 0 28px}
+.clean-action {margin-top:13px}
 .clean-action button {border-radius:22px;width:180px;height:38px;font-size:var(--text-base);box-shadow:0 3px 15px color-mix(in srgb,var(--accent) 18%,transparent)}
 .clean-action button:disabled {background:var(--sunken);color:var(--text-secondary);opacity:1}
 .cleanup-group {margin-bottom:15px}
@@ -915,9 +911,8 @@ section.cleanup {padding:0;background:none;border:0;max-width:1080px;margin:0 au
 .filters input[type=search] {width:190px;max-width:100%}
 .actions {margin-left:auto}
 .actions button {padding:5px 9px}
-.cleanup-group :deep(button),.cleanup-group :deep(input) {scroll-margin-top:72px}
 .disk-page .line.controls {margin:4px 0 8px}
-@media(max-height:680px){.cleanup-hero{padding-top:4px}.clean-action{margin-bottom:24px}}
+@media(max-height:680px){.cleanup-hero{padding-top:4px;margin-bottom:24px}}
 .outside { color:var(--warning); }
 .totals .accent { font-size:var(--text-base); }
 .rank { width:100%; }
@@ -941,11 +936,12 @@ code { user-select:text; background:var(--sunken); padding:2px 5px; border-radiu
 .warning { padding: 10px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--text); }
 input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); background: var(--panel-bg); color: var(--text); border-radius: 6px; }
 .disk-page { font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text); }
-.disk-tabs, .line, .row, .rank { display: flex; align-items: center; gap: 10px; }
-.disk-tabs { pointer-events: auto; background: var(--sunken); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; overflow-x: auto; }
-.disk-tabs button { border: 0; background: transparent; cursor: pointer; color: var(--text-secondary); padding: 6px 10px; border-radius: 6px; white-space: nowrap; font-size: var(--text-sm); }
-.disk-tabs button[aria-pressed=true] { color: var(--text); background: var(--panel-bg); box-shadow: 0 0 0 1px var(--border); }
-button[aria-pressed=true] { font-weight: 600; }
+.line, .row, .rank { display: flex; align-items: center; gap: 10px; }
+.manager-toggle {display:flex;align-items:center;gap:12px;width:100%;border:1px solid var(--border);border-radius:10px;background:var(--panel-bg);color:var(--text);padding:14px 16px;margin:0 0 12px;cursor:pointer;font:inherit;text-align:left;scroll-margin-top:8px}
+.manager-toggle:hover {background:var(--hover)}
+.manager-toggle strong {font-size:var(--text-base)}
+.manager-toggle span {color:var(--text-secondary);flex:1}
+.manager-toggle[aria-expanded=true] :deep(svg) {transform:rotate(180deg)}
 .line { margin: 16px 0; justify-content: space-between; flex-wrap: wrap; color: var(--text-muted); }
 .capacity {display:flex; align-items:center; gap:16px; padding:11px 14px; border-radius:9px; margin-bottom:10px; color:var(--text-secondary); background:var(--panel-bg); border:1px solid var(--border)}
 .capacity strong {color:var(--text); font-size:var(--text-base)}
@@ -982,7 +978,7 @@ h3 { font-size: var(--text-base); margin: 0 0 12px; }
 .rank span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rank meter { width: 30%; }
 meter::-webkit-meter-optimum-value { background: var(--accent); }
-label:hover, .disk-tabs button:hover { background: var(--hover); }
+label:hover { background: var(--hover); }
 p { line-height: 1.7; margin: 12px 0; overflow-wrap: anywhere; }
 @media (max-width: 940px) { .columns { grid-template-columns: 1fr; } }
 </style>
