@@ -40,6 +40,8 @@ const selected = ref<number[]>([])
 const confirming = ref(false)
 const busy = ref('')
 const progress = ref(0)
+const cancelling = ref(false)
+const scanning = computed(() => busy.value === '扫描中')
 const message = ref('')
 const wsl = ref<{ total: number; used: number; free: number }>()
 const distros = ref<Record<string, string>>({})
@@ -236,7 +238,11 @@ async function task(label: string, fn: () => Promise<void>) {
   busy.value = label
   message.value = ''
   try { await fn() } catch (error) { message.value = String(error) }
-  finally { clearInterval(timer); busy.value = '' }
+  finally {
+    clearInterval(timer)
+    busy.value = ''
+    if (!active.value) message.value=''
+  }
 }
 function reset() {
   cleanupStatus.value = undefined
@@ -277,7 +283,17 @@ function init() {
   })
 }
 onMounted(init)
-function cancel() { void disk('cancel').catch(e => { message.value = String(e) }) }
+async function cancel() {
+  if (!scanning.value || cancelling.value) return
+  cancelling.value=true
+  try { await disk('cancel') }
+  catch (error) {
+    if (scanning.value) {
+      cancelling.value=false
+      message.value=String(error)
+    }
+  }
+}
 onBeforeUnmount(() => {
   clearInterval(timer)
   if (busy.value === '扫描中') cancel()
@@ -286,9 +302,22 @@ function scan() {
   const fromCleanup = tab.value === '智能清理'
   return task('扫描中', async () => {
     reset()
+    page.value?.scrollTo(0,0)
     progress.value = 0
-    timer = setInterval(() => { void disk<number>('progress').then(n => { progress.value = n }).catch(() => {}) }, 700)
+    cancelling.value = false
+    let polling = false
+    const interval = setInterval(async () => {
+      if (polling || !active.value || cancelling.value) return
+      polling = true
+      try {
+        const n = await disk<number>('progress')
+        if (timer === interval && scanning.value && Number.isFinite(n)) progress.value = Math.max(progress.value,n)
+      } catch { /* The scan request reports errors independently. */ }
+      finally { polling = false }
+    },250)
+    timer = interval
     const result = await disk<Preview>('scan', { drive: drive.value })
+    if (cancelling.value) return
     history.value = result.history
     preview.value = result
     if (fromCleanup && tab.value==='智能清理') selected.value = suggestedIndices(visibleItems.value,[],0)
@@ -381,10 +410,26 @@ function recycle() {
 }
 const cleanupStatus = shallowRef<CleanupStatus>()
 const page = ref<HTMLElement>()
+const stage = computed(() => scanning.value
+  ? {drive:drive.value,processed:progress.value,cancelling:cancelling.value}
+  : cleanupStatus.value)
+const heroSize = computed(() => size(items.value.length ? totalSelected.value : capacity.value?.[1] ?? 0).split(' '))
 function dismissResult() {
-  cleanupStatus.value = undefined
+  // A retry token only represents failed files, never a complete scan.
+  if (cleanupStatus.value?.result) reset()
   message.value = ''
+  page.value?.scrollTo(0,0)
 }
+watch(active, visible => {
+  if (visible) return
+  if (cleanupStatus.value?.result) dismissResult()
+  if (!busy.value) message.value=''
+  confirming.value=false
+  pending.value=undefined
+  linuxConfirm.value=false
+  compactName.value=''
+})
+watch(tab, () => { if (!busy.value) message.value='' })
 function retryFailed(){
   selected.value = visibleItems.value.map(item=>item.index)
   confirming.value = !!selected.value.length
@@ -426,6 +471,7 @@ function clean() {
       const change = before != null && after != null ? after-before : undefined
       cleanupStatus.value = {total:args.indices.length,processed:args.indices.length,bytes:r.bytes,kind:'',
         result:{skipped:r.skipped,change}}
+      if (!active.value) dismissResult()
     } catch (error) {
       cleanupStatus.value=undefined
       throw error
@@ -555,15 +601,14 @@ function showWsl(){
   <div ref="page" class="content-inner disk-page">
     <Teleport v-if="active" :to="workspaceToolbarTarget" :disabled="!workspace" defer>
       <nav class="disk-tabs cx-header-tabs" aria-label="磁盘空间视图">
-        <button v-for="name in tabs" :key="name" :disabled="!!cleanupStatus && !!busy" :aria-pressed="tab === name" @click="if(cleanupStatus) dismissResult(); tab = name">{{ name }}</button>
+        <button v-for="name in tabs" :key="name" :disabled="!!stage && !!busy" :aria-pressed="tab === name" @click="if(cleanupStatus) dismissResult(); tab = name">{{ name }}</button>
       </nav>
-      <div v-if="!cleanupStatus" class="cx-band-controls bar-r">
+      <div v-if="!stage" class="cx-band-controls bar-r">
         <button class="btn-secondary" :aria-pressed="tab==='历史记录'" @click="compare">历史记录</button>
-        <button v-if="busy === '扫描中'" class="btn-secondary" @click="cancel">取消扫描</button>
-        <button v-else class="btn-secondary" :disabled="!!busy" @click="drive ? scan() : init()">{{ drive ? (latest ? '重新扫描' : '开始扫描') : '刷新磁盘' }}</button>
+        <button v-if="tab !== '智能清理' || items.length || !capacity" class="btn-secondary" :disabled="!!busy" @click="drive ? scan() : init()">{{ drive ? (latest ? '重新扫描' : '开始扫描') : '刷新磁盘' }}</button>
       </div>
     </Teleport>
-    <CleanupStage v-if="cleanupStatus" :status="cleanupStatus" :message="message" :failures="failures"
+    <CleanupStage v-if="stage" :status="stage" @cancel="cancel" :message="message" :failures="failures"
       :retryable="!!failures.length && !!visibleItems.length" @back="dismissResult" @scan="scan" @retry="retryFailed"/>
     <template v-else>
     <div class="line controls">
@@ -586,8 +631,23 @@ function showWsl(){
       <button class="btn-secondary" v-if="queue.length && tab === '空间管理'" @click="tab='智能清理'">查看回收列表（{{ queue.length }}）</button>
       <button class="btn-secondary" v-if="ignored.length" @click="ignored=[]">恢复显示（{{ ignored.length }}）</button>
     </div>
-    <p class="notice" ref="notice" v-if="busy || message" role="status">{{ busy || message }} {{ busy === '扫描中' ? '已检查 ' + progress.toLocaleString() + ' 项' : '' }}</p>
-    <section v-if="tab === '智能清理' && (items.length || queue.length || failures.length)" ref="cleanupPanel" class="cleanup">
+    <p class="notice" ref="notice" v-if="busy || message" role="status">
+      <span>{{ busy || message }}</span>
+      <button v-if="!busy" class="btn-secondary" @click="message=''">关闭提示</button>
+    </p>
+    <section v-if="tab === '智能清理' && capacity" ref="cleanupPanel" class="cleanup">
+      <div class="cleanup-hero">
+        <CleanupMotion v-if="active"/>
+        <div>{{ items.length ? '预计可释放' : drive+' 可用空间' }}</div>
+        <div aria-live="polite" class="estimate">{{ heroSize[0] }} <span>{{ heroSize[1] }}</span></div>
+        <div v-if="items.length" class="forecast">{{ drive }} 可用空间　{{ size(capacity[1]) }}　→　<strong>{{ size(Math.min(capacity[0],capacity[1]+totalSelected)) }}</strong></div>
+        <div v-else class="forecast">{{ preview ? '本次扫描未发现可清理项目' : '扫描统计磁盘占用，查找可清理项目' }}</div>
+        <small class="goal" v-if="items.length && deficit">{{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</small>
+      </div>
+      <div class="clean-action">
+        <button v-if="items.length" class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
+        <button v-else class="btn-primary" :disabled="!!busy" @click="scan">{{ latest ? '重新扫描' : '开始扫描' }}</button>
+      </div>
       <div v-if="queue.length" class="project">
         <div class="heading"><h3>待回收 · {{ queue.length }} 项</h3>
           <button class="btn-secondary" :disabled="!!busy" @click="prepare(queue)">检查并回收</button>
@@ -598,24 +658,7 @@ function showWsl(){
           <button class="btn-secondary" :disabled="!!busy" @click="queue.splice(i,1)">移出列表</button>
         </div></div>
       </div>
-      <div v-if="failures.length" class="project">
-        <div class="heading"><h3>未删除 · 仅保留失败项</h3>
-          <button class="btn-secondary" :disabled="!!busy" @click="selected=visibleItems.map(item=>item.index); confirming=true">重试失败项</button>
-        </div>
-        <p>关闭占用程序后可以重试。文件已移动、修改或不存在时，请重新扫描。</p>
-        <div class="scroll-rows"><div class="row" v-for="item in failures" :key="item.path"><span>{{ item.path }}<small>{{ item.reason }}</small></span></div></div>
-      </div>
       <template v-if="items.length">
-        <div class="cleanup-hero">
-          <CleanupMotion v-if="active"/>
-          <div>预计可释放</div>
-          <div aria-live="polite" class="estimate">{{ size(totalSelected).split(' ')[0] }} <span>{{ size(totalSelected).split(' ')[1] }}</span></div>
-          <div v-if="capacity" class="forecast">{{ drive }} 可用空间　{{ size(capacity[1]) }}　→　<strong>{{ size(Math.min(capacity[0],capacity[1]+totalSelected)) }}</strong></div>
-          <small class="goal" v-if="deficit">{{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</small>
-        </div>
-        <div class="clean-action">
-          <button class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
-        </div>
         <div class="filters">
           <input v-model="search" type="search" placeholder="搜索类别、目录或文件名" aria-label="搜索清理文件">
 
@@ -660,13 +703,8 @@ function showWsl(){
         <span class="net">近 {{ period }} 天变化 <strong>{{ first ? delta(used(latest) - used(first)) : '—' }}</strong></span>
         <button class="metric-link" @click="review();cleanupPanel?.scrollIntoView()">可检查 <strong class="accent">{{ preview ? size(cleanable) : '待扫描' }}</strong></button>
       </div>
-      <section v-if="!failures.length && !scope && !group && (finding || !items.length)" class="guide">
-        <template v-if="!preview">
-          <div><h3>{{ busy === '扫描中' ? '正在分析磁盘' : latest ? '更新快照，检查可清理文件' : '先找出占用空间最多的目录' }}</h3>
-            扫描只读取文件属性。完成后可查看目录占比、大文件和清理建议。</div>
-          <button class="btn-primary" :disabled="!!busy" @click="scan">分析 {{ drive }}</button>
-        </template>
-        <template v-else-if="finding && !failures.length">
+      <section v-if="preview && !scope && !group && (finding || !items.length)" class="guide">
+        <template v-if="finding">
           <div :title="finding.root"><h3>{{ finding.title }} · {{ finding.growth >= 1024**3 ? interval+'内增长最多 '+delta(finding.growth) : finding.repeat ? '发现多份编译库' : '构建缓存可检查' }}</h3>
 
             <template v-if="rebound">此前占用曾下降，现已再次增长。</template>
@@ -686,11 +724,11 @@ function showWsl(){
           <button class="btn-secondary" @click="inspect()">查看目录</button>
         </template>
       </section>
-      <div class="extras" v-if="preview && !failures.length && !scope && !group && (bigArchive || Object.keys(latest?.wsl ?? {}).length)">
+      <div class="extras" v-if="preview && !scope && !group && (bigArchive || Object.keys(latest?.wsl ?? {}).length)">
         <button v-if="bigArchive" class="disclosure" @click="inspect('',bigArchive[0])" :title="bigArchive[0]">检查压缩包 · {{ bigArchive[0].split('\\').pop() }} <span>{{ size(bigArchive[1]) }} · 可能是备份</span></button>
         <button v-if="latest && Object.keys(latest.wsl).length" class="disclosure" @click="showWsl">管理 WSL <span>占用 {{ size(Object.values(latest.wsl).reduce((n,b)=>n+b,0)) }} · 单独处理</span></button>
       </div>
-      <p v-if="!preview && !busy">请先扫描磁盘以生成本次清理预览。</p>
+
       <details :open="!!ruleFolder || rulesOpen" @toggle="rulesOpen=($event.target as HTMLDetailsElement).open" class="rules-toggle">
         <summary>自定义清理规则</summary>
         <CleanupRules v-if="rulesOpen || ruleFolder" :initial-folder="ruleFolder" :busy="!!busy" @saved="rulesSaved" @saving="busy = $event ? '保存规则' : ''"/>
@@ -823,7 +861,8 @@ function showWsl(){
 </template>
 
 <style scoped>
-.notice { background:var(--accent-soft); border-radius:8px; padding:10px 14px; line-height:1.7 }
+.notice {display:flex;align-items:center;justify-content:space-between;gap:12px; background:var(--accent-soft); border-radius:8px; padding:10px 14px; line-height:1.7 }
+.notice button {flex-shrink:0}
 .guide > button {white-space:nowrap}
 
 .guide small {display:block; margin-top:4px}

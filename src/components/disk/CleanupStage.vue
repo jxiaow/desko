@@ -11,33 +11,45 @@ export interface CleanupStatus {
   result?: { skipped: number; change?: number }
 }
 const props = defineProps<{
-  status: CleanupStatus
+  status: CleanupStatus | { drive: string; processed: number; cancelling: boolean }
   message: string
   failures: { path: string; reason: string }[]
   retryable: boolean
 }>()
-defineEmits<{ back: []; retry: []; scan: [] }>()
-const result = computed(() => props.status.result)
-const fraction = computed(() => props.status.processed / props.status.total)
+defineEmits<{ cancel: []; back: []; retry: []; scan: [] }>()
+const scan = computed(() => ('drive' in props.status ? props.status : undefined))
+const cleanup = computed(() => ('total' in props.status ? props.status : undefined))
+const result = computed(() => cleanup.value?.result)
+const fraction = computed(() => (cleanup.value ? cleanup.value.processed / cleanup.value.total : 0))
 const gained = computed(() => result.value?.change)
 </script>
 <template>
   <div class="stage" :class="{ done: result, warning: result?.skipped }">
     <div class="center">
-      <CleanupMotion :fraction="fraction" :done="!!result" :warning="!!result?.skipped" />
+      <CleanupMotion :scanning="!!scan" :fraction="fraction" :done="!!result" :warning="!!result?.skipped" />
       <div
-        v-if="!result"
+        v-if="scan"
+        class="readout scanning"
+        role="progressbar"
+        aria-label="扫描进度"
+        :aria-valuetext="'已检查 ' + scan.processed + ' 项'"
+      >
+        <strong>{{ scan.processed.toLocaleString() }}</strong>
+        已检查项目
+      </div>
+      <div
+        v-else-if="cleanup && !result"
         class="readout"
         role="progressbar"
         aria-label="清理进度"
         :aria-valuenow="status.processed"
-        :aria-valuemax="status.total"
+        :aria-valuemax="cleanup.total"
         aria-valuemin="0"
       >
         <strong>{{ Math.floor(fraction * 100) }}%</strong>
-        {{ status.processed.toLocaleString() }} / {{ status.total.toLocaleString() }} 个文件
+        {{ status.processed.toLocaleString() }} / {{ cleanup.total.toLocaleString() }} 个文件
       </div>
-      <div v-else class="readout">
+      <div v-else-if="cleanup && result" class="readout">
         <svg
           viewBox="0 0 48 48"
           width="44"
@@ -51,23 +63,30 @@ const gained = computed(() => result.value?.change)
         >
           <path :d="result.skipped ? 'M24 8v22m0 8v1' : 'M6 24l12 12L42 11'" />
         </svg>
-        <strong>{{ gained == null ? size(status.bytes) : size(Math.abs(gained)) }}</strong>
+        <strong>{{ gained == null ? size(cleanup.bytes) : size(Math.abs(gained)) }}</strong>
         {{ gained == null ? '已删除文件大小' : gained < 0 ? '可用空间减少' : '可用空间增加' }}
       </div>
     </div>
-    <template v-if="!result">
+    <div v-if="scan">
+      <h2>{{ scan.cancelling ? '正在取消扫描' : '正在扫描 ' + scan.drive }}</h2>
+      <p>{{ message || '正在统计目录大小、查找大文件和可清理项目' }}</p>
+      <div class="buttons">
+        <button class="btn-secondary" :disabled="scan.cancelling" @click="$emit('cancel')">取消扫描</button>
+      </div>
+    </div>
+    <template v-else-if="cleanup && !result">
       <h2>
         {{
-          status.processed === status.total
+          status.processed === cleanup.total
             ? '正在核对磁盘容量'
-            : status.kind
-              ? '正在清理' + status.kind
+            : cleanup.kind
+              ? '正在清理' + cleanup.kind
               : '正在检查所选文件'
         }}
       </h2>
-      <span>已清理 {{ size(status.bytes) }}</span>
+      <span>已清理 {{ size(cleanup.bytes) }}</span>
     </template>
-    <div v-else class="report" role="status">
+    <div v-else-if="result" class="report" role="status">
       <h2>{{ result.skipped ? '有 ' + result.skipped + ' 个文件未删除' : '清理完成' }}</h2>
       <p>{{ message }}</p>
       <div v-if="failures.length" class="reasons">
@@ -123,6 +142,9 @@ strong {
   font-size: clamp(38px, 7vh, 56px);
   color: var(--text);
   line-height: 1.4;
+}
+.scanning strong {
+  font-size: clamp(22px, 3.7vh, 34px);
 }
 .done strong {
   font-size: clamp(24px, 4vh, 36px);

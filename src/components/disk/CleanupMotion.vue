@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 
-const props = defineProps<{ fraction?: number; done?: boolean; warning?: boolean }>()
+const props = defineProps<{ scanning?: boolean; fraction?: number; done?: boolean; warning?: boolean }>()
 const canvas = ref<HTMLCanvasElement>()
 let finishAt = 0
 const tau = Math.PI * 2
@@ -82,6 +82,16 @@ function orbit(c: CanvasRenderingContext2D, w: number, h: number, t: number, now
   c.shadowBlur = 13
   c.shadowColor = color
   c.lineCap = 'round'
+  // The scanner has no denominator. Sweep a fixed arc without implying a percentage.
+  if (props.scanning) {
+    const head = t * 3
+    for (let i = 1; i <= 48; i++) {
+      c.globalAlpha = i / 48
+      line(r, head + (i - 1) / 16, head + i / 16, color, 4)
+    }
+    line(r, head + 2.98, head + 3.02, 'white', 7)
+    return
+  }
   line(r, -Math.PI / 2, tau * frac - Math.PI / 2, color, 4)
   if (!done) line(r, tau * frac - Math.PI / 2 - 0.02, tau * frac - Math.PI / 2 + 0.02, 'white', 7)
 }
@@ -110,7 +120,7 @@ function draw(now: number) {
   c.setTransform(d, 0, 0, d, 0, 0)
   c.clearRect(0, 0, w, h)
   const t = motion.matches ? 0 : now / 1000
-  if (props.fraction == null) waves(c, w, h, t)
+  if (!props.scanning && props.fraction == null) waves(c, w, h, t)
   else orbit(c, w, h, t, motion.matches ? finishAt + 900 : now)
   c.restore()
 }

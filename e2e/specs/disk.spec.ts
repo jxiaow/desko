@@ -78,7 +78,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   const calls = () => page.evaluate(() => (window as any).diskCalls)
   await expect(page.getByText('待扫描')).toBeVisible()
   expect(await calls()).toEqual([{ action: 'drives' }, { action: 'history', drive: 'C:\\' }])
-  const layout = () => page.locator('.disk-page .guide').boundingBox()
+  const layout = () => page.locator('.disk-page .cleanup-hero').boundingBox()
   const before = await layout()
   await choose('剩余空间提醒','低于 100 GiB')
   await page.waitForFunction(() => !!(window as any).finishReminder)
@@ -325,7 +325,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   expect(await calls()).toContainEqual({ action: 'clean', indices: [1], token: 'once' })
   await expect(page.getByRole('heading',{name:'清理完成'})).toBeVisible()
   await click('返回列表')
-  await expect(page.getByText(/请先扫描/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新扫描'})).toBeVisible()
   await page.locator('summary').filter({hasText:'自定义清理规则'}).click()
   await click('新建规则')
   await choose('文件类型','日志 .log')
@@ -546,4 +546,62 @@ test('cleanup uses native counters and measures free space independently of dele
     await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished))
   })
   await page.screenshot({path:test.info().outputPath('done.png')})
+})
+
+test('scan counts, cancellation and failed cleanup do not leave stale results',async({page})=>{
+  await bootUnlocked(page,{settings:{disk_enabled:'true'}},'/notes')
+  await page.setViewportSize({width:1040,height:690})
+  await page.evaluate(async()=>{
+    const path='/e2e/mocks/backend.ts'
+    const backend=(await import(/* @vite-ignore */ path)).getBackend()
+    const invoke=backend.invoke.bind(backend)
+    const snap={at:Date.now(),total:500e9,free:50e9,folders:{},files:[],caches:{},wsl:{},skipped:0}
+    const item={path:'C:\\Temp\\busy.tmp',kind:'临时文件',bytes:1048576}
+    let scans=0
+    let stop:()=>void
+    backend.invoke=async(command:string,args:any)=>{
+      if(command!=='disk_action')return invoke(command,args)
+      switch(args.request.action){
+        case 'drives':return {'C:\\':[snap.total,snap.free]}
+        case 'history':return scans>1?[snap]:[]
+        case 'progress':return 362496
+        case 'scan':
+          if(++scans===1)await new Promise<void>((_,reject)=>{stop=()=>reject(new Error('扫描已取消'))})
+          return {token:'session'+scans,items:[item],history:[snap],root:{children:[],count:1,total:item.bytes,direct:item.bytes},large:[]}
+        case 'cancel':stop();return null
+        case 'clean':return {removed:0,skipped:1,bytes:0,failures:[{path:item.path,reason:'文件正在使用'}],retry:[item],token:'retry'}
+        default:throw Error('Unexpected action '+args.request.action)
+      }
+    }
+  })
+  const enter=()=>page.getByRole('link',{name:'磁盘空间'}).click()
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  const hero=page.locator('.disk-page .cleanup-hero')
+  const failed=page.getByText('文件正在使用')
+  await enter()
+  await expect(hero).toContainText('可用空间')
+  await page.screenshot({path:test.info().outputPath('initial.png')})
+  await click('开始扫描')
+  const scan=page.getByRole('progressbar',{name:'扫描进度'})
+  await expect(scan).toHaveAttribute('aria-valuetext','已检查 362496 项')
+  await expect(scan).not.toHaveAttribute('aria-valuenow',/.+/)
+  await page.screenshot({path:test.info().outputPath('scanning.png')})
+  await click('取消扫描')
+  await expect(scan).toHaveCount(0)
+  await click('关闭提示')
+  for(const leave of [false,true]){
+    await click(leave?'重新扫描':'开始扫描')
+    await click('立即清理')
+    await click('永久删除')
+    await expect(failed).toBeVisible()
+    if(leave){
+      await page.getByRole('link',{name:/笔记/}).first().click()
+      await enter()
+    }else await click('返回列表')
+    await expect(hero).toContainText('可用空间')
+    await expect(failed).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'重试失败项'})).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'立即清理'})).toHaveCount(0)
+  }
+  await page.screenshot({path:test.info().outputPath('returned.png')})
 })
