@@ -61,9 +61,9 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
         case 'prepareRecycle': return args.request.permanent ? {ticket:'delete',rows:[
           {path:'C:\\Dev\\Tests',files:12,bytes:2e9},{path:'C:\\Dev\\notes.txt',files:1,bytes:32768}
         ]} : {ticket:'ticket1',rows:[{path:large[3][0],files:1,bytes:400e6}]}
-        case 'clean': if (args.request.token === 'once') return { removed:0,skipped:1,bytes:0,token:'retry',
+        case 'clean': if (args.request.token === 'once') return { root,large,removed:0,skipped:1,bytes:0,token:'retry',
           failures:[{path:'C:\\Temp\\b.tmp',reason:'文件正在使用'}],retry:[{path:'C:\\Temp\\b.tmp',kind:'临时文件',bytes:512}] }
-          return { removed: 1, skipped: 0, bytes: 512 }
+          return { root,large,token:'after',retry:[],failures:[],removed: 1, skipped: 0, bytes: 512 }
         case 'linuxCache': return {token:'fixture',root:false,rows:[{label:'/var/tmp',total:300e9,count:42,bytes:200e9,skipped:2}]}
         case 'wsl': return { total: 300, used: 100, free: 200 }
       }
@@ -325,7 +325,11 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   expect(await calls()).toContainEqual({ action: 'clean', indices: [1], token: 'once' })
   await expect(page.getByRole('heading',{name:'清理完成'})).toBeVisible()
   await click('返回列表')
-  await expect(page.getByRole('button',{name:'重新扫描'})).toBeVisible()
+  await click('空间管理')
+  await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
+  await expect.poll(calls).toContainEqual({action:'files',token:'after',id:0})
+  expect((await calls()).filter((c:any)=>c.action==='scan')).toHaveLength(1)
+  await click('智能清理')
   await page.locator('summary').filter({hasText:'自定义清理规则'}).click()
   await click('新建规则')
   await choose('文件类型','日志 .log')
@@ -358,6 +362,8 @@ test('ordinary drives have two tabs and no unrelated prompts', async ({page}) =>
     const invoke = backend.invoke.bind(backend)
     const now = Date.now()
     let scanned = false
+    const requests: string[] = []
+    ;(window as any).scanRequests = requests
     backend.invoke = async (command:string,args:any) => {
       if (command !== 'disk_action') return invoke(command,args)
       const snap = {at:now, total:500e9, free:150e9, folders:{'C:\\Users':250e9,'C:\\Windows':90e9},
@@ -366,13 +372,16 @@ test('ordinary drives have two tabs and no unrelated prompts', async ({page}) =>
         case 'drives': return {'C:\\':[snap.total,snap.free]}
         case 'history': return [snap]
         case 'distros': return {}
-        case 'files': return []
+        case 'files':
+          requests.push('files:'+args.request.token)
+          return []
         case 'scan':
+          requests.push('scan')
           scanned = true
           return {root:{total:340e9,count:183200,direct:0,children:[
             {id:1,name:'Users',bytes:250e9,count:120000},{id:2,name:'Windows',bytes:90e9,count:63200}
           ]},history:[snap,{...snap,at:now-86400000,
-            caches:{'Node.js · C:\\Users\\test\\node_modules':200e6}}],large:[],items:[],token:'scan'}
+            caches:{'Node.js · C:\\Users\\test\\node_modules':200e6}}],large:[],items:[],token:'scan'+requests.length}
         default: throw new Error('Unrequested action ' + args.request.action)
       }
     }
@@ -380,19 +389,35 @@ test('ordinary drives have two tabs and no unrelated prompts', async ({page}) =>
   await page.getByRole('link',{name:'磁盘空间'}).click()
   const tabs = page.getByRole('navigation',{name:'磁盘空间视图'})
   await expect(tabs.getByRole('button')).toHaveText(['智能清理','空间管理'])
+  const hero=page.locator('.disk-page .cleanup-hero')
+  const requests=()=>page.evaluate(()=>(window as any).scanRequests)
+  await expect(hero).toContainText('可用空间')
+  await tabs.getByText('空间管理').click()
+  await expect(hero).toContainText('可用空间')
+  await expect(page.getByRole('button',{name:'重新扫描'})).toHaveCount(1)
+  await expect(page.locator('.disk-page')).not.toContainText('扫描后管理文件')
+  await tabs.getByText('智能清理').click()
   await page.getByRole('button',{name:'重新扫描'}).click()
   await expect(page.getByText('未发现清理候选或大文件')).toBeVisible()
+  await expect(page.getByRole('button',{name:'查看目录'})).toBeVisible()
+  await page.screenshot({path:test.info().outputPath('overview.png')})
   await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL/)
   await tabs.getByText('空间管理').click()
   await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
   await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL/)
+  await expect(hero).toContainText('已用空间')
+  await expect(page.getByRole('button',{name:'重新扫描'})).toHaveCount(0)
+  await expect.poll(requests).toEqual(['scan','files:scan1'])
   await page.screenshot({path:test.info().outputPath('ordinary.png')})
   await tabs.getByText('智能清理').click()
-  await page.getByRole('button',{name:'重新扫描'}).click()
+  await page.getByRole('button',{name:'刷新结果'}).click()
   await expect(page.getByText('历史记录')).toBeVisible()
   await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|Node.js|WSL/)
   await tabs.getByText('空间管理').click()
   await expect(page.getByRole('button',{name:/^开发缓存/})).toBeVisible()
+  await expect.poll(requests).toEqual(['scan','files:scan1','scan','files:scan3'])
+  await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新扫描'})).toHaveCount(0)
   await expect(page.locator('.disk-page')).not.toContainText('WSL')
   await page.getByRole('button',{name:'历史记录'}).click()
   await expect(page.getByText(/Node\.js/)).toBeVisible()
@@ -514,13 +539,19 @@ test('cleanup uses native counters and measures free space independently of dele
         case 'drives':return {'C:\\':[snap.total,snap.free+(finished?7*gb:0)]}
         case 'scan':return {token:'live',history:[snap],root:{children:[],count:1200,direct:0,total:0},large:[],
           items:Array.from({length:1200},(_,i)=>({path:'C:\\Temp\\'+i+'.tmp',bytes:gb/128,kind:i<600?'Rust 增量缓存':'临时文件'}))}
+        case 'distros':return {}
+        case 'files':
+          if(request.token!=='updated') throw Error('unexpected index')
+          return [['C:\\kept.log',128,false]]
         case 'cleanupProgress':
           if(request.token!=='live') throw Error('unexpected token')
           return {index:800,processed:800,bytes:800*gb/128}
         case 'clean':return await new Promise(resolve=>{
           (window as any).completeCleanup=()=>{
             finished=true
-            resolve({removed:1200,skipped:0,bytes:1200*gb/128})
+            resolve({removed:1200,skipped:0,bytes:1200*gb/128,token:'updated',failures:[],retry:[],large:[],
+              root:{children:[{id:1,name:'Documents',count:3,bytes:gb}],count:3,direct:0,total:gb}})
+
           }
         })
         default:throw Error('Unexpected action '+request.action)
@@ -546,6 +577,10 @@ test('cleanup uses native counters and measures free space independently of dele
     await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished))
   })
   await page.screenshot({path:test.info().outputPath('done.png')})
+  await click('空间管理')
+  await expect(page.getByText('kept.log',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新扫描'})).toHaveCount(0)
+  await page.screenshot({path:test.info().outputPath('managed.png')})
 })
 
 test('scan counts, cancellation and failed cleanup do not leave stale results',async({page})=>{
@@ -569,7 +604,7 @@ test('scan counts, cancellation and failed cleanup do not leave stale results',a
           if(++scans===1)await new Promise<void>((_,reject)=>{stop=()=>reject(new Error('扫描已取消'))})
           return {token:'session'+scans,items:[item],history:[snap],root:{children:[],count:1,total:item.bytes,direct:item.bytes},large:[]}
         case 'cancel':stop();return null
-        case 'clean':return {removed:0,skipped:1,bytes:0,failures:[{path:item.path,reason:'文件正在使用'}],retry:[item],token:'retry'}
+        case 'clean':return {root:{children:[],count:1,total:item.bytes,direct:item.bytes},large:[],removed:0,skipped:1,bytes:0,failures:[{path:item.path,reason:'文件正在使用'}],retry:[item],token:'retry'}
         default:throw Error('Unexpected action '+args.request.action)
       }
     }
@@ -590,7 +625,7 @@ test('scan counts, cancellation and failed cleanup do not leave stale results',a
   await expect(scan).toHaveCount(0)
   await click('关闭提示')
   for(const leave of [false,true]){
-    await click(leave?'重新扫描':'开始扫描')
+    await click(leave?'刷新结果':'开始扫描')
     await click('立即清理')
     await click('永久删除')
     await expect(failed).toBeVisible()
@@ -604,4 +639,29 @@ test('scan counts, cancellation and failed cleanup do not leave stale results',a
     await expect(page.getByRole('button',{name:'立即清理'})).toHaveCount(0)
   }
   await page.screenshot({path:test.info().outputPath('returned.png')})
+})
+
+test('space management resumes a valid native index without scanning',async({page})=>{
+  await bootUnlocked(page,{settings:{disk_enabled:'true'}},'/notes')
+  await page.evaluate(async()=>{
+    const path='/e2e/mocks/backend.ts'
+    const backend=(await import(/* @vite-ignore */ path)).getBackend()
+    const invoke=backend.invoke.bind(backend)
+    const snap={at:Date.now(),total:500e9,free:50e9,folders:{},files:[],caches:{},wsl:{},skipped:0}
+    backend.invoke=async(command:string,args:any)=>{
+      if(command!=='disk_action')return invoke(command,args)
+      switch(args.request.action){
+        case 'drives':return {'C:\\':[snap.total,snap.free]}
+        case 'history':return {token:'resumed',directoryOnly:true,history:[snap],items:[],
+          root:{children:[],count:1,total:128,direct:128},large:[],caches:{}}
+        case 'distros':return {}
+        case 'files':if(args.request.token==='resumed')return [['C:\\notes.log',128,false]]
+      }
+      throw Error('Unexpected action '+args.request.action)
+    }
+  })
+  await page.getByRole('link',{name:'磁盘空间'}).click()
+  await page.getByRole('button',{name:'空间管理'}).click()
+  await expect(page.getByText('notes.log',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:/重新扫描|开始扫描/})).toHaveCount(0)
 })

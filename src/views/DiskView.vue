@@ -16,7 +16,7 @@ import CleanupRules from '../components/disk/CleanupRules.vue'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import { usePageActive } from '../composables/usePageActive'
 import { usePageHeadStore } from '../stores/pageHead'
-import { disk, size, used, ranked, changes, type ManualItem, type Snapshot, type Preview } from '../services/api/disk'
+import { disk, size, used, ranked, changes, type ManualItem, type Snapshot, type DirectoryIndex, type Preview } from '../services/api/disk'
 
 defineOptions({ name: 'disk' })
 const active = usePageActive()
@@ -110,7 +110,7 @@ const expanded = ref<'cache' | 'wsl' | ''>('')
 const hasWsl = computed(() => Object.keys(distros.value).length > 0 || Object.keys(latest.value?.wsl ?? {}).length > 0)
 const cacheSize = computed(() => caches.value.reduce((total, [,bytes]) => total + bytes, 0))
 const category = ref('')
-const caches = computed(() => latest.value ? ranked(latest.value.caches) : [])
+const caches = computed(() => ranked(preview.value?.caches ?? latest.value?.caches ?? {}))
 const kinds = computed(() => [...new Set(caches.value.map(([path]) => path.split(' · ')[0]))])
 const analysisVisit = ref(0)
 const currentChanges = computed(() => prior.value ? {
@@ -265,10 +265,20 @@ function reset() {
   compactName.value = ''
   confirming.value = false
 }
+function selectDrive(value: string | number) {
+  if (busy.value || drive.value === String(value)) return
+  drive.value = String(value)
+  return task('读取快照', readHistory)
+}
 async function readHistory() {
   reset()
   history.value = []
-  history.value = await disk<Snapshot[]>('history', { drive: drive.value })
+  const saved = await disk<Snapshot[] | Preview>('history', { drive: drive.value })
+  if (Array.isArray(saved)) history.value = saved
+  else {
+    history.value = saved.history
+    preview.value = saved
+  }
 }
 function rulesSaved() {
   reset()
@@ -413,10 +423,18 @@ const page = ref<HTMLElement>()
 const stage = computed(() => scanning.value
   ? {drive:drive.value,processed:progress.value,cancelling:cancelling.value}
   : cleanupStatus.value)
-const heroSize = computed(() => size(items.value.length ? totalSelected.value : capacity.value?.[1] ?? 0).split(' '))
+const managing = computed(() => tab.value === '空间管理' && !!preview.value)
+const reviewing = computed(() => tab.value === '智能清理' && items.value.length > 0)
+const heroSize = computed(() => {
+  const [total, free] = capacity.value ?? [0, 0]
+  return size(managing.value ? total - free : reviewing.value ? totalSelected.value : free).split(' ')
+})
 function dismissResult() {
-  // A retry token only represents failed files, never a complete scan.
-  if (cleanupStatus.value?.result) reset()
+  if (cleanupStatus.value?.result) {
+    const current = preview.value
+    reset()
+    if (current) preview.value = {...current, items: []}
+  }
   message.value = ''
   page.value?.scrollTo(0,0)
 }
@@ -458,13 +476,14 @@ function clean() {
         } catch { /* Progress is optional. The clean response is authoritative. */ }
         finally { polling=false }
       },150)
-      const r = await disk<{removed:number;skipped:number;bytes:number;failures:typeof failures.value;retry:Preview['items'];token:string}>('clean',args)
+      const r = await disk<DirectoryIndex & {removed:number;skipped:number;bytes:number;failures:typeof failures.value;retry:Preview['items']}>('clean',args)
       running=false
       clearInterval(timer)
       cleanupStatus.value = {total:args.indices.length,processed:args.indices.length,bytes:r.bytes,kind:''}
-      if (r.retry?.length) {
-        failures.value = r.failures
-        preview.value = {...previous, items:r.retry,token:r.token}
+      failures.value = r.failures
+      preview.value = {
+        root:r.root, large:r.large, token:r.token, caches:r.caches, history:previous.history,
+        items:r.retry, directoryOnly:true,
       }
       message.value = '已删除 '+r.removed+' 个文件（'+size(r.bytes)+'），跳过 '+r.skipped+' 个。'
       const after = await refreshCapacity(before)
@@ -605,18 +624,18 @@ function showWsl(){
       </nav>
       <div v-if="!stage" class="cx-band-controls bar-r">
         <button class="btn-secondary" :aria-pressed="tab==='历史记录'" @click="compare">历史记录</button>
-        <button v-if="tab !== '智能清理' || items.length || !capacity" class="btn-secondary" :disabled="!!busy" @click="drive ? scan() : init()">{{ drive ? (latest ? '重新扫描' : '开始扫描') : '刷新磁盘' }}</button>
+        <button v-if="preview || tab === '历史记录' || !capacity" class="btn-secondary" :title="preview ? '重新扫描当前磁盘，重置勾选和回收列表' : undefined" :disabled="!!busy" @click="drive ? scan() : init()">{{ !drive ? '刷新磁盘' : preview ? '刷新结果' : latest ? '重新扫描' : '开始扫描' }}</button>
       </div>
     </Teleport>
     <CleanupStage v-if="stage" :status="stage" @cancel="cancel" :message="message" :failures="failures"
-      :retryable="!!failures.length && !!visibleItems.length" @back="dismissResult" @scan="scan" @retry="retryFailed"/>
+      :retryable="!!failures.length && !!visibleItems.length" @back="dismissResult" @browse="dismissResult(); inspect()" @retry="retryFailed"/>
     <template v-else>
     <div class="line controls">
       <OptionSelect aria-label="选择磁盘" :model-value="drive" :disabled="!!busy" :menu-width="240"
         :options="Object.keys(drives).map(value => ({value, label:value + ' · 可用 ' + size(drives[value][1])}))"
-        @update:model-value="drive = String($event); task('读取快照', readHistory)"/>
-      <span v-if="latest">上次扫描 {{ time(latest.at) }} · 跳过 {{ latest.skipped }} 项</span>
-      <template v-if="drive && tab === '智能清理'">
+        @update:model-value="selectDrive"/>
+      <span v-if="latest">{{ preview ? '本次扫描' : '上次扫描' }} {{ time(latest.at) }} · 跳过 {{ latest.skipped }} 项</span>
+      <template v-if="drive && tab !== '历史记录'">
         <div class="setting" title="解锁期间每 5 分钟检查容量，低于设定值时提醒一次。">剩余空间提醒
           <OptionSelect aria-label="剩余空间提醒" :model-value="limit" :disabled="!!busy || savingLimit" :aria-busy="savingLimit" @update:model-value="setLimit"
             :options="[0,5,10,20,50,100].map(value => ({value,label:value ? '低于 ' + value + ' GiB' : '关闭'}))" :menu-width="162"/>
@@ -625,8 +644,8 @@ function showWsl(){
           :options="[1,7,30].map(value => ({value,label:'近 ' + value + ' 天'}))"/>
       </template>
     </div>
-    <p v-if="diskAlerts.error && (tab !== '智能清理' || !capacity)" role="alert">提醒服务异常 · {{ diskAlerts.error }}</p>
-    <p v-if="lowSpace && tab !== '智能清理'" class="warning" role="alert">{{ drive }} 剩余空间低于 {{ limit }} GiB。可在清理预览中检查候选文件。</p>
+    <p v-if="diskAlerts.error && (tab === '历史记录' || !capacity)" role="alert">提醒服务异常 · {{ diskAlerts.error }}</p>
+    <p v-if="lowSpace && tab === '历史记录'" class="warning" role="alert">{{ drive }} 剩余空间低于 {{ limit }} GiB。可在清理预览中检查候选文件。</p>
     <div class="extras" v-if="(tab === '空间管理' && queue.length) || ignored.length">
       <button class="btn-secondary" v-if="queue.length && tab === '空间管理'" @click="tab='智能清理'">查看回收列表（{{ queue.length }}）</button>
       <button class="btn-secondary" v-if="ignored.length" @click="ignored=[]">恢复显示（{{ ignored.length }}）</button>
@@ -635,20 +654,22 @@ function showWsl(){
       <span>{{ busy || message }}</span>
       <button v-if="!busy" class="btn-secondary" @click="message=''">关闭提示</button>
     </p>
-    <section v-if="tab === '智能清理' && capacity" ref="cleanupPanel" class="cleanup">
-      <div class="cleanup-hero">
+    <section v-if="tab !== '历史记录' && capacity" ref="cleanupPanel" class="cleanup">
+      <div class="cleanup-hero" :class="{ managed: managing }">
         <CleanupMotion v-if="active"/>
-        <div>{{ items.length ? '预计可释放' : drive+' 可用空间' }}</div>
+        <div>{{ managing ? drive+' 已用空间' : reviewing ? '预计可释放' : drive+' 可用空间' }}</div>
         <div aria-live="polite" class="estimate">{{ heroSize[0] }} <span>{{ heroSize[1] }}</span></div>
-        <div v-if="items.length" class="forecast">{{ drive }} 可用空间　{{ size(capacity[1]) }}　→　<strong>{{ size(Math.min(capacity[0],capacity[1]+totalSelected)) }}</strong></div>
-        <div v-else class="forecast">{{ preview ? '本次扫描未发现可清理项目' : '扫描统计磁盘占用，查找可清理项目' }}</div>
-        <small class="goal" v-if="items.length && deficit">{{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</small>
+        <div v-if="managing && preview" class="forecast">已统计 {{ preview.root.count.toLocaleString() }} 个文件 · {{ preview.root.children.length }} 个一级目录</div>
+        <div v-else-if="reviewing" class="forecast">{{ drive }} 可用空间　{{ size(capacity[1]) }}　→　<strong>{{ size(Math.min(capacity[0],capacity[1]+totalSelected)) }}</strong></div>
+        <div v-else class="forecast">{{ preview?.directoryOnly ? '目录已更新，可继续查看文件占用' : preview ? '本次扫描未发现可清理项目' : '扫描统计磁盘占用，查找可清理项目' }}</div>
+        <small class="goal" v-if="reviewing && deficit">{{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</small>
       </div>
-      <div class="clean-action">
-        <button v-if="items.length" class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
+      <div v-if="!managing" class="clean-action">
+        <button v-if="reviewing" class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
+        <button v-else-if="preview" class="btn-primary" @click="inspect()">查看目录</button>
         <button v-else class="btn-primary" :disabled="!!busy" @click="scan">{{ latest ? '重新扫描' : '开始扫描' }}</button>
       </div>
-      <div v-if="queue.length" class="project">
+      <div v-if="tab === '智能清理' && queue.length" class="project">
         <div class="heading"><h3>待回收 · {{ queue.length }} 项</h3>
           <button class="btn-secondary" :disabled="!!busy" @click="prepare(queue)">检查并回收</button>
         </div>
@@ -658,7 +679,7 @@ function showWsl(){
           <button class="btn-secondary" :disabled="!!busy" @click="queue.splice(i,1)">移出列表</button>
         </div></div>
       </div>
-      <template v-if="items.length">
+      <template v-if="reviewing">
         <div class="filters">
           <input v-model="search" type="search" placeholder="搜索类别、目录或文件名" aria-label="搜索清理文件">
 
@@ -691,8 +712,7 @@ function showWsl(){
         <small class="risk">{{ selectedRisk }} 确认后永久删除，不进入回收站。</small>
       </template>
     </section>
-    <template v-if="tab === '智能清理' && capacity">
-      <div class="capacity">
+    <div v-if="tab !== '历史记录' && capacity" class="capacity">
         <div class="meter">
           <strong>可用 {{ size(capacity[1]) }}</strong> / {{ size(capacity[0]) }}
           <div class="fill"><i :style="{width: (capacity[0] ? 100 - capacity[1] / capacity[0] * 100 : 0) + '%'}"/></div>
@@ -701,9 +721,12 @@ function showWsl(){
         <small v-else-if="lowSpace" class="limit-note low" role="alert">剩余空间低于 {{ limit }} GiB</small>
         <small v-else class="limit-note">{{ capacity[0] ? '已用 '+((1-capacity[1]/capacity[0])*100).toFixed(1)+'%' : '—' }}</small>
         <span class="net">近 {{ period }} 天变化 <strong>{{ first ? delta(used(latest) - used(first)) : '—' }}</strong></span>
-        <button class="metric-link" @click="review();cleanupPanel?.scrollIntoView()">可检查 <strong class="accent">{{ preview ? size(cleanable) : '待扫描' }}</strong></button>
+        <span v-if="preview?.directoryOnly" class="accent">目录已更新</span>
+        <button v-else-if="preview" class="metric-link" @click="review();cleanupPanel?.scrollIntoView()">可检查 <strong class="accent">{{ size(cleanable) }}</strong></button>
+        <span v-else class="accent">待扫描</span>
       </div>
-      <section v-if="preview && !scope && !group && (finding || !items.length)" class="guide">
+    <template v-if="tab === '智能清理' && capacity">
+      <section v-if="preview && !preview.directoryOnly && !scope && !group && (finding || !items.length)" class="guide">
         <template v-if="finding">
           <div :title="finding.root"><h3>{{ finding.title }} · {{ finding.growth >= 1024**3 ? interval+'内增长最多 '+delta(finding.growth) : finding.repeat ? '发现多份编译库' : '构建缓存可检查' }}</h3>
 
@@ -721,7 +744,6 @@ function showWsl(){
         </template>
         <template v-else>
           <div><h3>未发现清理候选或大文件</h3>可以逐级打开目录，勾选普通文件或文件夹进行处理。</div>
-          <button class="btn-secondary" @click="inspect()">查看目录</button>
         </template>
       </section>
       <div class="extras" v-if="preview && !scope && !group && (bigArchive || Object.keys(latest?.wsl ?? {}).length)">
@@ -762,7 +784,7 @@ function showWsl(){
           <div v-for="row in project.rows" :key="row.label" class="row">
             <span :title="row.path">{{ row.name }} · {{ size(row.bytes) }}</span>
             <button v-if="row.available" class="btn-secondary" @click="openCache(row.label)">检查 {{ size(row.available) }}</button>
-            <small v-else>{{ preview ? '本次预览无匹配文件' : '重新扫描后可操作' }}</small>
+            <small v-else-if="!preview?.directoryOnly">{{ preview ? '本次预览无匹配文件' : '历史快照' }}</small>
             <DiskActions v-if="preview" :busy="!!busy" :item="{target:{cache:row.label},path:row.path,bytes:row.bytes}" @action="manualAction"/>
           </div>
         </article>
@@ -809,7 +831,6 @@ function showWsl(){
           <p v-if="!offline && !busy">请在停止 WSL 后重新检测磁盘状态。</p>
         </div>
       </section>
-      <p v-if="!latest">扫描所选磁盘后可查看目录和大文件。</p>
     </template>
     <p v-else-if="!latest">点击「开始扫描」生成首份磁盘快照。扫描只读取文件属性，不删除文件。</p>
     <template v-else-if="tab === '历史记录'">
@@ -848,8 +869,8 @@ function showWsl(){
       <p v-else>再次扫描后可对比两次快照。</p>
     </section>
     </template>
-    <KeepAlive v-if="latest" :key="preview?.token ?? drive" :max="1">
-      <DiskAnalysis v-if="tab === '空间管理'" :key="analysisVisit + (preview?.token ?? drive)" @batch="prepare" @scan="scan" :initial-folder="initialFolder" :initial-file="initialFile"
+    <KeepAlive v-if="preview" :key="preview.token" :max="1">
+      <DiskAnalysis v-if="tab === '空间管理'" :key="analysisVisit + (preview?.token ?? drive)" @batch="prepare" :initial-folder="initialFolder" :initial-file="initialFile"
         :drive="drive" :preview="preview" @rule="createRule" :busy="!!busy" :ignored="ignored" @action="manualAction"/>
     </KeepAlive>
     </template>
@@ -895,6 +916,7 @@ summary { cursor:pointer; color:var(--text-brand); padding:6px 0; }
 .filters span { max-width:100%; overflow-wrap:anywhere; color:var(--text-secondary); }
 section.cleanup {padding:0;background:none;border:0;max-width:1080px;margin:0 auto 18px}
 .cleanup-hero {isolation:isolate;text-align:center;position:relative;padding:16px 6px 56px;color:var(--text-secondary);background:radial-gradient(ellipse at center bottom,color-mix(in srgb,#4985df 14%, transparent),transparent 75%)}
+.cleanup-hero.managed {padding-bottom:24px}
 .cleanup-hero :deep(canvas) {z-index:-1}
 .estimate {font-size:clamp(36px,5.5vh,52px);font-weight:650;letter-spacing:-1.4px;color:var(--text);line-height:1.35}
 .estimate span {font-size:19px;letter-spacing:0;font-weight:500;color:var(--text-secondary)}

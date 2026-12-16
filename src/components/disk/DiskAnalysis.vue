@@ -6,10 +6,10 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { disk, ranked, size, type ManualItem, type Branch, type Preview } from '../../services/api/disk'
 import { fileType, isProtected, libraryRoot } from './analysis'
 
-const emit = defineEmits<{ batch:[items:ManualItem[], permanent:boolean]; scan:[]; action: [name:string,item:ManualItem]; rule: [folder: string] }>()
-const props = defineProps<{ busy:boolean; ignored:string[]; drive: string; preview?: Preview; initialFolder?: string; initialFile?: string }>()
+const emit = defineEmits<{ batch:[items:ManualItem[], permanent:boolean]; action: [name:string,item:ManualItem]; rule: [folder: string] }>()
+const props = defineProps<{ busy:boolean; ignored:string[]; drive: string; preview: Preview; initialFolder?: string; initialFile?: string }>()
 const trail = ref<{ id: number; name: string }[]>([{ id: 0, name: props.drive }])
-const current = shallowRef(props.preview?.root)
+const current = shallowRef(props.preview.root)
 const loading = ref(false)
 const error = ref('')
 const query = ref(props.initialFile ?? '')
@@ -43,7 +43,7 @@ const local = computed(() => {
   })
   return rows.sort((a,b) => b.bytes-a.bytes)
 })
-const data = computed(() => (props.preview?.large ?? [])
+const data = computed(() => props.preview.large
   .map(([path, bytes], index):Row => ({ path, bytes, kind:fileType(path),name:basename(path),
     protected:isProtected(path),target:{large:index} }))
   .filter(file => file.path.startsWith(prefix.value) && visible(file.path)))
@@ -71,7 +71,7 @@ const all = computed(() => eligible.value.slice(0,100).map(row => row.path))
 const locked = computed(() => props.busy || loading.value)
 watch([results,large,showProtected], () => { selected.value=[]; limit.value=50 })
 async function navigate(next:typeof trail.value) {
-  if (!props.preview || loading.value) return
+  if (loading.value) return
   loading.value=true
   error.value=''
   selected.value=[]
@@ -93,10 +93,7 @@ onMounted(() => {
 })
 </script>
 <template>
-  <section v-if="!preview" class="analysis">
-    历史快照不含完整目录。<button class="btn-secondary" :disabled="busy" @click="emit('scan')">扫描后管理文件</button>
-  </section>
-  <section v-else class="analysis" :aria-busy="loading">
+  <section class="analysis" :aria-busy="loading">
     <header>
       <nav aria-label="目录路径">
         <button v-for="(crumb,i) in trail" :key="crumb.id" :disabled="locked || i===trail.length-1"

@@ -16,7 +16,7 @@ const props = defineProps<{
   failures: { path: string; reason: string }[]
   retryable: boolean
 }>()
-defineEmits<{ cancel: []; back: []; retry: []; scan: [] }>()
+defineEmits<{ cancel: []; back: []; retry: []; browse: [] }>()
 const scan = computed(() => ('drive' in props.status ? props.status : undefined))
 const cleanup = computed(() => ('total' in props.status ? props.status : undefined))
 const result = computed(() => cleanup.value?.result)
@@ -97,7 +97,7 @@ const gained = computed(() => result.value?.change)
       <div class="buttons">
         <button class="btn-secondary" @click="$emit('back')">返回列表</button>
         <button v-if="retryable" class="btn-primary" @click="$emit('retry')">重试失败项</button>
-        <button v-else class="btn-primary" @click="$emit('scan')">重新扫描</button>
+        <button v-else class="btn-primary" @click="$emit('browse')">查看目录</button>
       </div>
     </div>
   </div>

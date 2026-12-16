@@ -196,6 +196,7 @@ mod native {
     }
 
     struct Preview {
+        directory_only: bool,
         generation: u64,
         token: String,
         epoch: u64,
@@ -534,7 +535,26 @@ mod native {
                 return Ok(Value::Null);
             }
             Request::Drives => json!(windows::drives()),
-            Request::History { drive } => json!(history(&drive, None)?),
+            Request::History { drive } => {
+                let snapshots = history(&drive, None)?;
+                let slot = PREVIEW.try_lock().map_err(|_| "磁盘任务进行中")?;
+                if let Some(p) = slot.as_ref().filter(|p| {
+                    p.drive == std::path::Path::new(&drive)
+                        && p.epoch == epoch
+                        && p.generation == generation
+                }) {
+                    // Never restore retry-only candidates as a new cleanup selection.
+                    let items = if p.directory_only {
+                        &[][..]
+                    } else {
+                        p.items.as_slice()
+                    };
+                    json!({"history":snapshots,"token":p.token,"items":items,"root":p.tree.branch(0),
+                        "large":p.tree.large,"caches":p.caches,"directoryOnly":p.directory_only})
+                } else {
+                    json!(snapshots)
+                }
+            }
             Request::LinuxCache { distro } => {
                 let mut slot = OFFLINE.try_lock().map_err(|_| "虚拟磁盘任务进行中")?;
                 *slot = None;
@@ -652,6 +672,7 @@ mod native {
                 check()?;
                 let result = json!({"history":history(&drive,Some(&snap))?,"items":items,"token":token,"root":tree.branch(0),"large":tree.large});
                 *slot = Some(Preview {
+                    directory_only: false,
                     generation,
                     token,
                     epoch,
@@ -781,7 +802,7 @@ mod native {
                 }
                 indices.sort_by_key(|&i| preview.items[i].is_build_marker());
                 let mut keep = BTreeSet::new();
-                let mut removed = 0;
+                let mut removed = Vec::new();
                 let mut bytes = 0u64;
                 let selected = indices.len();
                 let mut failures = Vec::new();
@@ -806,7 +827,7 @@ mod native {
                     };
                     match result {
                         Ok(()) => {
-                            removed += 1;
+                            removed.push(i);
                             bytes += item.bytes;
                         }
                         Err(reason) => {
@@ -828,17 +849,19 @@ mod native {
                 if let Ok(mut progress) = CLEANUP.lock() {
                     *progress = None;
                 }
-                let next = uuid::Uuid::new_v4().to_string();
-                let result = json!({"removed":removed,"bytes":bytes,"skipped":selected-removed,
-                    "failures":failures,"retry":retry,"token":next});
-                if retry.is_empty() {
-                    *slot = None;
-                } else {
-                    preview.token = next;
-                    preview.items = retry;
-                    preview.pending = None;
-                }
-                result
+                preview.tree.apply_cleanup(
+                    removed.iter().map(|&i| &preview.items[i]),
+                    &mut preview.caches,
+                );
+                // File and large-file indices may have shifted. Revoke all old tickets.
+                preview.files.clear();
+                preview.pending = None;
+                preview.token = uuid::Uuid::new_v4().to_string();
+                preview.items = retry;
+                preview.directory_only = true;
+                json!({"removed":removed.len(),"bytes":bytes,"skipped":selected-removed.len(),
+                    "failures":failures,"retry":preview.items,"token":preview.token,
+                    "root":preview.tree.branch(0),"large":preview.tree.large,"caches":preview.caches})
             }
         };
         check()?;

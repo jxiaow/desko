@@ -31,6 +31,10 @@ pub struct Snapshot {
 
 #[derive(Serialize, Clone)]
 pub struct Candidate {
+    #[serde(skip)]
+    node: usize,
+    #[serde(skip)]
+    cache_key: Option<String>,
     pub path: PathBuf,
     pub bytes: u64,
     pub kind: String,
@@ -420,6 +424,8 @@ pub fn scan(
                             continue;
                         };
                         candidates.push(Candidate {
+                            node,
+                            cache_key: category.clone(),
                             #[cfg(windows)]
                             identity,
                             path,
@@ -567,6 +573,8 @@ mod tests {
         for bytes in 1..=MAX_ITEMS as u64 + 1 {
             assert!(list.accepts(bytes));
             list.push(Candidate {
+                node: 0,
+                cache_key: None,
                 path: "item".into(),
                 bytes,
                 kind: "test".into(),
