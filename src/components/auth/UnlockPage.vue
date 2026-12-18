@@ -211,9 +211,9 @@ onUnmounted(() => {
   text-wrap: balance;
 }
 .auth-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.lock-form { width: min(320px, 100%); display: grid; gap: 12px; }
+.lock-form { width: min(280px, 100%); display: grid; gap: 10px; }
 .lock-quote + .lock-form { margin-top: 6px; }
-.unlock-btn { font-size: var(--text-content); }
+.unlock-btn { font-size: 13px; }
 .lock-title + .lock-form .auth-error-slot { position: static; min-height: 18px; margin-top: 0; }
 .lock-brand { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
 .lock-brand .brand-mark { width: 24px; height: 24px; }

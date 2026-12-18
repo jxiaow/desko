@@ -80,7 +80,7 @@ html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="
 html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface .entry-list-filter {
   background: rgba(24, 24, 27, 0.88);
 }
-html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface :is(.panel, .detail-fields, .entry-paths-editor, .cx-account-list, .usg-kpi, .mfa-token, .memo:not(.editing), .rcard, .tn-card, .msg, .transfer-composer) {
+html[data-base="dark"]:is([data-window-material="mica"], [data-window-material="wallpaper"]) .app-root.codex-layout:not(.auth-shell) .workspace-surface :is(.panel, .detail-fields, .entry-paths-editor, .cx-account-list, .usg-kpi, .mfa-token, .memo:not(.editing):not(.note-list-row), .rcard, .tn-card, .msg, .transfer-composer) {
   background: rgba(255, 255, 255, 0.045);
   box-shadow: var(--rim);
 }

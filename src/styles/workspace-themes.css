@@ -393,7 +393,7 @@
 }
 
 /* 实体内容卡共享卡面，浅色与长内容卡的悬停反馈使用边线。 */
-:root[data-layout="workspace"] :is(.grid-card, .memo, .mfa-card, .rcard, .tn-card, .clean-group-card):where(:not(.selected, .is-sel, .editing)) {
+:root[data-layout="workspace"] :is(.grid-card, .memo:not(.note-list-row), .mfa-card, .rcard, .tn-card, .clean-group-card):where(:not(.selected, .is-sel, .editing)) {
   background-color: var(--bg-card);
 }
 :root[data-layout="workspace"][data-base="dark"] :is(.grid-card, .mfa-card):where(:not(.selected, .is-sel, .editing)):hover {

@@ -1,0 +1,124 @@
+/* 小记正文排版：全屏书写面与只读阅读面共用这一份。
+   两边原先各写一套（行距 1.6 / 24、段距 8 / 10、空段 0 / 一行），预览一打开
+   排版就跟编辑时对不上；书写面照着阅读面排，所见即所读。
+   11-03 按用户要求编辑与预览各减 2 号：正文回到 14/24，行高随字号同比收。 */
+.note-doc {
+  font-size: 14.5px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text) 88%, var(--text-secondary));
+  word-break: break-word;
+  /* 与 ProseMirror 的断行口径一致：行首空格、连续空格原样保留，缩进阅读时不塌 */
+  white-space: break-spaces;
+}
+.note-doc > * + * { margin-top: 12px; }
+/* 空段是作者敲的空行：阅读面只作段落分隔，书写面折成一行留给光标 */
+.note-doc p:empty { min-height: 1lh; }
+/* 手写列表没有 ul/ol 结构，靠行首记号悬挂：回行与首行正文对齐 */
+.note-doc > p.tp-hang { padding-left: 1.75em; text-indent: -1.75em; }
+/* 阅读面：空段不占行；手写列表同组 6px、组后回正文 20px */
+.fs-view.note-doc > p.tp-blank { display: none; }
+.fs-view.note-doc > p.tp-hang + p.tp-hang,
+.fs-view.note-doc > p.tp-hang + p.tp-blank + p.tp-hang { margin-top: 6px; }
+.fs-view.note-doc > p.tp-hang + p:not(.tp-hang):not(.tp-blank),
+.fs-view.note-doc > p.tp-hang + p.tp-blank + p:not(.tp-hang):not(.tp-blank) { margin-top: 20px; }
+/* 书写面：空段只占一行，不再叠两段外边距 */
+.ProseMirror.note-doc > p.tp-blank { margin-top: 0; min-height: 1lh; }
+.ProseMirror.note-doc > p.tp-blank + * { margin-top: 0; }
+.note-doc * + h1 { margin-top: 30px; }
+.note-doc * + h2 { margin-top: 24px; }
+.note-doc * + h3 { margin-top: 20px; }
+.note-doc h1 { font-size: 21px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.45; color: var(--text); padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.note-doc h2 { font-size: 17.5px; font-weight: 620; letter-spacing: -0.005em; line-height: 1.5; color: var(--text); }
+.note-doc h3 { font-size: 15.5px; font-weight: 600; line-height: 1.55; color: color-mix(in srgb, var(--text) 90%, var(--accent)); }
+.note-doc ul, .note-doc ol { padding-left: 24px; }
+.note-doc li { margin: 5px 0; }
+.note-doc li::marker { color: color-mix(in srgb, var(--accent) 62%, var(--text-3)); }
+.note-doc strong { font-weight: 650; color: var(--text); }
+.note-doc blockquote {
+  border-left: 3px solid color-mix(in srgb, var(--accent) 68%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  padding: 8px 14px;
+  border-radius: 0 7px 7px 0;
+  color: var(--text-secondary);
+}
+.note-doc code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: color-mix(in srgb, var(--accent) 9%, var(--code-bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
+  border-radius: 5px;
+  padding: 1.5px 6px;
+  color: var(--text-brand);
+}
+.note-doc pre { font-family: var(--font-mono); font-size: 13.5px; line-height: 1.65; color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--code-bd); border-radius: 8px; padding: 13px 16px; overflow-x: auto; }
+.note-doc pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; }
+.note-doc ul[data-type='taskList'] { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 8px; }
+/* 任务项在 flex 列里，外边距不会塌：li 一旦留 5px，两项之间就多出 10px */
+.note-doc ul[data-type='taskList'] li { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; }
+/* 正文必须撑满剩余宽度：弹性项默认按内容收缩，空条目会缩成 0 宽，光标没有行盒可落 */
+.note-doc ul[data-type='taskList'] li > div { flex: 1 1 auto; min-width: 0; }
+.note-doc ul[data-type='taskList'] input { margin-top: 6px; }
+
+.note-task-reminder {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: 100%;
+  min-block-size: 23px;
+  margin-inline-start: 0.65em;
+  padding: 1px 7px;
+  vertical-align: middle;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 var(--text-label, 11px)/1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  cursor: pointer;
+}
+.note-task-reminder svg { flex: none; }
+.note-task-reminder[data-reminder-state="scheduled"],
+.note-reminder-counter[data-state="scheduled"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border, var(--accent));
+  color: var(--text-brand, var(--accent));
+  font-weight: 600;
+}
+.note-task-reminder[data-reminder-state="due"],
+.note-reminder-counter[data-state="due"] {
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 48%, transparent);
+  color: var(--text-1, var(--text));
+  font-weight: 600;
+}
+.note-task-reminder[data-reminder-state="due"] svg,
+.note-reminder-counter[data-state="due"] svg { color: var(--warning); }
+.note-task-reminder:hover { box-shadow: 0 0 0 1px var(--accent-border, var(--border)); }
+.note-task-reminder:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note-reminder-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.note-doc hr { border: none; border-top: 1px solid color-mix(in srgb, var(--text) 26%, transparent); margin: 26px 0; }
+[data-note-file] {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-brand);
+  overflow-wrap: anywhere;
+}
+.note-doc [data-note-file][role="button"] { cursor: pointer; }
+
+.note-doc img[data-note-image] { display: block; max-width: 100%; max-height: 56vh; object-fit: contain; border-radius: 10px; }
