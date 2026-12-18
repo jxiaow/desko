@@ -10,23 +10,45 @@ export interface CleanupStatus {
   bytes: number
   result?: { skipped: number; change?: number }
 }
+
+export interface CompactStatus {
+  distro: string
+  before?: number
+  after?: number
+  done?: boolean
+}
+
 const props = defineProps<{
-  status: CleanupStatus | { drive: string; processed: number; cancelling: boolean }
+  status: CleanupStatus | CompactStatus | { drive: string; processed: number; cancelling: boolean }
   message: string
   failures: { path: string; reason: string }[]
   retryable: boolean
 }>()
 defineEmits<{ cancel: []; back: []; retry: []; browse: [] }>()
 const scan = computed(() => ('drive' in props.status ? props.status : undefined))
+const compact = computed(() => ('distro' in props.status ? props.status : undefined))
 const cleanup = computed(() => ('total' in props.status ? props.status : undefined))
 const result = computed(() => cleanup.value?.result)
+const compactFreed = computed(() => {
+  const c = compact.value
+  if (!c?.done || c.before == null || c.after == null) return undefined
+  return c.before - c.after
+})
+const compactNoGain = computed(() => !!compact.value?.done && (compactFreed.value ?? 0) <= 0)
+const isDone = computed(() => !!result.value || !!compact.value?.done)
+const isWarning = computed(() => !!result.value?.skipped || compactNoGain.value)
 const fraction = computed(() => (cleanup.value ? cleanup.value.processed / cleanup.value.total : 0))
 const gained = computed(() => result.value?.change)
 </script>
 <template>
-  <div class="stage" :class="{ done: result, warning: result?.skipped }">
+  <div class="stage" :class="{ done: isDone, warning: isWarning }">
     <div class="center">
-      <CleanupMotion :scanning="!!scan" :fraction="fraction" :done="!!result" :warning="!!result?.skipped" />
+      <CleanupMotion
+        :scanning="!!scan || (!!compact && !compact.done)"
+        :fraction="fraction"
+        :done="isDone"
+        :warning="isWarning"
+      />
       <div
         v-if="scan"
         class="readout scanning"
@@ -38,16 +60,43 @@ const gained = computed(() => result.value?.change)
         已检查项目
       </div>
       <div
+        v-else-if="compact && !compact.done"
+        class="readout scanning"
+        role="progressbar"
+        aria-label="WSL 虚拟磁盘压缩中"
+        :aria-valuetext="'正在压缩 ' + compact.distro"
+      >
+        <strong>WSL 2</strong>
+        正在整理空间
+      </div>
+      <div v-else-if="compact && compact.done" class="readout">
+        <svg
+          viewBox="0 0 48 48"
+          width="44"
+          height="44"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path :d="compactNoGain ? 'M24 8v22m0 8v1' : 'M6 24l12 12L42 11'" />
+        </svg>
+        <strong>{{ compactFreed != null && compactFreed > 0 ? size(compactFreed) : size(compact.after ?? 0) }}</strong>
+        {{ compactFreed != null && compactFreed > 0 ? '已回收虚拟磁盘空间' : '当前虚拟磁盘占用' }}
+      </div>
+      <div
         v-else-if="cleanup && !result"
         class="readout"
         role="progressbar"
         aria-label="清理进度"
-        :aria-valuenow="status.processed"
+        :aria-valuenow="cleanup.processed"
         :aria-valuemax="cleanup.total"
         aria-valuemin="0"
       >
         <strong>{{ Math.floor(fraction * 100) }}%</strong>
-        {{ status.processed.toLocaleString() }} / {{ cleanup.total.toLocaleString() }} 个文件
+        {{ cleanup.processed.toLocaleString() }} / {{ cleanup.total.toLocaleString() }} 个文件
       </div>
       <div v-else-if="cleanup && result" class="readout">
         <svg
@@ -74,10 +123,25 @@ const gained = computed(() => result.value?.change)
         <button class="btn-secondary" :disabled="scan.cancelling" @click="$emit('cancel')">取消扫描</button>
       </div>
     </div>
+    <div v-else-if="compact && !compact.done">
+      <h2>正在压缩 {{ compact.distro }} 虚拟磁盘</h2>
+      <p>压缩可能持续数分钟，期间请勿启动 WSL、退出 Desko 或关闭电脑。</p>
+    </div>
+    <div v-else-if="compact && compact.done" class="report" role="status">
+      <h2>{{ compactFreed != null && compactFreed > 0 ? '虚拟磁盘压缩完成' : '压缩已完成，未释放额外空间' }}</h2>
+      <p v-if="compact.before != null && compact.after != null">
+        {{ compact.distro }} · {{ size(compact.before) }} → {{ size(compact.after) }}
+        <template v-if="compactFreed != null && compactFreed > 0">（释放 {{ size(compactFreed) }}）</template>
+      </p>
+      <p v-else>{{ message }}</p>
+      <div class="buttons">
+        <button class="btn-primary" @click="$emit('back')">返回磁盘空间</button>
+      </div>
+    </div>
     <template v-else-if="cleanup && !result">
       <h2>
         {{
-          status.processed === cleanup.total
+          cleanup.processed === cleanup.total
             ? '正在核对磁盘容量'
             : cleanup.kind
               ? '正在清理' + cleanup.kind

@@ -12,7 +12,7 @@ import DiskAnalysis from '../components/disk/DiskAnalysis.vue'
 import DiskHistoryPanel from '../components/disk/DiskHistoryPanel.vue'
 import DiskWslPanel, { type WslLinuxReport, type WslOfflineCheck } from '../components/disk/DiskWslPanel.vue'
 import CleanupMotion from '../components/disk/CleanupMotion.vue'
-import CleanupStage, {type CleanupStatus} from '../components/disk/CleanupStage.vue'
+import CleanupStage, { type CleanupStatus, type CompactStatus } from '../components/disk/CleanupStage.vue'
 import CleanupTree from '../components/disk/CleanupTree.vue'
 import { openDiskRule, rulesRevision } from '../services/diskSettings'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
@@ -403,13 +403,20 @@ function recycle() {
   })
 }
 const cleanupStatus = shallowRef<CleanupStatus>()
+const compactStatus = shallowRef<CompactStatus>()
 const page = ref<HTMLElement>()
 const stage = computed(() => scanning.value
   ? {drive:drive.value,processed:progress.value,cancelling:cancelling.value}
-  : cleanupStatus.value)
+  : compactStatus.value ?? cleanupStatus.value)
 const reviewing = computed(() => items.value.length > 0)
 const heroSize = computed(() => size(reviewing.value ? totalSelected.value : capacity.value?.[1] ?? 0).split(' '))
 function dismissResult() {
+  if (compactStatus.value?.done) {
+    compactStatus.value = undefined
+    message.value = ''
+    page.value?.scrollTo(0,0)
+    return
+  }
   if (cleanupStatus.value?.result) {
     const current = preview.value
     reset(true)
@@ -420,7 +427,7 @@ function dismissResult() {
 }
 watch(active, visible => {
   if (visible) return
-  if (cleanupStatus.value?.result) dismissResult()
+  if (compactStatus.value?.done || cleanupStatus.value?.result) dismissResult()
   if (!busy.value) message.value=''
   confirming.value=false
   pending.value=undefined
@@ -532,10 +539,18 @@ function compact() {
   compactName.value = ''
   offline.value = undefined
   return task('正在压缩，请勿关闭应用或启动 WSL', async () => {
-    const r = await disk<{ before: number; after: number }>('compact', { token, distro: name })
-    message.value = name + ' 压缩完成，磁盘占用从 ' + size(r.before) + ' 变为 ' + size(r.after) +
-      (r.before > r.after ? '，释放 ' + size(r.before - r.after) + '。' : '。本次未释放额外空间，Linux 内部空闲空间不等于可压缩空间。')
-    drives.value = await disk('drives')
+    compactStatus.value = { distro: name }
+    try {
+      const r = await disk<{ before: number; after: number }>('compact', { token, distro: name })
+      compactStatus.value = { distro: name, before: r.before, after: r.after, done: true }
+      message.value = name + ' 压缩完成，磁盘占用从 ' + size(r.before) + ' 变为 ' + size(r.after) +
+        (r.before > r.after ? '，释放 ' + size(r.before - r.after) + '。' : '。本次未释放额外空间，Linux 内部空闲空间不等于可压缩空间。')
+      drives.value = await disk('drives')
+      if (!active.value) dismissResult()
+    } catch (error) {
+      compactStatus.value = undefined
+      throw error
+    }
   })
 }
 function queryWsl() {
@@ -674,10 +689,10 @@ function cleanLinux(){
         <small class="risk">{{ selectedRisk }} 确认后永久删除，不进入回收站。</small>
       </template>
     </section>
-    <div v-if="!historyOpen && capacity" class="capacity">
+    <div v-if="!historyOpen && capacity" class="capacity" :class="{ 'is-low': lowSpace }">
         <div class="meter">
           <strong>可用 {{ size(capacity[1]) }}</strong> / {{ size(capacity[0]) }}
-          <div class="fill"><i :style="{width: (capacity[0] ? 100 - capacity[1] / capacity[0] * 100 : 0) + '%'}"/></div>
+          <div class="fill" :class="{ low: lowSpace }"><i :style="{width: (capacity[0] ? 100 - capacity[1] / capacity[0] * 100 : 0) + '%'}"/></div>
         </div>
         <small v-if="diskAlerts.error" class="limit-note error" role="alert" :title="diskAlerts.error">提醒服务异常 · {{ diskAlerts.error }}</small>
         <small v-else-if="lowSpace" class="limit-note low" role="alert">剩余空间低于 {{ limit }} GiB</small>
@@ -814,24 +829,25 @@ function cleanLinux(){
 .cleanup { display:flex; flex-direction:column;  padding-bottom:0; }
 .filters,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .filters span { max-width:100%; overflow-wrap:anywhere; color:var(--text-secondary); }
-section.cleanup {padding:0;background:none;border:0;max-width:1080px;margin:0 auto 18px}
-.cleanup-hero {isolation:isolate;text-align:center;position:relative;padding:16px 6px 5px;margin-bottom:28px;color:var(--text-secondary);background:radial-gradient(ellipse at center bottom,color-mix(in srgb,#4985df 14%, transparent),transparent 75%)}
+section.cleanup {padding:0;background:none;border:0;max-width:1080px;margin:0 auto 14px}
+.cleanup-hero {isolation:isolate;text-align:center;position:relative;padding:24px 16px 20px;margin-bottom:18px;border-radius:14px;border:1px solid var(--border-subtle);color:var(--text-secondary);background:radial-gradient(ellipse at center bottom,color-mix(in srgb,#4985df 13%, transparent),transparent 74%),var(--bg-surface);overflow:hidden}
 .cleanup-hero :deep(canvas) {z-index:-1}
-.estimate {font-size:clamp(36px,5.5vh,52px);font-weight:650;letter-spacing:-1.4px;color:var(--text);line-height:1.35}
-.estimate span {font-size:19px;letter-spacing:0;font-weight:500;color:var(--text-secondary)}
-.goal {position:absolute;bottom:12px;right:0;max-width:30%;text-align:right}
-.forecast strong {color:var(--text-brand)}
-.clean-action {margin-top:13px}
-.clean-action button {border-radius:22px;width:180px;height:38px;font-size:var(--text-base);box-shadow:0 3px 15px color-mix(in srgb,var(--accent) 18%,transparent)}
-.clean-action button:disabled {background:var(--sunken);color:var(--text-secondary);opacity:1}
-.cleanup-group {margin-bottom:15px}
+.estimate {font-size:clamp(36px,5.2vh,50px);font-weight:650;letter-spacing:-1.2px;color:var(--text);line-height:1.25;margin:4px 0 6px;font-variant-numeric:tabular-nums}
+.estimate span {font-size:18px;letter-spacing:0;font-weight:500;color:var(--text-secondary)}
+.goal {display:inline-flex;align-items:center;margin-top:8px;padding:2px 10px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text-brand);font-size:var(--text-xs);line-height:1.5}
+.forecast {font-size:var(--text-xs);color:var(--text-muted)}
+.forecast strong {color:var(--text-brand);font-weight:600}
+.clean-action {margin-top:16px}
+.clean-action button {border-radius:22px;min-width:168px;padding:0 24px;height:38px;font-size:var(--text-base);box-shadow:0 3px 15px color-mix(in srgb,var(--accent) 18%,transparent)}
+.clean-action button:disabled {background:var(--sunken);color:var(--text-secondary);opacity:1;box-shadow:none}
+.cleanup-group {margin-bottom:14px}
 .cleanup-group .heading {margin:0 1px 8px}
 .cleanup .filters {gap:8px 12px}
-.filters input[type=search] {width:190px;max-width:100%}
+.filters input[type=search] {width:210px;max-width:100%}
 .actions {margin-left:auto}
-.actions button {padding:5px 9px}
-.disk-page .line.controls {margin:4px 0 8px}
-@media(max-height:680px){.cleanup-hero{padding-top:4px;margin-bottom:24px}}
+.actions button {padding:5px 10px}
+.disk-page .line.controls {margin:4px 0 12px;gap:10px}
+@media(max-height:680px){.cleanup-hero{padding:16px 12px 14px;margin-bottom:14px}}
 .outside { color:var(--warning); }
 .totals .accent { font-size:var(--text-base); }
 .rank { width:100%; }
@@ -845,8 +861,9 @@ small { color:var(--text-muted); font-size:var(--text-xs); line-height:1.6; }
 .limit-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .limit-note.low { color:var(--warning); }
 .limit-note.error { color:var(--danger); }
-.fill { margin-top:12px; height:5px; border-radius:4px; overflow:hidden; background:var(--border); }
-.fill i { display:block; height:100%; background:var(--accent); }
+.fill { margin-top:8px; height:6px; border-radius:999px; overflow:hidden; background:var(--border); }
+.fill i { display:block; height:100%; border-radius:999px; background:var(--accent); transition:width 220ms ease; }
+.fill.low i { background:var(--warning); }
 .cleanup .hint { font-size:var(--text-xs); margin:8px 0; }
 .rank:enabled:hover span { color:var(--text-brand); }
 .row strong { font-weight:500; }
@@ -861,7 +878,8 @@ input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); backg
 .manager-toggle span {color:var(--text-secondary);flex:1}
 .manager-toggle[aria-expanded=true] :deep(svg) {transform:rotate(180deg)}
 .line { margin: 16px 0; justify-content: space-between; flex-wrap: wrap; color: var(--text-muted); }
-.capacity {display:flex; align-items:center; gap:16px; padding:11px 14px; border-radius:9px; margin-bottom:10px; color:var(--text-secondary); background:var(--bg-surface); border:1px solid var(--border)}
+.capacity {display:flex; align-items:center; gap:16px; padding:12px 16px; border-radius:10px; margin-bottom:12px; color:var(--text-secondary); background:var(--bg-surface); border:1px solid var(--border)}
+.capacity.is-low {border-color:color-mix(in srgb,var(--warning) 42%,var(--border))}
 .capacity strong {color:var(--text); font-size:var(--text-base)}
 .capacity .accent {color:var(--accent)}
 .meter {flex:1; white-space:nowrap}
