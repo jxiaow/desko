@@ -60,6 +60,7 @@ const emit = defineEmits<{
   toggleStar: []
   toggleArchive: []
   copy: []
+  copyMarkdown: []
   delete: []
   export: [format?: NoteExportFormat]
   encrypt: []
@@ -135,6 +136,34 @@ const noteTags = computed(() => noteMeta(contentHtml.value).tags)
 const edited = computed(() => !!props.note && props.note.updated_at - props.note.created_at > 60_000)
 
 const text = computed(() => htmlToText(contentHtml.value))
+
+interface TocItem { index: number; level: number; text: string }
+const tocOpen = ref(false)
+const tocItems = computed<TocItem[]>(() => {
+  const raw = viewMode.value ? displayHtml.value : html.value
+  if (!raw || !/<h[1-3]\b/i.test(raw)) return []
+  const doc = new DOMParser().parseFromString(raw, 'text/html')
+  const nodes = Array.from(doc.body.querySelectorAll('h1, h2, h3'))
+  const skipFirst = viewMode.value && display.value.hideFirstBlock
+  const items: TocItem[] = []
+  nodes.forEach((node, idx) => {
+    if (skipFirst && idx === 0) return
+    const label = node.textContent?.trim()
+    if (!label) return
+    items.push({ index: idx, level: Number(node.tagName[1]) || 1, text: label })
+  })
+  return items
+})
+watch(() => props.note?.id, () => { tocOpen.value = false })
+function jumpToHeading(item: TocItem) {
+  const root = scrollRef.value
+  if (!root) return
+  const selector = viewMode.value ? '.fs-view h1, .fs-view h2, .fs-view h3' : '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3'
+  const target = root.querySelectorAll(selector)[item.index]
+  if (target instanceof HTMLElement) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+}
 function onReadClick(event: MouseEvent) {
   const target = event.target
   const reminder = target instanceof Element ? target.closest<HTMLElement>('[data-remind-task]') : null
@@ -293,7 +322,8 @@ function trapFocus(event: KeyboardEvent) {
       <button class="fs-exit note-mobile-back" type="button" @click="emit('back')">‹ 返回</button>
       <strong class="note-mobile-title">{{ props.note ? viewMode ? '笔记详情' : '编辑笔记' : '新建笔记' }}</strong>
       <div class="inline-note-title inline-note-meta">
-        <time>{{ props.note ? formatAbsTime(props.note.created_at) : '刚刚' }}</time>
+        <time :title="props.note ? `创建于 ${formatAbsTime(props.note.created_at)} · 更新于 ${formatAbsTime(props.note.updated_at)}` : undefined">{{ props.note ? formatAbsTime(edited ? props.note.updated_at : props.note.created_at) : '刚刚' }}</time>
+        <span v-if="viewMode && text.trim()" class="inline-note-words">{{ wordCount(text) }} 字</span>
         <button v-for="tag in noteTags" :key="tag" class="inline-note-tag" type="button"
           :aria-label="`按 #${tag} 筛选`" @click="emit('tagClick', tag)">#{{ tag }}</button>
         <span v-if="!viewMode" class="note-mode-mark">{{ props.note ? '编辑中' : '新建草稿' }}</span>
@@ -302,8 +332,10 @@ function trapFocus(event: KeyboardEvent) {
         {{ viewMode ? '编辑' : props.note ? '完成' : '保存笔记' }}
       </button>
       <div class="note-desktop-actions" :class="{ 'is-draft': !props.note }">
+        <button v-if="tocItems.length >= 2" class="bar-btn note-toc-btn" :class="{ on: tocOpen }" type="button" title="目录大纲" aria-label="目录大纲" :aria-expanded="tocOpen" @click="tocOpen = !tocOpen">目录</button>
         <button v-if="viewMode" class="bar-btn note-copy" type="button" title="复制正文" aria-label="复制正文"
           :class="{ 'copy-confirmed': props.copied }" @click="emit('copy')">{{ props.copied ? '✓ 已复制' : '复制' }}</button>
+        <button v-if="viewMode && props.note" class="bar-btn note-copy-md" type="button" title="复制为 Markdown" aria-label="复制为 Markdown" @click="emit('copyMarkdown')">MD</button>
         <button v-if="props.note?.encrypted" class="bar-btn note-relock" type="button" title="重新锁定笔记" aria-label="重新锁定笔记" @click="emit('relock')">
           <AppIcon name="lock" :size="13" />
         </button>
@@ -311,6 +343,7 @@ function trapFocus(event: KeyboardEvent) {
         <button class="bar-btn note-make-full" type="button" :title="props.inline ? '全屏' : '退出全屏 (Esc)'" @mousedown.prevent @click="emit('fullscreen')">{{ props.inline ? '全屏' : '退出全屏' }}</button>
         <button v-if="viewMode && props.inline" class="bar-btn" type="button" aria-label="关闭预览" @click="emit('back')">✕</button>
         <NoteMoreMenu v-if="!viewMode && props.note" variant="bar" :note="props.note" list-row
+          @copy-markdown="emit('copyMarkdown')"
           @toggle-pin="emit('togglePin')" @toggle-star="emit('toggleStar')" @toggle-archive="emit('toggleArchive')"
           @export="emit('export', $event)" @encrypt="emit('encrypt')" @relock="emit('relock')"
           @remove-lock="emit('removeLock')" @delete="emit('delete')" />
@@ -411,6 +444,23 @@ function trapFocus(event: KeyboardEvent) {
         </NoteToolbar>
       </div>
     </div>
+    <aside v-if="tocOpen && tocItems.length >= 2" class="note-toc-popover" aria-label="笔记目录大纲">
+      <div class="note-toc-head">
+        <span>目录大纲</span>
+        <button type="button" class="note-toc-close" aria-label="关闭目录" @click="tocOpen = false">✕</button>
+      </div>
+      <div class="note-toc-list">
+        <button
+          v-for="item in tocItems"
+          :key="item.index"
+          type="button"
+          class="note-toc-item"
+          :class="`lvl-${item.level}`"
+          :title="item.text"
+          @click="jumpToHeading(item)"
+        >{{ item.text }}</button>
+      </div>
+    </aside>
     <div ref="scrollRef" class="fs-scroll">
       <div class="fs-inner" :class="viewMode ? 'fs-doc' : 'fs-col'">
         <h2 v-if="viewMode && display.title && props.inline && (props.redesign || !compactWeb)" class="inline-doc-title">{{ display.title }}</h2>
@@ -536,7 +586,7 @@ function trapFocus(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.fs.fs-inline { position: static; flex: 1; min-width: 0; min-height: 0; }
+.fs.fs-inline { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .fs-inline:not(.note-surface) .fs-head { min-height: 44px; padding: 14px 28px 0; gap: 5px; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-exit { order: 6; margin: 0; min-width: 25px; justify-content: center; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-head :is(.bar-btn, .fs-exit) { height: 24px; min-height: 24px; }
@@ -547,12 +597,52 @@ function trapFocus(event: KeyboardEvent) {
 .fs-inline:not(.fs-mobile, .note-surface) .fs-head [aria-label="复制正文"] { order: 2; }
 .fs-inline:not(.fs-mobile, .note-surface) .note-make-full { order: 3; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-head :is([aria-label="置顶"], [aria-label="取消置顶"], [aria-label="更多操作"]) { order: 4; }
-.inline-note-meta { display: flex; gap: 7px; align-items: center; font-family: var(--font-ui); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-3); }
-.inline-note-tag { padding: 2px 5px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--text-brand); font: inherit; cursor: pointer; white-space: nowrap; }
+.inline-note-meta { display: flex; gap: 8px; align-items: center; font-family: var(--font-ui); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.inline-note-words { padding: 1px 6px; border-radius: 99px; background: var(--fill); color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.inline-note-tag { padding: 2px 6px; border: 0; border-radius: 5px; background: var(--accent-soft); color: var(--text-brand); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: background-color 140ms ease; }
+.inline-note-tag:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.note-toc-btn.on { border-color: var(--accent-border) !important; background: var(--accent-soft) !important; color: var(--text-brand) !important; }
+.note-toc-popover {
+  position: absolute; top: 52px; right: 20px; z-index: 30;
+  width: 224px; max-height: min(340px, calc(100% - 76px));
+  display: flex; flex-direction: column;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-hi, var(--border));
+  border-radius: 11px;
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.note-toc-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 10px 7px 12px;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+  font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+}
+.note-toc-close {
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer;
+}
+.note-toc-close:hover { background: var(--hover-bg); color: var(--text); }
+.note-toc-list {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  overflow-y: auto; scrollbar-width: thin;
+}
+.note-toc-item {
+  width: 100%; border: 0; border-radius: 6px; padding: 5px 8px;
+  background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: 12px; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.note-toc-item:hover { background: var(--hover-bg); color: var(--text); }
+.note-toc-item.lvl-1 { font-weight: 600; color: var(--text); }
+.note-toc-item.lvl-2 { padding-left: 16px; }
+.note-toc-item.lvl-3 { padding-left: 26px; font-size: 11.5px; color: var(--text-muted); }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-scroll { padding-inline: 21px; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-inner { padding-block-start: 16px; }
-.fs-inline .fs-doc .fs-view { font-size: 14px; line-height: 1.8; }
-.fs-inline:not(.note-surface) .inline-doc-title { margin-bottom: 16px; font-size: 20px; }
+.fs-inline .fs-doc .fs-view { font-size: 14.5px; line-height: 1.78; }
+.fs-inline:not(.note-surface) .inline-doc-title { margin-bottom: 14px; font-size: 20px; }
 .fs-inline .fs-head button { white-space: nowrap; }
 .fs-inline:not(.note-surface) .fs-head .bar-btn.primary {
   background: var(--btn-primary-bg);
@@ -561,8 +651,9 @@ function trapFocus(event: KeyboardEvent) {
 .inline-doc-title {
   margin: 0 0 8px;
   color: var(--text);
-  font-size: 19px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 .inline-note-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -597,7 +688,7 @@ function trapFocus(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   /* 阅读与书写共用一条列宽：窗口只改左右留白，不改行长 */
-  --note-measure: 680px;
+  --note-measure: 720px;
   /* 阅读与书写都落在纯净稿纸上 */
   background: var(--stage-bg, var(--bg-surface));
 }
@@ -648,9 +739,9 @@ function trapFocus(event: KeyboardEvent) {
 .fs-title {
   margin-bottom: 10px;
   font-size: 24px;
-  line-height: 34px;
-  font-weight: 600;
-  letter-spacing: normal;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -0.015em;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -658,10 +749,13 @@ function trapFocus(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: var(--text-xs);
+  font-size: 12px;
   line-height: 18px;
-  color: var(--text-secondary);
-  margin-bottom: 22px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
 }
 .fs-meta .dotsep { width: 2px; height: 2px; border-radius: 50%; background: currentColor; opacity: 0.38; }
 

@@ -70,6 +70,7 @@ const emit = defineEmits<{
   toggleStar: []
   toggleArchive: []
   copy: []
+  copyMarkdown: []
   delete: []
   select: []
   tagClick: [tag: string]
@@ -420,6 +421,7 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
           :mobile-actions="isWebRuntime()"
           :copied="props.copied"
           @copy="emit('copy')"
+          @copy-markdown="emit('copyMarkdown')"
           :archived-view="props.archivedView"
           :export-disabled="props.exportDisabled"
           @toggle-pin="emit('togglePin')"
@@ -530,13 +532,13 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
 }
 .note-row-title, .note-row-meta { display: flex; align-items: center; gap: 5px; }
 .note-row-title strong, .note-row-excerpt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-row-title strong { font-size: var(--text-content); line-height: 21px; font-weight: 550; color: var(--text-1); }
+.note-row-title strong { font-size: 13.5px; line-height: 20px; font-weight: 550; letter-spacing: 0.005em; color: var(--text-1); }
 .note-list-row.note-current .note-row-title strong { color: var(--text-brand); font-weight: 600; }
 .note-row-title svg { flex: none; color: var(--text-3); }
 .note-row-title .note-row-pin { color: var(--text-brand); }
-.note-row-title time { flex: none; margin-left: auto; color: var(--text-3); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
-.note-row-meta { margin-top: 3px; color: var(--text-3); font-size: var(--text-caption); }
-.note-row-excerpt { flex: 1; margin: 0; color: var(--text-secondary); font-size: var(--text-description); line-height: 19px; }
+.note-row-title time { flex: none; margin-left: auto; color: color-mix(in srgb, var(--text-3) 78%, transparent); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.note-row-meta { margin-top: 3px; color: var(--text-3); font-size: 11.5px; }
+.note-row-excerpt { flex: 1; margin: 0; color: var(--text-3); font-size: 12.5px; line-height: 18px; }
 .note-row-indicators { display: flex; align-items: center; gap: 6px; flex: none; }
 .note-row-checkbox { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); margin: 0; accent-color: var(--accent); }
 .note-list-row.memo .memo-acts {
@@ -577,7 +579,7 @@ defineExpose({ insertImage, insertFile, noteId: computed(() => props.note.id) })
   border-color: var(--card-line-hover);
 }
 /* 置顶卡片：左侧 2.5px 强调色竖线标识 */
-.memo.pinned {
+.memo.pinned:not(.note-list-row) {
   background: var(--bg-card, var(--bg-surface));
   border-left: 2.5px solid var(--accent);
   padding-left: 18.5px;

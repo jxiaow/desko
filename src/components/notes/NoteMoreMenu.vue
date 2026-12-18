@@ -39,6 +39,7 @@ const emit = defineEmits<{
   view: []
   edit: []
   copy: []
+  copyMarkdown: []
   unlock: []
 }>()
 
@@ -115,8 +116,14 @@ const exec = (action: () => void) => {
         <button class="pop-item note-menu-option" type="button" :disabled="props.sealed" :class="{ 'copy-confirmed': props.copied }" @click="emit('copy')">
           {{ props.copied ? '✓ 已复制' : '复制正文' }}
         </button>
+        <button class="pop-item note-menu-option" type="button" :disabled="props.sealed" @click="exec(() => emit('copyMarkdown'))">
+          复制为 Markdown
+        </button>
         <button class="pop-item note-menu-option" type="button" :disabled="props.sealed" @click="exec(() => emit('view'))">全屏查看</button>
       </template>
+      <button v-else class="pop-item note-menu-option" type="button" :disabled="props.sealed" @click="exec(() => emit('copyMarkdown'))">
+        复制为 Markdown
+      </button>
       <span class="note-menu-separator"></span>
       <button v-if="!isWebRuntime()" class="pop-item note-menu-option" type="button" :disabled="props.exportDisabled" @click="exec(() => emit('export'))">
         导出为…
@@ -140,6 +147,7 @@ const exec = (action: () => void) => {
       <button v-if="contextPoint || props.surfaceActions === 'preview'" class="pop-item" type="button" @click="exec(() => emit('view'))"><AppIcon name="eye" :size="14" />全屏查看</button>
       <button v-if="!props.archivedView" class="pop-item" type="button" @click="exec(() => emit('togglePin'))"><AppIcon name="pin" :size="14" />{{ props.note.pinned ? '取消置顶' : '置顶' }}</button>
       <button v-if="props.variant === 'ib' || props.surfaceActions" class="pop-item" type="button" :class="{ 'copy-confirmed': props.copied }" @click="emit('copy')"><AppIcon :name="props.copied ? 'check' : 'copy'" :size="14" />{{ props.copied ? '✓ 已复制' : '复制正文' }}</button>
+      <button v-if="props.variant === 'ib' || props.surfaceActions" class="pop-item" type="button" @click="exec(() => emit('copyMarkdown'))"><AppIcon name="copy" :size="14" />复制为 Markdown</button>
     </template>
     <template v-else-if="props.mobileActions">
       <button class="pop-item note-mobile-action" type="button" aria-label="全屏查看" @click="exec(() => emit('view'))"><AppIcon name="eye" :size="14" />全屏查看</button>

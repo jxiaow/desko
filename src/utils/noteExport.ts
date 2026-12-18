@@ -75,6 +75,20 @@ function markdown(body: HTMLElement) {
   return converter.turndown(body)
 }
 
+export function noteToMarkdown(note: Pick<Note, 'title' | 'content_html'>): string {
+  const html = stripTagsFromHtml(note.content_html)
+  const { body } = exportBody(html, {})
+  const md = markdown(body).trim()
+  const title = exportTitle(note.title)
+  const tags = extractTags(htmlToTagText(note.content_html)).map(tag => '#' + tag).join(' ')
+  const hasLeadingHeading = /^#\s+/.test(md)
+  const parts: string[] = []
+  if (!hasLeadingHeading && title && title !== '小记' && title !== '笔记') parts.push(`# ${title}`)
+  if (tags) parts.push(tags)
+  if (md) parts.push(md)
+  return parts.join('\n\n')
+}
+
 /** 打印采用应用的浅色令牌，暗色界面也生成适合纸张的文档。 */
 function printStyles() {
   const probe = document.createElement('div')

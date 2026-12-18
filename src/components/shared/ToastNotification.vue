@@ -3,9 +3,18 @@ import AppIcon from './AppIcon.vue'
 
 const ICONS = { success: 'check', error: 'alert', info: 'info' } as const
 
+import { useToastStore, type Toast } from '../../stores/toast'
+
 defineProps<{
-  toast: { show: boolean; message: string; type: 'success' | 'error' | 'info' }
+  toast: Toast
 }>()
+
+const toastStore = useToastStore()
+
+function runAction(action: NonNullable<Toast['action']>) {
+  action.onClick()
+  toastStore.hideToast()
+}
 </script>
 
 <template>
@@ -15,6 +24,9 @@ defineProps<{
         <AppIcon class="toast-icon" :name="ICONS[toast.type]" :size="12" />
       </div>
       <span class="toast-message">{{ toast.message }}</span>
+      <button v-if="toast.action" type="button" class="toast-action" @click="runAction(toast.action)">
+        {{ toast.action.label }}
+      </button>
     </div>
   </Transition>
 </template>
@@ -76,6 +88,21 @@ defineProps<{
   white-space: pre-wrap;
   color: inherit;
   letter-spacing: -0.01em;
+}
+.toast-action {
+  flex: none;
+  margin-left: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font: 600 var(--text-xs) var(--font-ui);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.toast-action:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 .toast-enter-active,

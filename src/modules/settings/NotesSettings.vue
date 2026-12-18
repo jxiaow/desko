@@ -9,7 +9,7 @@ const emit = defineEmits<{
 }>()
 
 const notesStore = useNotesStore()
-const { noteKey, notePasteCleanup } = storeToRefs(notesStore)
+const { noteKey, notePasteCleanup, noteDirectEdit } = storeToRefs(notesStore)
 const pasteSaving = ref(false)
 
 async function togglePasteCleanup(event: Event) {
@@ -23,6 +23,16 @@ async function togglePasteCleanup(event: Event) {
 
 <template>
   <div class="group-content">
+    <div class="setting-item">
+      <div class="setting-info">
+        <span class="setting-name">点击笔记直接进入编辑</span>
+        <span class="setting-desc">分栏工作台下选中未加密笔记时直接可编辑，无需先点「编辑」。</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" aria-label="点击笔记直接进入编辑" v-model="noteDirectEdit">
+        <span class="switch-slider"></span>
+      </label>
+    </div>
     <div class="setting-item">
       <div class="setting-info">
         <span class="setting-name">粘贴时整理格式</span>

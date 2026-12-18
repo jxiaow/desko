@@ -684,11 +684,14 @@ describe('Notes Store', () => {
       expect(store.filteredNotes.map(n => n.id)).toEqual(['a'])
     })
 
-    it('排序：一律最新在前', async () => {
+    it('排序：默认按更新时间最新在前，可切换按创建时间排序', async () => {
       const store = useNotesStore()
       seed(store)
 
+      expect(store.filteredNotes.map(n => n.id)).toEqual(['c', 'b', 'a'])
+      store.noteSort = 'created'
       expect(store.filteredNotes.map(n => n.id)).toEqual(['b', 'c', 'a'])
+      store.noteSort = 'updated'
     })
 
     it('清空筛选后恢复全量', async () => {
@@ -710,9 +713,9 @@ describe('Notes Store', () => {
       const store = useNotesStore()
       const now = Date.now()
       store.notes = [
-        mockNote({ id: 'a', created_at: now }),
-        mockNote({ id: 'b', created_at: now - 2 * 86400000 }),
-        mockNote({ id: 'c', created_at: now, pinned: true }),
+        mockNote({ id: 'a', created_at: now, updated_at: now }),
+        mockNote({ id: 'b', created_at: now - 2 * 86400000, updated_at: now - 2 * 86400000 }),
+        mockNote({ id: 'c', created_at: now, updated_at: now, pinned: true }),
       ]
 
       const groups = store.groupedNotes

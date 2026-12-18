@@ -89,9 +89,22 @@ export const useNotesStore = defineStore('notes', () => {
   const noteDraftHtml = ref('')
   const composerSaveState = ref<NoteSaveState>('')
 
-  // 筛选状态
+  // 筛选与排序状态
+  const NOTE_SORT_KEY = 'desko.notes.sort'
+  const NOTE_DIRECT_EDIT_KEY = 'desko.notes.directEdit'
+  const readNoteSort = (): 'updated' | 'created' | 'title' => {
+    try {
+      const raw = localStorage.getItem(NOTE_SORT_KEY)
+      return raw === 'created' || raw === 'title' ? raw : 'updated'
+    } catch { return 'updated' }
+  }
+  const readDirectEdit = (): boolean => {
+    try { return localStorage.getItem(NOTE_DIRECT_EDIT_KEY) === 'true' } catch { return false }
+  }
   const noteSearchKeyword = ref('')
   const noteView = ref<NoteView>('all')
+  const noteSort = ref<'updated' | 'created' | 'title'>(readNoteSort())
+  const noteDirectEdit = ref<boolean>(readDirectEdit())
   const activeTags = ref<Set<string>>(new Set())
   // 右窄栏默认收起，列表占满宽度；顶栏按钮展开后跟着会话走，宽度不够时另有浮层侧栏
   const noteRailCollapsed = ref(true)
@@ -99,6 +112,12 @@ export const useNotesStore = defineStore('notes', () => {
   // 只保存界面偏好，桌面与浏览器各自记住；存储不可用时仍可在本次会话切换。
   watch(noteRailPinned, pinned => {
     try { localStorage.setItem(RAIL_PIN_KEY, String(pinned)) } catch { /* 保留内存状态 */ }
+  }, { flush: 'sync' })
+  watch(noteSort, sort => {
+    try { localStorage.setItem(NOTE_SORT_KEY, sort) } catch { /* 保留内存状态 */ }
+  }, { flush: 'sync' })
+  watch(noteDirectEdit, enabled => {
+    try { localStorage.setItem(NOTE_DIRECT_EDIT_KEY, String(enabled)) } catch { /* 保留内存状态 */ }
   }, { flush: 'sync' })
 
   // 批量操作状态：勾选即进、清空即收；工具栏「选择」钮另开一层待选态（显形全部勾选框）
@@ -304,10 +323,19 @@ export const useNotesStore = defineStore('notes', () => {
   // 输入关键词时只在当前已排序的视图内筛选，不重复排序或解析其它视图。
   const viewNotes = computed(() => {
     const view = noteView.value
+    const sort = noteSort.value
     return notes.value.filter(n => {
       if (view === 'archived') return n.archived
       return !n.archived && (view === 'all' || n[view])
-    }).sort((a, b) => b.created_at - a.created_at)
+    }).sort((a, b) => {
+      if (sort === 'created') return b.created_at - a.created_at
+      if (sort === 'title') {
+        const ta = (a.title || noteMeta(a).text).trim()
+        const tb = (b.title || noteMeta(b).text).trim()
+        return ta.localeCompare(tb, 'zh-CN')
+      }
+      return (b.updated_at - a.updated_at) || (b.created_at - a.created_at)
+    })
   })
 
   const filteredNotes = computed(() => {
@@ -351,9 +379,10 @@ export const useNotesStore = defineStore('notes', () => {
     if (pinned.length > 0) groups.push({ label: '置顶', pinned: true, notes: pinned })
 
     const buckets = new Map<string, Note[]>()
+    const sort = noteSort.value
     list.forEach(note => {
       if (note.pinned) return
-      const label = getDateGroupLabel(note.created_at)
+      const label = getDateGroupLabel(sort === 'updated' ? note.updated_at : note.created_at)
       const bucket = buckets.get(label)
       if (bucket) bucket.push(note)
       else buckets.set(label, [note])
@@ -568,6 +597,7 @@ export const useNotesStore = defineStore('notes', () => {
   /** Lock may continue after a failed DB write only when the latest drafts are staged. */
   const prepareNoteLock = async (forced = false): Promise<void> => {
     clearPendingOnLock = false
+    if (!forced) await flushPendingDeletes()
     let saveError: unknown
     try { await flushNoteSave() } catch (e) { saveError = e }
     if (!pendingSaves.size) {
@@ -689,18 +719,62 @@ export const useNotesStore = defineStore('notes', () => {
     activeTags.value = next
   }
 
+  const pendingDeletes = new Map<string, { note: Note; plain?: string; timer: ReturnType<typeof setTimeout> }>()
+
+  const clearPendingDeletes = () => {
+    for (const entry of pendingDeletes.values()) clearTimeout(entry.timer)
+    pendingDeletes.clear()
+  }
+
+  const flushPendingDeletes = async () => {
+    if (!pendingDeletes.size) return
+    const entries = [...pendingDeletes.entries()]
+    clearPendingDeletes()
+    await Promise.allSettled(entries.map(([id]) => api.deleteNote(id)))
+  }
+
   const doDeleteNote = (note: Note) => {
-    const preview = noteMeta(note).text.slice(0, 20) || '无内容'
-    confirmStore.showConfirm('删除笔记', `“${preview}”将被删除，此操作不可撤销。`, async () => {
+    if (pendingDeletes.has(note.id)) return
+    const epoch = noteEpoch
+    const snapshot = notes.value.find(n => n.id === note.id) ?? note
+    const plain = notePlains.value[note.id]
+    const preview = (snapshot.title?.trim() || noteMeta(snapshot).text.trim()).slice(0, 16) || '无标题笔记'
+
+    notes.value = notes.value.filter(n => n.id !== note.id)
+    delete notePlains.value[note.id]
+    selectedNoteIds.value.delete(note.id)
+
+    const timer = setTimeout(async () => {
+      pendingDeletes.delete(note.id)
+      if (epoch !== noteEpoch) return
       try {
         await api.deleteNote(note.id)
-        notes.value = notes.value.filter(n => n.id !== note.id)
-        delete notePlains.value[note.id]
-        selectedNoteIds.value.delete(note.id)
-        toastStore.showToast('笔记已删除')
       } catch (e: any) {
-        toastStore.showToast('删除失败：' + e.message, 'error')
+        if (epoch !== noteEpoch) return
+        notes.value = [snapshot, ...notes.value]
+        if (plain !== undefined) notePlains.value[note.id] = plain
+        toastStore.showToast('删除失败，已恢复：' + (e.message ?? e), 'error')
       }
+    }, 5000)
+
+    pendingDeletes.set(note.id, { note: snapshot, plain, timer })
+    toastStore.showToast(`已删除「${preview}」`, 'info', {
+      durationMs: 5000,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          if (epoch !== noteEpoch) return
+          const pending = pendingDeletes.get(note.id)
+          if (!pending) return
+          clearTimeout(pending.timer)
+          pendingDeletes.delete(note.id)
+          if (!notes.value.some(n => n.id === pending.note.id)) {
+            notes.value = [pending.note, ...notes.value]
+          }
+          if (pending.plain !== undefined) notePlains.value[note.id] = pending.plain
+          toastStore.showToast('已恢复笔记', 'success')
+        },
+      },
     })
   }
 
@@ -967,6 +1041,7 @@ export const useNotesStore = defineStore('notes', () => {
   /** 应用锁定：口令解出来的东西一律收回，加密小记重新锁上 */
   const clearUnlockedNotes = () => {
     noteEpoch++
+    clearPendingDeletes()
     persistenceTail = Promise.resolve()
     saveInFlight = null
     stageQueued = false
@@ -990,6 +1065,7 @@ export const useNotesStore = defineStore('notes', () => {
 
   /** A restored database is a new timeline; neither backend nor local drafts may replay into it. */
   const discardDraftsForRestore = () => {
+    clearPendingDeletes()
     clearPendingOnLock = true
     pendingSaves.clear()
     mustRestageIds.clear()
@@ -1232,7 +1308,7 @@ export const useNotesStore = defineStore('notes', () => {
   return {
     notePasteCleanup, loadNotePasteCleanup, setNotePasteCleanup, isMergingNotes,
     notes, notesLoading, notesLoadError, noteDraftHtml, composerSaveState,
-    noteSearchKeyword, noteView, activeTags, hasActiveFilters,
+    noteSearchKeyword, noteView, noteSort, noteDirectEdit, activeTags, hasActiveFilters,
     noteRailCollapsed, noteRailPinned,
     isBatchMode, hasNoteSelection, notePickMode, selectedNoteIds, hiddenSelectedNotes,
     noteAttachments, noteSaveState,
