@@ -9,6 +9,8 @@ import { useWorkspaceLayout, workspaceToolbarTarget } from '../components/layout
 import DiskActions from '../components/disk/DiskActions.vue'
 import { isProtected } from '../components/disk/analysis'
 import DiskAnalysis from '../components/disk/DiskAnalysis.vue'
+import DiskHistoryPanel from '../components/disk/DiskHistoryPanel.vue'
+import DiskWslPanel, { type WslLinuxReport, type WslOfflineCheck } from '../components/disk/DiskWslPanel.vue'
 import CleanupMotion from '../components/disk/CleanupMotion.vue'
 import CleanupStage, {type CleanupStatus} from '../components/disk/CleanupStage.vue'
 import CleanupTree from '../components/disk/CleanupTree.vue'
@@ -16,7 +18,7 @@ import { openDiskRule, rulesRevision } from '../services/diskSettings'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import { usePageActive } from '../composables/usePageActive'
 import { usePageHeadStore } from '../stores/pageHead'
-import { disk, size, used, ranked, changes, type ManualItem, type Snapshot, type DirectoryIndex, type Preview } from '../services/api/disk'
+import { disk, size, used, ranked, type ManualItem, type Snapshot, type DirectoryIndex, type Preview } from '../services/api/disk'
 
 defineOptions({ name: 'disk' })
 const active = usePageActive()
@@ -42,11 +44,7 @@ const message = ref('')
 const wsl = ref<{ total: number; used: number; free: number }>()
 const distros = ref<Record<string, string>>({})
 const distro = ref('')
-interface OfflineCheck {
-  token: string
-  rows: {name:string; path:string; reason:string | null}[]
-}
-const offline = shallowRef<OfflineCheck>()
+const offline = shallowRef<WslOfflineCheck>()
 const compactName = ref('')
 const targetImage = computed(() => offline.value?.rows.find(row => row.name === compactName.value && row.reason === null))
 const compactDialog = computed(() => ({
@@ -61,17 +59,10 @@ const lowSpace = computed(() => diskAlerts.value.low.includes(drive.value))
 const period = ref(7)
 const baseline = ref(1)
 const latest = computed(() => history.value[0])
-const prior = computed(() => history.value[baseline.value])
 const series = computed(() => history.value.filter(s => s.at >= Date.now() - period.value * 86400000).reverse())
 const first = computed(() => series.value.length > 1 ? series.value[0] : undefined)
 const delta = (n: number) => (n > 0 ? '+' : '') + size(n)
 const time = (at: number) => new Date(at).toLocaleString('zh-CN', { hour12: false })
-const points = computed(() => {
-  const values = series.value.map(used)
-  const low = Math.min(...values)
-  const range = Math.max(...values) - low
-  return values.map((value, i) => [(series.value[i].at - series.value[0].at) * 900 / Math.max(1, latest.value.at - series.value[0].at), range ? 102 - (value - low) * 92 / range : 56])
-})
 const items = computed(() => preview.value?.items ?? [])
 const ignored = ref<string[]>([])
 const reportDays=ref(7)
@@ -99,11 +90,6 @@ const category = ref('')
 const caches = computed(() => ranked(preview.value?.caches ?? latest.value?.caches ?? {}))
 const kinds = computed(() => [...new Set(caches.value.map(([path]) => path.split(' · ')[0]))])
 const analysisVisit = ref(0)
-const currentChanges = computed(() => prior.value ? {
-  folders: changes(latest.value, prior.value, 'folders'),
-  caches: changes(latest.value, prior.value, 'caches'),
-} : { folders: [], caches: [] })
-const biggestChange = computed(() => [...currentChanges.value.folders].sort((a,b) => Math.abs(b[1])-Math.abs(a[1]))[0])
 const initialFile = ref('')
 const group = ref('')
 const scope = ref('')
@@ -521,7 +507,7 @@ function probeWsl() {
     offline.value = undefined
     linux.value=undefined
     wsl.value=undefined
-    const result = await disk<OfflineCheck>('probeWsl')
+    const result = await disk<WslOfflineCheck>('probeWsl')
     if (expanded.value !== 'wsl') return
     offline.value = result
     distros.value = Object.fromEntries(result.rows.map(row => [row.name, row.path]))
@@ -559,18 +545,13 @@ function queryWsl() {
     wsl.value = await disk('wsl', { distro: distro.value || null })
   })
 }
-interface LinuxReport {
-  token:string
-  root:boolean
-  rows:{label:string;total:number;count:number;bytes:number;skipped:number}[]
-}
 const imageGap = computed(()=>{
   const path=distros.value[distro.value]
   const bytes=latest.value?.wsl[path]
   if (!bytes || !wsl.value) return undefined
   return Math.max(0,bytes-wsl.value.used)
 })
-const linux = shallowRef<LinuxReport>()
+const linux = shallowRef<WslLinuxReport>()
 const linuxConfirm = ref(false)
 const linuxCount = computed(()=>linux.value?.rows.reduce((n,r)=>n+r.count,0) ?? 0)
 const linuxDialog = computed(()=>({
@@ -586,7 +567,7 @@ function queryLinux(){
       try { wsl.value=await disk('wsl',{distro:name}) } catch { /* Cache inspection can work without df. */ }
     }
     if (!managerVisible.value || name!==distro.value) return
-    const report=await disk<LinuxReport>('linuxCache',{distro:distro.value})
+    const report=await disk<WslLinuxReport>('linuxCache',{distro:distro.value})
     if (managerVisible.value) linux.value=report
   })
 }
@@ -772,86 +753,33 @@ function cleanLinux(){
         </button>
       </div>
       <p v-if="!preview">扫描后可浏览目录和大文件。</p>
-      <section v-if="hasWsl && expanded === 'wsl'" aria-label="WSL 详情" class="wsl-panel">
-        <div class="wsl-block">
-          <h3>虚拟磁盘 · {{ drive }}</h3>
-          <div v-for="(bytes, path) in latest?.wsl" :key="path" class="row"><span>{{ path }}</span>{{ size(bytes) }}</div>
-          <p v-if="!latest || !Object.keys(latest.wsl).length">{{ latest ? '未检测到 ext4.vhdx。' : '扫描后显示 ext4.vhdx 文件。' }}</p>
-        </div>
-        <div class="wsl-block">
-          <div class="heading"><h3>1 · 检查 Linux 内部空间</h3>
-            <OptionSelect :model-value="distro" @update:model-value="distro = String($event)" :disabled="!!busy" aria-label="WSL 发行版"
-              :options="['', ...Object.keys(distros)].map(value => ({value,label:value || '默认发行版'}))" :menu-width="220"/>
-            <button class="btn-secondary" :disabled="!!busy" @click="queryWsl">读取内部空间</button>
-            <button class="btn-primary" :disabled="!!busy || !distro" @click="queryLinux">分析 Linux 缓存</button>
-          </div>
-          <small>{{ distro ? '将启动 '+distro : '请先选择发行版' }}。缓存分析需要 Python 3。若已停止 WSL，可跳过本步直接压缩。</small>
-          <template v-if="linux">
-            <div v-for="row in linux.rows" :key="row.label" class="row">
-              <span>{{ row.label }} · {{ size(row.total) }}<small>可检查 {{ row.count }} 项 · {{ size(row.bytes) }} · 无法访问 {{ row.skipped }} 项</small></span>
-            </div>
-            <p v-if="linux.root">当前为 root 用户，只展示占用。</p>
-            <p v-else-if="!linuxCount">没有符合条件的缓存。其他文件和近期构建会保留。</p>
-            <p v-else>仅列出至少 7 天前的 Rust 增量数据与 pip 下载缓存，每个目录最多 50,000 项。Linux 删除量不计入 Windows 可释放空间。</p>
-            <button v-if="linuxCount && !linux.root" class="btn-secondary" :disabled="!!busy" @click="linuxConfirm=true">清理 Linux 缓存</button>
-          </template>
-          <small v-if="imageGap != null">与上次扫描的虚拟磁盘占用相差 {{ size(imageGap) }}，含文件系统开销，实际回收量需压缩后确认。</small>
-          <p v-if="wsl">总计 {{ size(wsl.total) }} · 已用 {{ size(wsl.used) }} · 可用 {{ size(wsl.free) }}</p>
-        </div>
-        <div class="wsl-block offline">
-          <div class="heading"><h3>2 · 离线压缩</h3>
-            <button class="btn-secondary" :disabled="!!busy" @click="copyShutdown">复制停止命令</button>
-            <button class="btn-secondary" :disabled="!!busy" @click="probeWsl">重新检测</button>
-          </div>
-          <p>先备份并保存工作，退出 Docker Desktop。在终端执行 <code>wsl --shutdown</code> 会停止所有发行版。停止后点「重新检测」，无需重扫整盘。</p>
-          <div v-for="row in offline?.rows" :key="row.name" class="row cache-row">
-            <span><strong>{{ row.name }}</strong> · {{ row.path }}
-              <small v-if="row.reason">{{ row.reason }}</small>
-            </span>
-            <button v-if="row.reason === null" class="btn-secondary" :disabled="!!busy" @click="compactName = row.name">压缩虚拟磁盘</button>
-          </div>
-          <p v-if="offline && !offline.rows.length">未找到当前用户注册的 WSL 2 虚拟磁盘。请用 <code>wsl -l -v</code> 检查发行版和版本。</p>
-          <p v-if="!offline && !busy">请在停止 WSL 后重新检测磁盘状态。</p>
-        </div>
-      </section>
+      <DiskWslPanel
+        v-if="hasWsl && expanded === 'wsl'"
+        :drive="drive"
+        :busy="!!busy"
+        :has-latest="!!latest"
+        :latest-wsl="latest?.wsl"
+        :distros="distros"
+        v-model:distro="distro"
+        :wsl="wsl"
+        :linux="linux"
+        :linux-count="linuxCount"
+        :image-gap="imageGap"
+        :offline="offline"
+        @query-wsl="queryWsl"
+        @query-linux="queryLinux"
+        @confirm-clean-linux="linuxConfirm = true"
+        @copy-shutdown="copyShutdown"
+        @probe-wsl="probeWsl"
+        @compact="compactName = $event"
+      />
     </template>
-    <p v-if="historyOpen && !latest">点击「开始扫描」生成首份磁盘快照。扫描只读取文件属性，不删除文件。</p>
-    <template v-else-if="historyOpen">
-      <section v-if="latest">
-        <div class="heading"><h3>已用空间趋势</h3>
-          <OptionSelect aria-label="历史周期" :model-value="period" @update:model-value="period=Number($event)"
-            :options="[1,7,30].map(value=>({value,label:'近 '+value+' 天'}))"/>
-        </div>
-        <template v-if="first">
-          <div class="line"><span>{{ time(first.at) }} · {{ size(used(first)) }}</span><span>{{ time(latest.at) }} · {{ size(used(latest)) }}</span></div>
-          <svg viewBox="0 0 900 112" role="img" aria-label="按扫描时间显示已用空间">
-            <polyline :points="points.map(p => p.join(',')).join(' ')" fill="none" stroke="currentColor" stroke-width="2"/>
-            <circle v-for="([x,y], i) in points" :key="i" :cx="x" :cy="y" r="4" fill="currentColor"><title>{{ time(series[i].at) }} · {{ size(used(series[i])) }}</title></circle>
-          </svg>
-        </template>
-        <p v-else>此时间段至少需要两次扫描才能比较空间变化。快照仅保存在本机。</p>
-      </section>
-    <section>
-      <h3>与最新快照对比 · 每盘保留最近 90 次扫描</h3>
-      <template v-if="prior">
-        <OptionSelect aria-label="选择对比快照" :model-value="baseline" @update:model-value="baseline = Number($event)"
-          :options="history.slice(1).map((s,i) => ({value:i+1,label:time(s.at) + ' · ' + size(used(s))}))" :menu-width="302"/>
-        <div class="guide history">
-          <div><h3>已用空间净变化 {{ delta(used(latest) - used(prior)) }}</h3>
-            {{ time(prior.at) }} 至 {{ time(latest.at) }}
-            <div v-if="biggestChange">可比较的目录中，{{ biggestChange[0] }} 变化最大，{{ biggestChange[1] > 0 ? '增加' : '减少' }} {{ size(Math.abs(biggestChange[1])) }}。</div>
-          </div>
-        </div>
-        <p>仅比较两次都记录的路径。<template v-if="currentChanges.caches.length">缓存已计入所在目录，请勿重复相加。</template></p>
-        <template v-for="key in (currentChanges.caches.length ? ['folders','caches'] as const : ['folders'] as const)" :key="key">
-          <h3>{{ key === 'folders' ? '目录变化' : '缓存变化' }}</h3>
-          <div v-for="[path, bytes] in currentChanges[key]" :key="path" class="row"><span>{{ path }}</span><small>{{ size(prior[key][path]) }} → {{ size(latest[key][path]) }}</small><strong>{{ delta(bytes) }}</strong></div>
-          <p v-if="!currentChanges[key].length">无可比较的变化</p>
-        </template>
-      </template>
-      <p v-else>再次扫描后可对比两次快照。</p>
-    </section>
-    </template>
+    <DiskHistoryPanel
+      v-if="historyOpen"
+      :history="history"
+      v-model:period="period"
+      v-model:baseline="baseline"
+    />
     </template>
     <KeepAlive v-if="preview || cleanupStatus" :key="drive" :max="1">
       <DiskAnalysis v-if="managerVisible && preview && !stage" :key="analysisVisit" @batch="prepare" :initial-file="initialFile"
@@ -879,19 +807,10 @@ function cleanLinux(){
 .guide, .heading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .heading { justify-content:space-between; margin-bottom:12px; }
 .heading h3 { margin:0; }
-.guide { border:1px solid color-mix(in srgb,var(--accent) 24%,var(--border)); background:linear-gradient(112deg,var(--accent-soft),var(--panel-bg)); padding:10px 14px; border-radius:10px; color:var(--text-secondary); line-height:1.5; }
+.guide { border:1px solid color-mix(in srgb,var(--accent) 24%,var(--border)); background:linear-gradient(112deg,var(--accent-soft),var(--bg-surface)); padding:10px 14px; border-radius:10px; color:var(--text-secondary); line-height:1.5; }
 .guide > div { flex:1 1 250px; overflow-wrap:anywhere; }
 .guide h3 { margin:0 0 3px; color:var(--text); }
 .rank { text-align:left; cursor:pointer; color:inherit; background:transparent; border:0; font:inherit; }
-.wsl-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:22px; padding:22px; }
-.wsl-block { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
-.wsl-block :is(.heading,h3,p) { margin:0; }
-.wsl-block .heading { justify-content:flex-start; }
-.wsl-block .heading h3 { margin-right:auto; }
-.wsl-block .row { padding:10px 12px; background:var(--sunken); border:0; border-radius:8px; }
-.offline { padding:18px; border:1px solid var(--border); border-radius:10px; }
-.offline code { display:inline-block; }
-.offline .row small { color:var(--warning); }
 .cleanup { display:flex; flex-direction:column;  padding-bottom:0; }
 .filters,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .filters span { max-width:100%; overflow-wrap:anywhere; color:var(--text-secondary); }
@@ -928,22 +847,21 @@ small { color:var(--text-muted); font-size:var(--text-xs); line-height:1.6; }
 .limit-note.error { color:var(--danger); }
 .fill { margin-top:12px; height:5px; border-radius:4px; overflow:hidden; background:var(--border); }
 .fill i { display:block; height:100%; background:var(--accent); }
-.history { margin-top:14px; }
 .cleanup .hint { font-size:var(--text-xs); margin:8px 0; }
 .rank:enabled:hover span { color:var(--text-brand); }
 .row strong { font-weight:500; }
 code { user-select:text; background:var(--sunken); padding:2px 5px; border-radius:4px; }
 .warning { padding: 10px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--text); }
-input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); background: var(--panel-bg); color: var(--text); border-radius: 6px; }
+input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); border-radius: 6px; }
 .disk-page { font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text); }
 .line, .row, .rank { display: flex; align-items: center; gap: 10px; }
-.manager-toggle {display:flex;align-items:center;gap:12px;width:100%;border:1px solid var(--border);border-radius:10px;background:var(--panel-bg);color:var(--text);padding:14px 16px;margin:0 0 12px;cursor:pointer;font:inherit;text-align:left;scroll-margin-top:8px}
+.manager-toggle {display:flex;align-items:center;gap:12px;width:100%;border:1px solid var(--border);border-radius:10px;background:var(--bg-surface);color:var(--text);padding:14px 16px;margin:0 0 12px;cursor:pointer;font:inherit;text-align:left;scroll-margin-top:8px}
 .manager-toggle:hover {background:var(--hover)}
 .manager-toggle strong {font-size:var(--text-base)}
 .manager-toggle span {color:var(--text-secondary);flex:1}
 .manager-toggle[aria-expanded=true] :deep(svg) {transform:rotate(180deg)}
 .line { margin: 16px 0; justify-content: space-between; flex-wrap: wrap; color: var(--text-muted); }
-.capacity {display:flex; align-items:center; gap:16px; padding:11px 14px; border-radius:9px; margin-bottom:10px; color:var(--text-secondary); background:var(--panel-bg); border:1px solid var(--border)}
+.capacity {display:flex; align-items:center; gap:16px; padding:11px 14px; border-radius:9px; margin-bottom:10px; color:var(--text-secondary); background:var(--bg-surface); border:1px solid var(--border)}
 .capacity strong {color:var(--text); font-size:var(--text-base)}
 .capacity .accent {color:var(--accent)}
 .meter {flex:1; white-space:nowrap}
@@ -958,21 +876,18 @@ input[type="search"] { padding: 7px 10px; border: 1px solid var(--border); backg
 }
 .extras { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
 .disclosure { display:inline-flex; align-items:center; gap:8px; padding:7px 10px; border-radius:var(--radius-sm);
-  color:var(--text-secondary); background:var(--panel-bg); border:1px solid var(--border); font:inherit; cursor:pointer; }
+  color:var(--text-secondary); background:var(--bg-surface); border:1px solid var(--border); font:inherit; cursor:pointer; }
 .disclosure span { color:var(--text-muted); font-size:var(--text-xs); }
 .disclosure:hover { background:var(--hover); }
 .disclosure[aria-expanded=true] { background:var(--accent-soft); color:var(--text-brand); border-color:var(--accent); }
 .disclosure[aria-expanded=true] :deep(svg) { transform:rotate(180deg); }
-section { min-width: 0; padding: 16px; margin-bottom: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-bg); }
+section { min-width: 0; padding: 16px; margin-bottom: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); }
 p { color: var(--text-secondary); }
 b { display: block; margin-top: 8px; font-size: var(--text-2xl); color: var(--text); }
-.accent, svg[role=img] { color: var(--accent); }
-svg[role=img] { display: block; width: 98%; margin: 16px auto; overflow: visible; }
+.accent { color: var(--accent); }
 h3 { font-size: var(--text-base); margin: 0 0 12px; }
 .row + h3, p + h3 { margin-top: 20px; }
 .row, .rank { min-height: 40px; padding: 9px 0; }
-.cache-row { flex-wrap:wrap; }
-.cache-row span { flex-basis:180px; }
 .row { border-bottom: 1px solid var(--border-subtle); }
 .row span, .rank span { flex: 1; min-width: 0; user-select: text; overflow-wrap: anywhere; }
 .rank span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

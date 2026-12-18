@@ -107,7 +107,7 @@ input { accent-color:var(--accent); cursor:pointer; flex-shrink:0; margin:0; wid
 .symbol{width:32px;height:32px;flex-shrink:0;display:grid;place-items:center;color:var(--text-brand);background:var(--accent-soft);border-radius:9px}
 .symbol.build{color:#689ffa;background:#699eff1c}
 .symbol.report{color:var(--warning);background:var(--warning-soft)}
-.categories{background:var(--panel-bg);container-type:inline-size}
+.categories{background:var(--bg-surface);container-type:inline-size}
 .categories>.branch>.summary .description{display:flex;align-items:center;gap:14px}
 .description strong{min-width:105px;max-width:36%}
 .description small{margin:0;font-size:var(--text-xs)}

@@ -162,7 +162,7 @@ fieldset { min-width:0; border:0; margin:0; padding:0; display:grid; grid-templa
 fieldset > label { min-width:0 }
 .extension :deep(.opt-trigger) { width:100%; margin-top:6px; height:32px }
 input[type=checkbox] { accent-color:var(--accent) }
-input:not([type=checkbox]) { display:block; margin-top:6px; width:100%; background:var(--panel-bg); border:1px solid var(--border); border-radius:6px; height:32px; padding:0 8px; color:var(--text) }
+input:not([type=checkbox]) { display:block; margin-top:6px; width:100%; background:var(--input-bg); border:1px solid var(--border); border-radius:6px; height:32px; padding:0 8px; color:var(--text) }
 label:has(input[type=checkbox]) { align-self:center }
 [role=alert] { color:var(--danger,var(--text)) }
 

@@ -169,7 +169,7 @@ onMounted(() => { void navigate(trail.value) })
   </section>
 </template>
 <style scoped>
-.analysis { background:var(--panel-bg); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; min-width:0 }
+.analysis { background:var(--bg-surface); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; min-width:0 }
 header,nav,.chips,.identity button { display:flex; align-items:center; gap:10px }
 header,.chips,nav { flex-wrap:wrap }
 nav { margin:0 auto 0 0; font-size:var(--text-base) }
@@ -183,7 +183,7 @@ button.clear:hover { background:var(--hover) }
 nav button { max-width:100%; overflow-wrap:anywhere }
 small,p { font-size:var(--text-xs); color:var(--text-muted) }
 p { margin:10px 0 0; line-height:1.7 }
-input[type=search],.chips button { border:1px solid var(--border); background:var(--panel-bg); padding:6px 9px }
+input[type=search],.chips button { border:1px solid var(--border); background:var(--bg-surface); padding:6px 9px }
 .chips { margin-top:12px; gap:6px }
 .chips button[aria-pressed=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent-light) }
 .search,.tools { margin-top:12px }
