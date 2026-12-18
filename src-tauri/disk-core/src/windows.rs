@@ -63,6 +63,70 @@ pub fn remove(item: &Candidate) -> Option<()> {
     remove_checked(item).ok()
 }
 
+pub fn canonical_path(path: &Path) -> PathBuf {
+    let Ok(canon) = fs::canonicalize(path) else {
+        return path.to_path_buf();
+    };
+    let s = canon.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        canon
+    }
+}
+
+pub fn resolved_temp_dir() -> PathBuf {
+    canonical_path(&std::env::temp_dir())
+}
+
+pub fn resolved_local_app_data() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|v| canonical_path(Path::new(&v)))
+}
+
+fn clear_readonly(file: &fs::File, attrs: u32) -> Result<(), String> {
+    if attrs & FILE_ATTRIBUTE_READONLY == 0 {
+        return Ok(());
+    }
+    let cleaned = attrs & !FILE_ATTRIBUTE_READONLY;
+    let basic = FILE_BASIC_INFO {
+        CreationTime: 0,
+        LastAccessTime: 0,
+        LastWriteTime: 0,
+        ChangeTime: 0,
+        FileAttributes: if cleaned == 0 {
+            FILE_ATTRIBUTE_NORMAL
+        } else {
+            cleaned
+        },
+    };
+    (unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&basic as *const FILE_BASIC_INFO).cast(),
+            std::mem::size_of_val(&basic) as u32,
+        )
+    } != 0)
+        .then_some(())
+        .ok_or_else(|| io_reason(std::io::Error::last_os_error()))
+}
+
+fn eq_wide_path(a: &[u16], b: &[u16]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(&x, &y)| {
+            let norm = |c: u16| {
+                if c == b'/' as u16 {
+                    b'\\' as u16
+                } else if (b'A' as u16..=b'Z' as u16).contains(&c) {
+                    c + 32
+                } else {
+                    c
+                }
+            };
+            norm(x) == norm(y)
+        })
+}
+
 fn io_reason(err: std::io::Error) -> String {
     match err.raw_os_error() {
         Some(32 | 33) => "文件正在使用，请关闭相关应用后重试".into(),
@@ -79,37 +143,41 @@ pub fn remove_checked(item: &Candidate) -> Result<(), String> {
         }
     } else if eligible(
         path,
-        &std::env::temp_dir(),
-        std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
+        &resolved_temp_dir(),
+        resolved_local_app_data().as_deref(),
         item.modified,
     )
-    .ok_or("不再符合清理规则")?
-        != item.kind
+    .is_none()
     {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     let _guard = if let Some(profile) = cargo_profile(path).or_else(|| dependency_profile(path)) {
-        let lock = fs::OpenOptions::new()
+        match fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(profile.join(".cargo-lock"))
-            .map_err(|e| {
-                if matches!(e.raw_os_error(), Some(32 | 33)) {
+        {
+            Ok(lock) => {
+                if !plain(&lock.metadata().map_err(io_reason)?) {
+                    return Err("文件状态或清理规则已变化，请重新扫描".into());
+                }
+                Some(lock)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !cargo_layout(profile) => None,
+            Err(e) => {
+                return Err(if matches!(e.raw_os_error(), Some(32 | 33)) {
                     "项目正在构建，请结束构建后重试".to_string()
                 } else {
                     io_reason(e)
-                }
-            })?;
-        if !plain(&lock.metadata().map_err(io_reason)?) {
-            return Err("文件状态或清理规则已变化，请重新扫描".into());
+                });
+            }
         }
-        Some(lock)
     } else {
         None
     };
     let file = fs::OpenOptions::new()
-        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
         .share_mode(0)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
@@ -122,17 +190,31 @@ pub fn remove_checked(item: &Candidate) -> Result<(), String> {
     {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
+    clear_readonly(&file, meta.file_attributes())?;
     dispose(&file, path, item.identity)
 }
 
 fn dispose(file: &fs::File, path: &Path, id: [u32; 3]) -> Result<(), String> {
-    let mut expected: Vec<u16> = "\\\\?\\".encode_utf16().collect();
-    expected.extend(path.as_os_str().encode_wide());
-    let mut actual = vec![0; expected.len() + 1];
+    let raw: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let prefix: Vec<u16> = "\\\\?\\".encode_utf16().collect();
+    let expected = if raw.starts_with(&prefix) {
+        raw
+    } else {
+        let mut full = prefix;
+        full.extend(raw);
+        full
+    };
+    let mut actual = vec![0u16; expected.len() + 1];
     let handle = file.as_raw_handle();
-    let n =
+    let mut n =
         unsafe { GetFinalPathNameByHandleW(handle, actual.as_mut_ptr(), actual.len() as u32, 0) };
-    if n as usize != expected.len() || actual[..expected.len()] != expected {
+    if n as usize >= actual.len() {
+        actual.resize(n as usize + 1, 0);
+        n = unsafe {
+            GetFinalPathNameByHandleW(handle, actual.as_mut_ptr(), actual.len() as u32, 0)
+        };
+    }
+    if n == 0 || !eq_wide_path(&actual[..n as usize], &expected) {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     if identity(file).ok_or("文件存在硬链接或无法验证身份")? != id {
@@ -266,7 +348,7 @@ impl RecycleItem {
         for (path, &(id, modified, len, directory)) in self.entries.iter().rev() {
             check()?;
             let file = fs::OpenOptions::new()
-                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+                .access_mode(DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
                 .share_mode(if directory {
                     FILE_SHARE_READ | FILE_SHARE_WRITE
                 } else {
@@ -278,12 +360,14 @@ impl RecycleItem {
             let meta = file.metadata().map_err(io_reason)?;
             if !plain(&meta)
                 || meta.is_dir() != directory
-                || meta.file_attributes() & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN) != 0
+                || meta.file_attributes() & FILE_ATTRIBUTE_SYSTEM != 0
                 || (!directory
                     && (meta.len() != len || meta.modified().map_err(io_reason)? != modified))
             {
                 return Err("文件已变化，已停止删除，请重新扫描".into());
             }
+            clear_readonly(&file, meta.file_attributes())
+                .map_err(|e| format!("{} · {e}", path.display()))?;
             dispose(&file, path, id).map_err(|e| format!("{} · {e}", path.display()))?;
         }
         Ok(())
@@ -301,7 +385,7 @@ impl RecycleItem {
             files: 0,
             entries: BTreeMap::new(),
         };
-        let user = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        let user = std::env::var_os("USERPROFILE").map(|v| canonical_path(Path::new(&v)));
         if path.parent().is_none()
             || path.to_str().is_none()
             || path.components().count() < 3
@@ -311,7 +395,7 @@ impl RecycleItem {
         {
             return Err("不能移除磁盘根目录、用户目录或个人库根目录".into());
         }
-        let temp = std::env::temp_dir();
+        let temp = resolved_temp_dir();
         let inside_temp = path.starts_with(&temp) && path != temp;
         let mut pending = vec![path.to_owned()];
         while let Some(entry) = pending.pop() {
@@ -323,7 +407,7 @@ impl RecycleItem {
                 return Err("项目类型已变化，请重新扫描".into());
             }
             if !plain(&meta)
-                || meta.file_attributes() & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN) != 0
+                || meta.file_attributes() & FILE_ATTRIBUTE_SYSTEM != 0
                 || rules::protected(&entry)
                 || entry.components().any(|part| {
                     (!inside_temp && part.as_os_str().eq_ignore_ascii_case("appdata"))
@@ -365,7 +449,9 @@ impl RecycleItem {
             }
             if entry == path {
                 let actual = fs::canonicalize(&entry).map_err(io_reason)?;
-                if actual.as_os_str() != std::ffi::OsStr::new(&format!(r"\\?\{}", entry.display()))
+                if !actual
+                    .as_os_str()
+                    .eq_ignore_ascii_case(std::ffi::OsStr::new(&format!(r"\\?\{}", entry.display())))
                 {
                     return Err("路径已重定向，请重新扫描".into());
                 }

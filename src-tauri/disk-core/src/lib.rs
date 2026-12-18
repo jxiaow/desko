@@ -184,25 +184,52 @@ fn dependency_profile(path: &Path) -> Option<&Path> {
     Some(profile)
 }
 
+fn chromium_cache_file(file: &str) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    file.split_once('_')
+        .is_some_and(|(key, stream)| hex(key, 16) && matches!(stream, "0" | "1" | "s"))
+        || file.strip_prefix("f_").is_some_and(|h| hex(h, 6))
+}
+
 fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
     let file = path.file_name()?.to_str()?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let ext = ext.as_deref().unwrap_or("");
     let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if let Some(roaming) = local
-        .parent()
-        .filter(|p| p.ends_with("AppData"))
-        .map(|p| p.join("Roaming"))
-    {
-        if let Some((key, stream)) = file.split_once('_') {
-            if hex(key, 16) && matches!(stream, "0" | "1" | "s") {
-                let dir = path.parent()?;
-                if ["Code", "Cursor", "Antigravity"].iter().any(|app| {
-                    let root = roaming.join(app);
-                    ["Cache/Cache_Data", "Code Cache/js", "Code Cache/wasm"]
-                        .iter()
-                        .any(|suffix| dir == root.join(suffix))
-                }) {
-                    return Some("编辑器缓存");
-                }
+    let dir = path.parent()?;
+    if let Some(app_data) = local.parent().filter(|p| p.ends_with("AppData")) {
+        let roaming = app_data.join("Roaming");
+        for app in ["Code", "Cursor", "Antigravity"] {
+            let root = roaming.join(app);
+            if chromium_cache_file(file)
+                && [
+                    "Cache/Cache_Data",
+                    "Code Cache/js",
+                    "Code Cache/wasm",
+                    "GPUCache",
+                    "DawnGraphiteCache",
+                    "DawnWebGPUCache",
+                ]
+                .iter()
+                .any(|suffix| dir == root.join(suffix))
+            {
+                return Some("编辑器缓存");
+            }
+            if path.starts_with(root.join("CachedData"))
+                || dir == root.join("CachedExtensionVSIXs")
+            {
+                return Some("编辑器缓存");
+            }
+            if dir == root.join("Crashpad/reports") && ext == "dmp" {
+                return Some("应用崩溃转储");
+            }
+        }
+        if let Some(home) = app_data.parent() {
+            if ext == "crate" && path.starts_with(home.join(".cargo/registry/cache")) {
+                return Some("Cargo 包缓存");
             }
         }
     }
@@ -214,16 +241,35 @@ fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
             }
         }
     }
-    if path.parent()? == local.join("npm-cache/_logs")
+    if dir == local.join("npm-cache/_logs")
         && file.ends_with("-debug-0.log")
         && file.starts_with(|c: char| c.is_ascii_digit())
     {
         return Some("npm 运行日志");
     }
-    if path.parent()? == local.join("D3DSCache") && file.ends_with(".cache") {
+    if path.starts_with(local.join("pip/Cache/wheels")) && ext == "whl" {
+        return Some("Python 下载缓存");
+    }
+    if path.starts_with(local.join("uv/cache")) && matches!(ext, "whl" | "gz" | "zip") {
+        return Some("Python 下载缓存");
+    }
+    if path.starts_with(local.join("Yarn/Cache")) && matches!(ext, "tgz" | "zip" | "metadata") {
+        return Some("Yarn 下载缓存");
+    }
+    if path.starts_with(local.join("electron/Cache")) && matches!(ext, "zip" | "sha256") {
+        return Some("Electron 下载缓存");
+    }
+    if path.starts_with(local.join("D3DSCache")) && matches!(ext, "cache" | "val" | "bin") {
         return Some("DirectX 着色器缓存");
     }
-    if path.parent()? == local.join("CrashDumps") && file.ends_with(".dmp") {
+    if (path.starts_with(local.join("NVIDIA/DXCache"))
+        || path.starts_with(local.join("NVIDIA/GLCache"))
+        || path.starts_with(local.join("AMD/DxCache")))
+        && matches!(ext, "bin" | "toc" | "cache" | "nvph" | "nvch")
+    {
+        return Some("GPU 着色器缓存");
+    }
+    if dir == local.join("CrashDumps") && ext == "dmp" {
         return Some("应用崩溃转储");
     }
     let mut parts = path.strip_prefix(local).ok()?.iter().map(|p| p.to_str());
@@ -232,7 +278,20 @@ fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
         ("Microsoft", "Edge", "User Data") => "Edge 网页缓存",
         _ => return None,
     };
-    let profile = parts.next()??;
+    let next = parts.next()??;
+    if matches!(
+        next,
+        "GrShaderCache" | "ShaderCache" | "GraphiteDawnCache"
+    ) {
+        let leaf = match (parts.next()?, parts.next()) {
+            (Some("GPUCache"), Some(Some(f))) => f,
+            (Some(f), None) => f,
+            _ => return None,
+        };
+        return (leaf == file && parts.next().is_none() && chromium_cache_file(file))
+            .then_some(kind);
+    }
+    let profile = next;
     if profile != "Default"
         && !profile
             .strip_prefix("Profile ")
@@ -240,17 +299,12 @@ fn local_cache(path: &Path, local: &Path) -> Option<&'static str> {
     {
         return None;
     }
-    match (parts.next()??, parts.next()??) {
-        ("Cache", "Cache_Data") | ("Code Cache", "js" | "wasm") => (),
+    let cache_leaf = match (parts.next()??, parts.next()??) {
+        ("Cache", "Cache_Data") | ("Code Cache", "js" | "wasm") => parts.next()??,
+        ("GPUCache" | "DawnGraphiteCache" | "DawnWebGPUCache", f) => f,
         _ => return None,
-    }
-    let (key, stream) = file.split_once('_')?;
-    (parts.next()?? == file
-        && parts.next().is_none()
-        && key.len() == 16
-        && key.bytes().all(|b| b.is_ascii_hexdigit())
-        && matches!(stream, "0" | "1" | "s"))
-    .then_some(kind)
+    };
+    (cache_leaf == file && parts.next().is_none() && chromium_cache_file(file)).then_some(kind)
 }
 
 fn eligible(
@@ -282,13 +336,25 @@ fn eligible(
             None
         };
     }
+    if let Some(kind) = local.and_then(|l| local_cache(path, l)) {
+        let min_age = match kind {
+            "Chrome 网页缓存" | "Edge 网页缓存" | "编辑器缓存" | "GPU 着色器缓存" => 1,
+            "应用崩溃转储" | "npm 下载缓存" | "npm 运行日志" => 30,
+            _ => 7,
+        };
+        return (age >= min_age).then_some(kind);
+    }
     if age < 7 {
         return None;
     }
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
-        && path.starts_with(temp)
+    if path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("tmp")
+            || ext.eq_ignore_ascii_case("bak")
+            || ext.eq_ignore_ascii_case("old")
+            || ext.eq_ignore_ascii_case("chk")
+            || ext.eq_ignore_ascii_case("cab")
+            || ext.eq_ignore_ascii_case("msp")
+    }) && path.starts_with(temp)
         && !rules::protected(path)
         && !path
             .strip_prefix(temp)
@@ -301,11 +367,7 @@ fn eligible(
     if let Some(kind) = generated::classify(path, temp, local) {
         return Some(kind);
     }
-    let kind = local_cache(path, local?)?;
-    if matches!(kind, "应用崩溃转储" | "npm 下载缓存" | "npm 运行日志") && age < 30 {
-        return None;
-    }
-    Some(kind)
+    None
 }
 
 const MAX_ITEMS: usize = 50_000;
@@ -352,6 +414,9 @@ pub fn scan(
     let mut tree = Tree::new();
     let mut snap = Snapshot::default();
     let mut candidates = Candidates::default();
+    #[cfg(windows)]
+    let local = windows::resolved_local_app_data();
+    #[cfg(not(windows))]
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let mut stack = vec![(root.to_owned(), 0, None::<String>, None::<String>)];
     let mut count = 0;
@@ -635,8 +700,57 @@ mod tests {
             classify("D3DSCache/demo.cache", 7),
             Some("DirectX 着色器缓存")
         );
+        assert_eq!(
+            classify("D3DSCache/a1b2c3d4/shader.val", 7),
+            Some("DirectX 着色器缓存")
+        );
         assert_eq!(classify("D3DSCache/demo.cache", 6), None);
         assert_eq!(classify("Other/D3DSCache/demo.cache", 7), None);
+        assert_eq!(
+            classify("Google/Chrome/User Data/Default/Cache/Cache_Data/f_0001ab", 1),
+            Some("Chrome 网页缓存")
+        );
+        assert_eq!(
+            classify("NVIDIA/DXCache/abc.bin", 1),
+            Some("GPU 着色器缓存")
+        );
+        assert_eq!(
+            classify("pip/Cache/wheels/ab/cd/demo-1.0.whl", 7),
+            Some("Python 下载缓存")
+        );
+    }
+
+    #[test]
+    fn windows_blockfile_and_dev_caches_match() {
+        let local = Path::new("user/AppData/Local");
+        assert_eq!(
+            local_cache(
+                &Path::new("user/AppData/Roaming/Antigravity/Cache/Cache_Data/f_0000ff"),
+                local
+            ),
+            Some("编辑器缓存")
+        );
+        assert_eq!(
+            local_cache(
+                &Path::new("user/AppData/Roaming/Code/CachedData/abc123/v8.code"),
+                local
+            ),
+            Some("编辑器缓存")
+        );
+        assert_eq!(
+            local_cache(
+                &Path::new("user/.cargo/registry/cache/index.crates.io-123/serde-1.0.crate"),
+                local
+            ),
+            Some("Cargo 包缓存")
+        );
+        assert_eq!(
+            local_cache(
+                &local.join("Microsoft/Edge/User Data/GrShaderCache/GPUCache/f_000012"),
+                local
+            ),
+            Some("Edge 网页缓存")
+        );
     }
 
     #[test]

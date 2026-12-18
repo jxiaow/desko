@@ -659,7 +659,7 @@ mod native {
                 let rules = cleanup_rules(None)?;
                 let (mut snap, items, tree) = disk_core::scan(
                     std::path::Path::new(&drive),
-                    &std::env::temp_dir(),
+                    &windows::resolved_temp_dir(),
                     &rules,
                     |n| {
                         COUNT.store(n, Ordering::Relaxed);

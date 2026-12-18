@@ -20,8 +20,23 @@ export function groupsFor(items: Candidate[]) {
   return [...groups.values()].sort((a,b) => b.bytes - a.bytes)
 }
 
-export const quickKinds = ['Rust 增量缓存','临时文件','Chrome 网页缓存','Edge 网页缓存']
-export const builtin = (kind: string) => Object.prototype.hasOwnProperty.call(extra,kind) || quickKinds.includes(kind) || ['测试报告','Rust 依赖中间文件','Rust 近期构建文件','应用崩溃转储','npm 下载缓存','npm 运行日志','DirectX 着色器缓存'].includes(kind)
+export const quickKinds = [
+  'Rust 增量缓存',
+  '临时文件',
+  '临时诊断文件',
+  'Chrome 网页缓存',
+  'Edge 网页缓存',
+  '编辑器缓存',
+  'DirectX 着色器缓存',
+  'GPU 着色器缓存',
+  'Python 下载缓存',
+  'npm 下载缓存',
+  'npm 运行日志',
+  'Yarn 下载缓存',
+  'Electron 下载缓存',
+  'Cargo 包缓存',
+]
+export const builtin = (kind: string) => Object.prototype.hasOwnProperty.call(extra,kind) || quickKinds.includes(kind) || ['测试报告','Rust 依赖中间文件','Rust 近期构建文件','应用崩溃转储'].includes(kind)
 
 // Only include files below this exact directory, even when paths contain the label delimiter.
 export function cacheFolder(label: string) {
@@ -47,14 +62,18 @@ const extra:Record<string,string> = {
   '本地构建记录':'至少 7 天前的对象、构建日志与缓存。请先结束构建并确认可以重建。',
   '临时诊断文件':'临时目录中至少 7 天前的日志、转储和跟踪文件。排障时请保留。',
   '编辑器日志':'至少 7 天前的编辑器日志。排查扩展问题时请保留。',
-  '编辑器缓存':'至少 7 天前的编辑器缓存。请先退出编辑器。',
+  '编辑器缓存':'超过 1 天的编辑器网页、GPU 及 V8 字节码缓存。请先退出编辑器。',
   '开发工具日志':'至少 7 天前的 JetBrains 或 Gradle 日志。排查构建问题时请保留。',
-  'Python 下载缓存':'至少 7 天前的 pip 下载内容。下次安装可能需要联网。',
-  'Maven 下载记录':'至少 7 天前的依赖下载检查记录。下次构建可能重新检查仓库。'
+  'Python 下载缓存':'至少 7 天前的 pip / uv 下载和 wheel 缓存。下次安装可能需要联网。',
+  'Maven 下载记录':'至少 7 天前的依赖下载检查记录。下次构建可能重新检查仓库。',
+  'GPU 着色器缓存':'超过 1 天的 NVIDIA / AMD 着色器缓存。再次运行图形应用或游戏时会重新编译。',
+  'Cargo 包缓存':'至少 7 天前的 Cargo .crate 压缩包缓存。下次构建新依赖时可重新下载。',
+  'Yarn 下载缓存':'至少 7 天前的 Yarn 离线包缓存。下次安装可能需要联网。',
+  'Electron 下载缓存':'至少 7 天前的 Electron 二进制下载缓存。下次构建时可重新下载。',
 }
 const impact: Record<string, string> = {
   ...extra,
-  '临时文件': '至少 7 天未修改的 .tmp 文件，请先保存工作并关闭相关软件。',
+  '临时文件': '至少 7 天未修改的临时与备份文件（.tmp/.bak/.old/.cab 等），请先保存工作并关闭相关软件。',
   'Rust 增量缓存': '旧索引可重新生成，下次编译会变慢。',
   'Rust 依赖中间文件': '只列出至少 24 小时未修改、带构建哈希的 .rlib、.rmeta、.d 和 .pdb。请停止构建并确认可重新编译，删除后构建会变慢。',
   'Rust 近期构建文件': '24 小时内生成的依赖中间文件。请先停止构建，确认不再需要调试符号且可以重新编译。',
@@ -62,8 +81,8 @@ const impact: Record<string, string> = {
   'npm 下载缓存': '至少 30 天未修改的下载内容。下次安装可能需要联网，离线构建请保留。',
   'DirectX 着色器缓存': '至少 7 天未修改。再次运行游戏时可能需要重新编译着色器，短暂出现卡顿。',
   '应用崩溃转储': '至少 30 天未修改的本地崩溃记录。排查故障可能需要，请逐项确认。',
-  'Chrome 网页缓存': '至少 7 天未修改的网页与脚本缓存。请先退出 Chrome，下次访问可能需要重新下载。',
-  'Edge 网页缓存': '至少 7 天未修改的网页与脚本缓存。请先退出 Edge，下次访问可能需要重新下载。',
+  'Chrome 网页缓存': '超过 1 天未修改的网页、脚本与着色器缓存。请先退出 Chrome，下次访问可能需要重新下载。',
+  'Edge 网页缓存': '超过 1 天未修改的网页、脚本与着色器缓存。请先退出 Edge，下次访问可能需要重新下载。',
   'Rust 构建产物': '包含依赖库和构建输出。删除后可能需要重新编译。',
   'Codex 工作树':'可能含未提交的修改，请从 Codex 核对任务并归档。已排除自动清理和手动回收。',
   'pnpm 存储':'多个项目可能共用这些依赖。请通过 pnpm 管理，避免直接删除。',

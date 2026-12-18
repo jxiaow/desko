@@ -35,7 +35,6 @@ const drive = ref('')
 const history = shallowRef<Snapshot[]>([])
 const preview = shallowRef<Preview>()
 const selected = ref<number[]>([])
-const confirming = ref(false)
 const busy = ref('')
 const progress = ref(0)
 const cancelling = ref(false)
@@ -194,12 +193,6 @@ const quick = computed(() => deficit.value <= totalSelected.value ? [] :
 const selectedGroups = computed(() => groupsFor(selected.value.map(i => items.value[i])))
 watch(selected, list => { if (!list.length) onlySelected.value = false }, { deep:true })
 const selectedRisk = computed(() => selectionImpact(selected.value.map(i => items.value[i])))
-const dialog = computed(() => ({
-  show: confirming.value && active.value, title: '永久删除所选文件？', actionLabel: '永久删除',
-  message: '已选 ' + selectedGroups.value.length + ' 个类别，共 ' + selected.value.length + ' 个文件，合计 ' + size(totalSelected.value) + (hiddenSelected.value ? '，含当前筛选未显示的 ' + hiddenSelected.value + ' 项' : '') + '。不会进入回收站。\n\n' +
-    selectedGroups.value.map(row=>row.kind+' · '+row.count+' 项 · '+size(row.bytes)).join('\n')+
-    (scope.value ? '\n当前范围 '+scope.value : '') + '\n\n' + selectedRisk.value
-}))
 
 let timer: ReturnType<typeof setInterval> | undefined
 async function task(label: string, fn: () => Promise<void>) {
@@ -237,7 +230,6 @@ function reset(keepDirectory = false) {
   search.value = ''
   onlySelected.value = false
   compactName.value = ''
-  confirming.value = false
 }
 function selectDrive(value: string | number) {
   if (busy.value || drive.value === String(value)) return
@@ -392,7 +384,6 @@ function recycle() {
       // File indices and confirmation tickets belong to the previous token.
       selected.value = []
       queue.value = []
-      confirming.value = false
       const {error, changed, ...index} = result
       preview.value = {...previous, ...index}
       message.value = error
@@ -429,7 +420,6 @@ watch(active, visible => {
   if (visible) return
   if (compactStatus.value?.done || cleanupStatus.value?.result) dismissResult()
   if (!busy.value) message.value=''
-  confirming.value=false
   pending.value=undefined
   linuxConfirm.value=false
   compactName.value=''
@@ -437,11 +427,11 @@ watch(active, visible => {
 watch(historyOpen, () => { if (!busy.value) message.value='' })
 function retryFailed(){
   selected.value = visibleItems.value.map(item=>item.index)
-  confirming.value = !!selected.value.length
+  if (selected.value.length) void clean()
 }
 function clean() {
   const previous = preview.value
-  if (!previous || !selected.value.length || !confirming.value || busy.value) return
+  if (!previous || !selected.value.length || busy.value) return
   const args = { token: previous.token, indices: [...selected.value] }
   reset(true)
   cleanupStatus.value = {total:args.indices.length, processed:0, bytes:0, kind:''}
@@ -641,7 +631,7 @@ function cleanLinux(){
         <div v-else class="forecast">{{ preview?.directoryOnly ? '目录已更新，可继续查看文件占用' : preview ? '本次扫描未发现可清理项目' : '扫描统计磁盘占用，查找可清理项目' }}</div>
         <small class="goal" v-if="reviewing && deficit">{{ deficit > totalSelected ? '距提醒线还差 ' + size(deficit-totalSelected) : '预计可达到提醒线' }}</small>
         <div class="clean-action">
-          <button v-if="reviewing" class="btn-primary" :disabled="!selected.length || !!busy" @click="confirming = true">立即清理</button>
+          <button v-if="reviewing" class="btn-primary" :disabled="!selected.length || !!busy" @click="clean">立即清理</button>
           <button v-else-if="preview" class="btn-primary" @click="inspect()">查看目录</button>
           <button v-else class="btn-primary" :disabled="!!busy" @click="scan">{{ latest ? '重新扫描' : '开始扫描' }}</button>
         </div>
@@ -675,7 +665,7 @@ function cleanLinux(){
         </div>
         <p class="hint" v-if="scope || group || search || onlySelected">仅对筛选结果批量勾选。其他已选项仍会保留。</p>
         <p v-if="items.length >= 50000" class="warning">仅列出体积最大的 50,000 项，清理后可重新扫描。</p>
-        <div v-if="hiddenSelected" class="outside">有 {{ hiddenSelected }} 个已选文件不在当前筛选范围，确认时会一起删除。
+        <div v-if="hiddenSelected" class="outside">有 {{ hiddenSelected }} 个已选文件不在当前筛选范围，清理时会一起删除。
           <button class="btn-secondary" @click="review(); onlySelected = true">查看全部已选</button>
         </div>
         <div v-for="part in sections" :key="part.title" class="cleanup-group">
@@ -686,7 +676,7 @@ function cleanLinux(){
           <CleanupTree :key="scope + group + !!search" v-model:selected="selected" :rows="part.rows" :searching="!!search.trim()"/>
         </div>
         <p v-if="!filtered.length">没有匹配的文件 <button class="btn-secondary" @click="review()">重置筛选</button></p>
-        <small class="risk">{{ selectedRisk }} 确认后永久删除，不进入回收站。</small>
+        <small class="risk">{{ selectedRisk }} 清理后永久删除，不进入回收站。</small>
       </template>
     </section>
     <div v-if="!historyOpen && capacity" class="capacity" :class="{ 'is-low': lowSpace }">
@@ -803,7 +793,6 @@ function cleanLinux(){
     <Teleport to="body"><ConfirmDialog :dialog="recycleDialog" @cancel="pending=undefined" @confirm="recycle"/></Teleport>
     <Teleport to="body"><ConfirmDialog :dialog="linuxDialog" @cancel="linuxConfirm=false" @confirm="cleanLinux"/></Teleport>
     <Teleport to="body"><ConfirmDialog :dialog="compactDialog" @cancel="compactName = ''" @confirm="compact"/></Teleport>
-    <Teleport to="body"><ConfirmDialog :dialog="dialog" @cancel="confirming = false" @confirm="clean"/></Teleport>
   </div>
 </template>
 

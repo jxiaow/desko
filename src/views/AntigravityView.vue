@@ -34,6 +34,7 @@ type QuotaRefreshSource = 'all' | 'selected' | 'account'
 const accounts = ref<AgyAccount[]>([])
 const cleanupPending = ref(false)
 const cleanupScanFailed = ref(false)
+const retryingCleanup = ref(false)
 const distros = ref<string[]>([])
 const localTarget = ref('')
 const statuses = ref<Record<string, AgyStatus>>({})
@@ -246,6 +247,13 @@ async function load() {
     for (const distro of running) await readStatus(distro)
   })
   loaded.value = true
+}
+
+async function retryCleanup() {
+  if (checking.value) return
+  retryingCleanup.value = true
+  try { await load() }
+  finally { retryingCleanup.value = false }
 }
 
 async function loadHistory() {
@@ -592,9 +600,12 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
       </div>
     </div>
     <template v-else>
-      <p v-if="checking && !modal && !quotaRefresh" class="switch-line" role="status"><AppIcon name="refresh" :size="12" />{{ checking }}</p>
+      <p v-if="checking && !modal && !quotaRefresh && !retryingCleanup" class="switch-line" role="status"><AppIcon name="refresh" :size="12" />{{ checking }}</p>
       <p v-if="cleanupPending" class="agy-error" role="status">AGY 临时凭据清理尚未完成。切换账号时会自动重试。
-        <button type="button" class="btn-secondary" :disabled="!!checking" @click="load">重试清理</button>
+        <button type="button" class="btn-secondary agy-retry-btn" :disabled="!!checking" :aria-busy="retryingCleanup" @click="retryCleanup">
+          <span v-if="retryingCleanup" class="quota-refresh-icon"><AppIcon name="refresh" :size="12" /></span>
+          <span>{{ retryingCleanup ? '正在清理…' : '重试清理' }}</span>
+        </button>
       </p>
       <p v-if="cleanupScanFailed" class="agy-error" role="status">启动时无法检查部分 AGY 临时目录，请检查目录访问权限。</p>
       <p v-if="error && !modal && (saved.length || trash)" class="agy-error" role="alert">{{ error }}</p>
@@ -860,7 +871,8 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
 <style scoped src="../components/shared/account-credentials-input.css"></style>
 
 <style scoped>
-.agy-error { margin: 8px 0; color: var(--danger); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.agy-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--danger); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.agy-error .btn-secondary { display: inline-flex; align-items: center; gap: 5px; height: 24px; min-height: 24px; padding: 0 9px; font-size: var(--text-xs); }
 .agy-search-mode { padding-inline: 7px; white-space: nowrap; cursor: pointer; }
 .agy-runtime-error { margin: 0; color: var(--text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .agy-detail-toggle { display: inline-flex; gap: 4px; align-items: center; }

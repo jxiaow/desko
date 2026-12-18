@@ -1073,16 +1073,6 @@ watchEffect(() => {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: var(--accent);
 }
-/* 切号进度：只在切的那几秒出现，一行字，不遮罩整页 */
-.switch-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0 0;
-  font-size: var(--text-xs);
-  color: var(--accent);
-}
-
 /* 作业进行中那一条：读的是计数不是动作，所以吃 accent 而不是 danger（删除已经发生了） */
 .dock-btn.job { color: var(--accent) }
 
