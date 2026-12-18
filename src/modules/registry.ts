@@ -26,6 +26,14 @@ export type ModuleId =
   | 'antigravity'
   | 'disk'
 
+export type ModuleGroupId = 'workspace' | 'ai' | 'system'
+
+export const MODULE_GROUPS: ReadonlyArray<{ id: ModuleGroupId; label: string }> = [
+  { id: 'workspace', label: '日常工作台' },
+  { id: 'ai', label: 'AI 助手' },
+  { id: 'system', label: '连接与系统' },
+]
+
 /** 设置弹窗左导航的页签 id：固定页签 + 带配置页签的模块 id */
 export const FIXED_TAB_LABELS = {
   appearance: '外观',
@@ -41,6 +49,8 @@ export type SettingsTabId = keyof typeof FIXED_TAB_LABELS | ModuleId
 
 export interface ModuleDef {
   id: ModuleId
+  /** 侧栏与模块设置共用的语义分组 */
+  group: ModuleGroupId
   /** SQLite meta 里的开关键，必须同时存在于 Rust 与 e2e mock 的 ALLOWED_KEYS */
   settingKey: string
   /** 侧栏文字、标题栏面包屑与设置页行名 */
@@ -80,6 +90,7 @@ export interface ModuleDef {
 export const MODULES: ModuleDef[] = [
   {
     id: 'notes',
+    group: 'workspace',
     settingKey: 'notes_enabled',
     title: '笔记',
     desc: '记录文本与图片，支持加密',
@@ -99,6 +110,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'entries',
+    group: 'workspace',
     settingKey: 'entries_enabled',
     title: '网址收藏',
     desc: '收藏网址与账号密码，按标签分组',
@@ -111,6 +123,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'files',
+    group: 'workspace',
     settingKey: 'files_enabled',
     title: '文件快捷',
     desc: '快速打开本机文件、目录或终端',
@@ -127,6 +140,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'mfa',
+    group: 'workspace',
     settingKey: 'mfa_enabled',
     title: '验证码',
     desc: '管理 TOTP 动态码',
@@ -136,6 +150,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'fileshare',
+    group: 'system',
     onLock: () => { if (isWebRuntime()) clearFileshareSession() },
     settingKey: 'fileshare_enabled',
     title: '局域网传输',
@@ -156,6 +171,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'tunnel',
+    group: 'system',
     onLock: () => { if (isWebRuntime()) clearTunnelSession() },
     settingKey: 'tunnel_enabled',
     title: '内网穿透',
@@ -167,6 +183,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'bypass',
+    group: 'system',
     settingKey: 'bypass_enabled',
     title: '网络选路',
     desc: '探测域名与网段，选择访问所用的网卡',
@@ -176,6 +193,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'codex',
+    group: 'ai',
     onLock: clearCodexSession,
     settingKey: 'codex_enabled',
     title: 'Codex',
@@ -192,6 +210,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: 'antigravity',
+    group: 'ai',
     settingKey: 'antigravity_enabled',
     title: 'Antigravity',
     desc: '管理 Windows 和 WSL 的 AGY 账号与额度',
@@ -207,6 +226,7 @@ export const MODULES: ModuleDef[] = [
   },
   ...(!isWebRuntime() && /Windows/i.test(globalThis.navigator?.userAgent ?? '') ? [{
     id: 'disk',
+    group: 'system',
     settingKey: 'disk_enabled',
     boot: async () => { void refreshDiskMonitor() },
     onLock: stopDiskMonitor,

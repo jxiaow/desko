@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { authApi as api } from '../services/api/auth'
 import type { AppState } from '../types'
 import { isWebRuntime } from '../services/runtime'
+import { prepareWebModules } from '../modules/runtime'
 
 export const useAuthStore = defineStore('auth', () => {
   const appState = ref<AppState>('locked')
@@ -39,7 +40,6 @@ export const useAuthStore = defineStore('auth', () => {
     await api.unlock(password)
     if (isWebRuntime()) {
       try {
-        const { prepareWebModules } = await import('../modules/runtime')
         await prepareWebModules()
       } catch (error) {
         try { await api.lock() } catch { /* Keep the login page visible if initialization fails. */ }

@@ -3,9 +3,14 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useDialogFocus } from '../../composables/useDialogFocus'
-import { enabledModules } from '../../modules/state'
+import { enabledModules, moduleFlags } from '../../modules/state'
 import { FIXED_TAB_LABELS, type ModuleId, type SettingsTabId } from '../../modules/registry'
 import { isWebRuntime } from '../../services/runtime'
+import { appearance, chooseTheme, polarityOf } from '../../services/theme'
+import { chooseDensity, density } from '../../services/density'
+import { setSidebarCollapsed, sidebarCollapsed } from '../../services/sidebar'
+import { aiOverviewVisible, refreshAiOverview } from '../../services/aiOverview'
+import { hudEnabled, saveHudEnabled } from '../../services/codexHud'
 import { useToastStore } from '../../stores/toast'
 import { useNotesStore } from '../../stores/notes'
 import { useEntriesStore } from '../../stores/entries'
@@ -19,7 +24,8 @@ import type { IconName } from '../../utils/icons'
 import AppIcon from '../shared/AppIcon.vue'
 
 const props = defineProps<{ filter?: ListFilter; current: boolean }>()
-const emit = defineEmits<{ close: []; settings: [tab: SettingsTabId]; reminders: []; record: [module: RecordModule, id: string, session?: boolean] }>()
+const emit = defineEmits<{ close: []; lock: []; settings: [tab: SettingsTabId]; reminders: []; record: [module: RecordModule, id: string, session?: boolean] }>()
+type CommandId = 'lock' | 'toggle-theme' | 'toggle-density' | 'toggle-sidebar' | 'refresh-ai' | 'toggle-hud'
 const route = useRoute()
 const router = useRouter()
 const toast = useToastStore()
@@ -62,7 +68,12 @@ type Destination = {
   title: string
   icon: IconName
   keywords?: string
-} & ({ kind: '模块'; id: ModuleId } | { kind: '设置'; id: SettingsTabId } | { kind: '笔记'; id: 'reminders' })
+} & (
+  | { kind: '模块'; id: ModuleId }
+  | { kind: '设置'; id: SettingsTabId }
+  | { kind: '笔记'; id: 'reminders' }
+  | { kind: '命令'; id: CommandId }
+)
 
 const destinations = computed(() => {
   const items: Destination[] = []
@@ -73,6 +84,55 @@ const destinations = computed(() => {
   if (!web && enabledModules.value.some(m => m.id === 'notes')) {
     items.push({ kind: '笔记', id: 'reminders', title: '待办提醒', icon: 'bell', keywords: '小记 任务' })
   }
+  const isDark = polarityOf(appearance.theme) === 'dark'
+  items.push({
+    kind: '命令',
+    id: 'toggle-theme',
+    title: isDark ? '切换为浅色主题' : '切换为深色主题',
+    icon: 'palette',
+    keywords: 'theme dark light 夜间 日间 暗黑 明亮 外观',
+  })
+  items.push({
+    kind: '命令',
+    id: 'toggle-density',
+    title: density.value === 'compact' ? '切换为舒适密度' : '切换为紧凑密度',
+    icon: 'adjustments',
+    keywords: 'density compact comfortable 紧凑 舒适 间距 布局',
+  })
+  if (!web && enabledModules.value.length) {
+    items.push({
+      kind: '命令',
+      id: 'toggle-sidebar',
+      title: sidebarCollapsed.value ? '展开侧边栏' : '收起侧边栏',
+      icon: sidebarCollapsed.value ? 'sidebarClosed' : 'sidebarOpen',
+      keywords: 'sidebar 侧栏 导航 折叠',
+    })
+  }
+  if (!web && aiOverviewVisible.value) {
+    items.push({
+      kind: '命令',
+      id: 'refresh-ai',
+      title: '刷新 AI 用量与配额',
+      icon: 'sync',
+      keywords: 'ai codex agy antigravity quota token 配额 刷新',
+    })
+  }
+  if (!web && moduleFlags.codex) {
+    items.push({
+      kind: '命令',
+      id: 'toggle-hud',
+      title: hudEnabled.value ? '隐藏 Codex 桌面挂件' : '显示 Codex 桌面挂件',
+      icon: 'panel',
+      keywords: 'hud widget 挂件 浮窗 桌面',
+    })
+  }
+  items.push({
+    kind: '命令',
+    id: 'lock',
+    title: web ? '退出浏览器访问' : '锁定 Desko',
+    icon: 'lock',
+    keywords: 'lock 锁屏 锁定 退出',
+  })
   for (const id of Object.keys(FIXED_TAB_LABELS) as (keyof typeof FIXED_TAB_LABELS)[]) {
     if (web && id !== 'appearance' && id !== 'modules') continue
     items.push({ kind: '设置', id, title: FIXED_TAB_LABELS[id], icon: 'gear' })
@@ -119,9 +179,43 @@ watch([active, results], () => {
   panel.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
 }, { flush: 'post' })
 
+function runCommand(id: CommandId) {
+  if (id === 'lock') {
+    emit('lock')
+    return
+  }
+  if (id === 'toggle-theme') {
+    const nextDark = polarityOf(appearance.theme) !== 'dark'
+    chooseTheme(nextDark ? 'ink' : 'paper')
+    toast.showToast(nextDark ? '已切换为深色主题' : '已切换为浅色主题', 'success')
+    return
+  }
+  if (id === 'toggle-density') {
+    const next = density.value === 'compact' ? 'comfortable' : 'compact'
+    chooseDensity(next)
+    toast.showToast(next === 'compact' ? '已切换为紧凑密度' : '已切换为舒适密度', 'success')
+    return
+  }
+  if (id === 'toggle-sidebar') {
+    void setSidebarCollapsed(!sidebarCollapsed.value)
+    return
+  }
+  if (id === 'refresh-ai') {
+    void refreshAiOverview(true)
+    toast.showToast('正在刷新 AI 用量与配额', 'info')
+    return
+  }
+  if (id === 'toggle-hud') {
+    const next = !hudEnabled.value
+    void saveHudEnabled(next)
+    toast.showToast(next ? '已开启桌面挂件' : '已隐藏桌面挂件', 'success')
+  }
+}
+
 function open(item: Result) {
   emit('close')
   if ('module' in item) emit('record', item.module, item.id, item.session)
+  else if (item.kind === '命令') runCommand(item.id)
   else if (item.kind === '设置') emit('settings', item.id)
   else if (item.kind === '笔记') emit('reminders')
   else void router.push({ name: item.id }).catch(() => toast.showToast('无法打开模块，请稍后重试', 'error'))

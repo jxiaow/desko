@@ -26,6 +26,7 @@ import {
   suspendCodexHudData,
   setCodexHudOpenHandler,
 } from './services/codexHud'
+import { resetAiOverview } from './services/aiOverview'
 import { agyAccountsViewRequest } from './services/api/antigravity'
 import { REMINDERS_OPEN, showRemindersRequest } from './services/noteReminders'
 import type { HudSource } from './utils/codexHud'
@@ -125,6 +126,7 @@ let lockAllowsResume = false
 const finishLock = async (allowResume: boolean, generation: number) => {
   // 主窗口清除账号与会话，挂件切换到专用的实时聚合读取。
   suspendCodexHudData()
+  resetAiOverview()
   showNavigator.value = false
   showWebModules.value = false
   showSettings.value = false
@@ -316,7 +318,7 @@ function onGlobalKey(e: KeyboardEvent) {
 
     <template v-else>
       <TitleBar @navigate="openSearch()" :sidebar-hidden="sidebarHidden" :modules-open="showWebModules" @lock="doLock" @show-modules="showWebModules = true" />
-      <QuickNavigator v-if="showNavigator" :filter="listFilter" :current="searchCurrent" @record="openRecord" @close="showNavigator = false" @settings="openSettings" @reminders="openRemindersFromHud" />
+      <QuickNavigator v-if="showNavigator" :filter="listFilter" :current="searchCurrent" @record="openRecord" @close="showNavigator = false" @lock="doLock" @settings="openSettings" @reminders="openRemindersFromHud" />
       <div class="app-layout win-body">
         <Sidebar v-if="!sidebarHidden" :settings-active="showSettings" :compact="sidebarIsCompact" @open-settings="openSettings('appearance')" @lock="doLock" />
         <CodexWorkspace :directory-visible="directoryVisible" :directory-compact="directoryCompact" :directory-pinned="directoryPinned" @close-directory="closeDirectory" @toggle-directory="toggleDirectory" @toggle-directory-pin="toggleDirectoryPin"><ModuleRouterView /></CodexWorkspace>

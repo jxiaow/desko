@@ -219,6 +219,14 @@ const navLabel = (m: ModuleDef) => (m.live?.() ? `${m.title} · 服务运行中`
   align-items: center;
   gap: 6px;
 }
+.app-root.sidebar-collapsed .sidebar-group + .sidebar-group::before {
+  content: '';
+  display: block;
+  width: 20px;
+  height: 1px;
+  margin-bottom: 4px;
+  background: var(--border-subtle);
+}
 .app-root.sidebar-collapsed .nav-item,
 .app-root.sidebar-collapsed .foot-item {
   justify-content: center;

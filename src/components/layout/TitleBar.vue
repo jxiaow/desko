@@ -7,6 +7,8 @@ import { sidebarCollapsed, setSidebarCollapsed } from '../../services/sidebar'
 import BrandLogo from '../shared/BrandLogo.vue'
 import AppIcon from '../shared/AppIcon.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
+import SystemStatusBadge from './SystemStatusBadge.vue'
+import AiOverviewBadge from './AiOverviewBadge.vue'
 import BackupBadge from './BackupBadge.vue'
 import { webAccessApi, type WebAccessStatus } from '../../services/api/webAccess'
 
@@ -201,6 +203,8 @@ onUnmounted(() => {
       <button v-if="!isLocked && !webRuntime && webStatus?.running" class="web-running" type="button" :title="webStatusTitle" :aria-label="webStatusTitle" @click="openWebSettings">
         <span class="web-running-dot" aria-hidden="true"></span>Web :{{ webStatus.port }}
       </button>
+      <SystemStatusBadge v-if="!isLocked && !webRuntime" v-show="!sidebarHidden" />
+      <AiOverviewBadge v-if="!isLocked && !webRuntime" v-show="!sidebarHidden" />
       <BackupBadge v-if="!isLocked && !webRuntime" v-show="!sidebarHidden" />
       <!-- 首页没有侧栏，锁定入口留在标题栏。 -->
       <button v-if="!isLocked && (webRuntime || sidebarHidden)" class="titlebar-btn titlebar-lock" type="button" @click="emit('lock')" :title="webRuntime ? '退出浏览器访问' : '锁定'" :aria-label="webRuntime ? '退出浏览器访问' : '锁定'">

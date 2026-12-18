@@ -10,7 +10,7 @@ import ProfilesPane from './ProfilesPane.vue'
 import { ref, computed, onMounted, shallowReactive, watch } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import { settingsApi } from '../../services/api/settings'
-import { moduleFlags, loadModuleFlags } from '../../modules/state'
+import { allModuleGroups, moduleFlags, loadModuleFlags } from '../../modules/state'
 import { FIXED_TAB_LABELS, MODULES, moduleById, type ModuleId, type SettingsTabId } from '../../modules/registry'
 import { toggleModule } from '../../modules/runtime'
 import { errText } from '../../services/api/backup'
@@ -242,16 +242,19 @@ onMounted(() => {
           <!-- 模块 -->
           <section v-show="tab === 'modules'" class="modal-body settings-pane">
             <p class="pane-hint">关闭模块会隐藏入口，保留数据和口令。</p>
-            <div class="group-content">
-              <div v-for="m in MODULES" :key="m.id" class="setting-item">
-                <div class="setting-info">
-                  <span class="setting-name">{{ m.title }}</span>
-                  <span class="setting-desc">{{ m.desc }}</span>
+            <div v-for="group in allModuleGroups" :key="group.id" class="setting-group">
+              <div class="group-title">{{ group.label }}</div>
+              <div class="group-content">
+                <div v-for="m in group.modules" :key="m.id" class="setting-item">
+                  <div class="setting-info">
+                    <span class="setting-name">{{ m.title }}</span>
+                    <span class="setting-desc">{{ m.desc }}</span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" role="switch" :aria-label="m.title" :checked="moduleFlags[m.id]" @change="onToggleModule(m.id, $event)" />
+                    <span class="switch-slider"></span>
+                  </label>
                 </div>
-                <label class="switch">
-                  <input type="checkbox" role="switch" :aria-label="m.title" :checked="moduleFlags[m.id]" @change="onToggleModule(m.id, $event)" />
-                  <span class="switch-slider"></span>
-                </label>
               </div>
             </div>
           </section>

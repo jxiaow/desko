@@ -1,7 +1,7 @@
 import { isWebRuntime } from '../services/runtime'
 import { computed, reactive } from 'vue'
 import { settingsApi } from '../services/api/settings'
-import { MODULES, moduleById, type ModuleId } from './registry'
+import { MODULE_GROUPS, MODULES, moduleById, type ModuleId } from './registry'
 
 export const WEB_MODULE_IDS = ['notes', 'entries', 'files', 'mfa', 'fileshare', 'tunnel', 'codex'] as const
 const WEB_MODULES = new Set<ModuleId>(WEB_MODULE_IDS)
@@ -49,12 +49,23 @@ export function isModuleEnabled(id: ModuleId): boolean {
 
 export const enabledModules = computed(() => MODULES.filter((m) => isModuleEnabled(m.id)))
 
+/** 设置页按语义分组展示当前运行时可用的全部模块。 */
+export const allModuleGroups = computed(() =>
+  MODULE_GROUPS.map((g) => ({
+    id: g.id,
+    label: g.label,
+    modules: MODULES.filter((m) => availableInRuntime(m.id) && m.group === g.id),
+  })).filter((group) => group.modules.length)
+)
+
 /** 桌面与浏览器共用分组，启停模块后同时更新各处导航。 */
-export const moduleGroups = computed(() => [
-  { label: '日常工具', modules: enabledModules.value.filter(m => ['notes', 'entries', 'files', 'mfa'].includes(m.id)) },
-  { label: '开发与连接', modules: enabledModules.value.filter(m => !['notes', 'entries', 'files', 'mfa', 'disk'].includes(m.id)) },
-  { label: '系统工具', modules: enabledModules.value.filter(m => m.id === 'disk') },
-].filter(group => group.modules.length))
+export const moduleGroups = computed(() =>
+  MODULE_GROUPS.map((g) => ({
+    id: g.id,
+    label: g.label,
+    modules: enabledModules.value.filter((m) => m.group === g.id),
+  })).filter((group) => group.modules.length)
+)
 export const webModuleGroups = moduleGroups
 
 /** 落地页：启用模块里排最前的那个；全关时没有页面可去，交给空态壳 */
