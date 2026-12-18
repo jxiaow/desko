@@ -144,8 +144,8 @@ describe('今日金额压缩', () => {
 describe('挂件快照', () => {
   it('双窗口优先显示剩余较少的额度，今日汇总原样带出', () => {
     const state = snapshot(account())
-    expect(state.primary).toEqual({ label: 'w', percentage: 42 })
-    expect(state.secondary).toEqual({ label: '5h', percentage: 68 })
+    expect(state.primary).toEqual({ label: 'w', percentage: 42, resetAt: null })
+    expect(state.secondary).toEqual({ label: '5h', percentage: 68, resetAt: null })
     expect(state.today).toEqual({ tokens: 1_942_000, costUsd: 12.34 })
     expect(state.severe).toBe(false)
     expect(state.placeholder).toBeNull()
@@ -153,7 +153,7 @@ describe('挂件快照', () => {
 
   it('没有次额度时只留主额度', () => {
     const state = snapshot(account({ hourly_window_present: true, weekly_window_present: false }))
-    expect(state.primary).toEqual({ label: '5h', percentage: 68 })
+    expect(state.primary).toEqual({ label: '5h', percentage: 68, resetAt: null })
     expect(state.secondary).toBeNull()
   })
 
@@ -163,7 +163,7 @@ describe('挂件快照', () => {
       hourly_window_present: true,
       weekly_window_present: false,
     }))
-    expect(state.primary).toEqual({ label: 'w', percentage: 68 })
+    expect(state.primary).toEqual({ label: 'w', percentage: 68, resetAt: null })
     expect(state.secondary).toBeNull()
   })
 
@@ -214,8 +214,8 @@ describe('挂件快照', () => {
     expect(snapshot(account({ hourly_percentage: 10 })).severe).toBe(false)
     for (const percentage of [1, 0]) {
       const state = snapshot(account({ hourly_percentage: 100, weekly_percentage: percentage }))
-      expect(state.primary).toEqual({ label: 'w', percentage })
-      expect(state.secondary).toEqual({ label: '5h', percentage: 100 })
+      expect(state.primary).toEqual({ label: 'w', percentage, resetAt: null })
+      expect(state.secondary).toEqual({ label: '5h', percentage: 100, resetAt: null })
       expect(state.severe).toBe(true)
     }
   })

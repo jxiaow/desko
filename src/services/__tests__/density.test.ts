@@ -1,5 +1,27 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { chooseDensity, density, initializeDensity } from '../density'
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>()
+  return {
+    get length() { return map.size },
+    clear: () => map.clear(),
+    getItem: (key: string) => map.get(key) ?? null,
+    key: (index: number) => [...map.keys()][index] ?? null,
+    removeItem: (key: string) => { map.delete(key) },
+    setItem: (key: string, value: string) => { map.set(key, String(value)) },
+  }
+}
+
+beforeEach(() => {
+  if (typeof globalThis.localStorage?.getItem !== 'function') {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    })
+  }
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -26,8 +48,8 @@ it('ignores an unknown density without changing stored data', () => {
 
 it('keeps the interface usable when storage is unavailable', () => {
   const blocked = () => { throw new DOMException('Blocked', 'SecurityError') }
-  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+  vi.spyOn(localStorage, 'getItem').mockImplementation(blocked)
+  vi.spyOn(localStorage, 'setItem').mockImplementation(blocked)
   initializeDensity()
   expect(density.value).toBe('comfortable')
   expect(chooseDensity('compact')).toBe(false)

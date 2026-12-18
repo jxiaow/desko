@@ -18,6 +18,7 @@
     "check:codex-protocol": "node scripts/codex-protocol-check.mjs",
     "check:themes": "node scripts/check-theme-coverage.mjs",
     "check:zindex": "node scripts/check-zindex-stack.mjs",
+    "verify": "vue-tsc --noEmit && vitest run && npm run check:themes && npm run check:zindex && npm run version:check",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui"
   },

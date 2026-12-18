@@ -27,11 +27,11 @@ describe('挂件三皮肤', () => {
   it('锁定时保留实时额度和用量，缺少读数时仍显示锁定状态', () => {
     const expanded = mountExpanded('bunny', { locked: true })
     expect(expanded.get('.sprite').classes()).not.toContain('empty')
-    expect(expanded.get('.hud-card-heading').text()).toContain('应用已锁定')
+    expect(expanded.get('.hud-top-lock').attributes('title')).toContain('应用已锁定')
     expect(expanded.find('.char .sleep').exists()).toBe(true)
-    expect(expanded.get('.hud-quota-track i').attributes('style')).toContain('68%')
-    expect(expanded.get('.hud-row1').text()).toContain('42%')
-    expect(expanded.get('.hud-row2').text()).toContain('194.2万')
+    expect(expanded.get('.hud-source-track i').attributes('style')).toContain('68%')
+    expect(expanded.get('.hud-row-metrics').text()).toContain('42%')
+    expect(expanded.get('.hud-top-v').text()).toContain('194.2万')
     expect(mountSkin('bunny', { locked: true }).get('.hud-compact-reading').text()).toBe('68%')
     expect(mountSkin('bunny', { locked: true, primary: null, today: null }).get('.hud-compact-reading').text()).toBe('已锁定')
   })
@@ -155,38 +155,40 @@ describe('挂件状态', () => {
     expect(wrapper.get('.hud-compact-reading').text()).toBe('68%')
   })
 
-  it('展开后签显示主次额度与用量汇总，不写「今日」', () => {
+  it('展开后显示主次额度与今日用量汇总', () => {
     const wrapper = mountExpanded('bunny')
     expect(wrapper.get('.sprite').classes()).toContain('expanded')
-    expect(wrapper.get('.hud-row1').text()).toBe('5h68%w42%')
-    expect(wrapper.get('.hud-row2').text()).toBe('194.2万tok')
-    expect(wrapper.get('.est').text()).toBe('≈$12.34')
-    expect(wrapper.find('.prompt').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('今日')
-    expect(wrapper.get('.hud-card-heading').text()).toContain('Codex')
+    expect(wrapper.get('.hud-row-metrics').text()).toBe('5h68%w42%')
+    expect(wrapper.get('.hud-top-v').text()).toBe('194.2万 tok')
+    expect(wrapper.get('.hud-top-cost').text()).toBe('≈$12.34')
+    expect(wrapper.find('.hud-row-state').exists()).toBe(false)
+    expect(wrapper.get('.hud-row-source').text()).toBe('Codex')
   })
 
-  it('低额度只换主载体与提示符，次额度照常显示', () => {
+  it('低额度只换主载体与告警态，次额度照常显示', () => {
     const wrapper = mountExpanded('bunny', {
       primary: { label: '5h', percentage: 9 },
       severe: true,
     })
     expect(wrapper.get('.sprite').classes()).toContain('low')
-    expect(wrapper.get('.prompt').text()).toBe('!')
-    expect(wrapper.get('.prompt').classes()).toContain('danger')
+    expect(wrapper.get('.hud-row-card').classes()).toContain('low')
     expect(wrapper.findAll('.ear-fill.week')).toHaveLength(1)
+    const compact = mountSkin('bunny', { primary: { label: '5h', percentage: 9 }, severe: true })
+    expect(compact.get('.status-mark').text()).toBe('!')
+    expect(compact.get('.status-mark').classes()).toContain('danger')
   })
 
-  it('刷新失败有缓存时保留数据，用 warning 提示符', () => {
+  it('刷新失败有缓存时保留数据，收起态用 warning 提示符', () => {
+    const compact = mountSkin('bunny', { stale: true })
+    expect(compact.get('.status-mark').text()).toBe('!')
+    expect(compact.get('.status-mark').classes()).toContain('warn')
     const wrapper = mountExpanded('bunny', { stale: true })
-    expect(wrapper.get('.prompt').text()).toBe('!')
-    expect(wrapper.get('.prompt').classes()).toContain('warn')
-    expect(wrapper.get('.v').text()).toBe('68%')
-    expect(wrapper.get('.status-text').text()).toBe('刷新失败 · 缓存')
-    expect(wrapper.get('.status-text').attributes('title')).toContain('≈$12.34')
+    expect(wrapper.get('.hud-metric-v').text()).toBe('68%')
+    expect(wrapper.get('.hud-row-state').text()).toBe('缓存')
+    expect(wrapper.get('.hud-row-card').classes()).toContain('stale')
   })
 
-  it('额度耗尽时收起态仍有告警，展开后直接说明原因', async () => {
+  it('额度耗尽时收起态有告警，展开后保留 0% 读数与低额标记', async () => {
     const wrapper = mountSkin('snail', {
       primary: { label: '5h', percentage: 0 }, severe: true,
     })
@@ -194,27 +196,26 @@ describe('挂件状态', () => {
     expect(wrapper.get('.status-mark').classes()).toContain('danger')
     await wrapper.setProps({ expanded: true })
     expect(wrapper.find('.status-mark').exists()).toBe(false)
-    expect(wrapper.get('.status-text').text()).toBe('额度已用尽')
-    expect(wrapper.get('.v').text()).toBe('0%')
+    expect(wrapper.get('.hud-metric-v').text()).toBe('0%')
+    expect(wrapper.get('.hud-row-card').classes()).toContain('low')
   })
 
-  it('刷新恢复后撤掉异常提示并恢复金额；固定角标独立保留', async () => {
+  it('刷新恢复后撤掉缓存标记并保留金额；固定角标独立保留', async () => {
     const wrapper = mount(CodexHudSprite, {
       props: { state: state({ stale: true }), pinned: true, expanded: true },
     })
-    expect(wrapper.find('.pin-mark').exists()).toBe(true)
-    expect(wrapper.get('.status-text').text()).toBe('刷新失败 · 缓存')
+    expect(wrapper.find('.hud-top-pin').exists()).toBe(true)
+    expect(wrapper.get('.hud-row-state').text()).toBe('缓存')
     await wrapper.setProps({ state: state() })
-    expect(wrapper.find('.status-text').exists()).toBe(false)
-    expect(wrapper.find('.prompt').exists()).toBe(false)
-    expect(wrapper.get('.est').text()).toBe('≈$12.34')
-    expect(wrapper.find('.pin-mark').exists()).toBe(true)
+    expect(wrapper.find('.hud-row-state').exists()).toBe(false)
+    expect(wrapper.get('.hud-top-cost').text()).toBe('≈$12.34')
+    expect(wrapper.find('.hud-top-pin').exists()).toBe(true)
   })
 
-  it('周额度用尽造成不可用时不把仍有余额的主额度写成耗尽', () => {
+  it('周额度用尽造成不可用时不把仍有余额的主额度写成 0%', () => {
     const wrapper = mountExpanded('bunny', { severe: true })
-    expect(wrapper.get('.v').text()).toBe('68%')
-    expect(wrapper.get('.status-text').text()).toBe('额度暂不可用')
+    expect(wrapper.get('.hud-metric-v').text()).toBe('68%')
+    expect(wrapper.get('.hud-row-card').classes()).toContain('low')
   })
 
   it('空态画虚线剪影并显示占位文案，今日用量照常保留', () => {
@@ -224,32 +225,32 @@ describe('挂件状态', () => {
       placeholder: '暂无额度',
     })
     expect(wrapper.get('.sprite').classes()).toContain('empty')
-    expect(wrapper.get('.placeholder').text()).toBe('暂无额度')
-    expect(wrapper.get('.hud-row2').text()).toContain('194.2万')
+    expect(wrapper.get('.hud-row-placeholder').text()).toBe('暂无额度')
+    expect(wrapper.get('.hud-top-v').text()).toContain('194.2万')
   })
 
   it('获取失败提示符用 warning，低额度仍优先 danger', () => {
-    const failed = mountExpanded('penguin', {
+    const failed = mountSkin('penguin', {
       primary: null,
       placeholder: '额度获取失败',
       placeholderAlert: true,
     })
-    expect(failed.get('.prompt').text()).toBe('!')
-    expect(failed.get('.prompt').classes()).toContain('warn')
+    expect(failed.get('.status-mark').text()).toBe('!')
+    expect(failed.get('.status-mark').classes()).toContain('warn')
 
-    const both = mountExpanded('penguin', {
+    const both = mountSkin('penguin', {
       primary: { label: '5h', percentage: 4 },
       severe: true,
       stale: true,
     })
-    expect(both.get('.prompt').classes()).toContain('danger')
+    expect(both.get('.status-mark').classes()).toContain('danger')
   })
 
-  it('未扫描用量只留 —，但仍带 tok 单位；金额未定价写明', () => {
-    expect(mountExpanded('bunny', { today: null }).get('.hud-row2').text()).toBe('—tok')
+  it('未扫描用量显示 —，未定价不渲染估算金额', () => {
+    expect(mountExpanded('bunny', { today: null }).get('.hud-row-today').text()).toBe('—')
     const unpriced = mountExpanded('bunny', { today: { tokens: 0, costUsd: null } })
-    expect(unpriced.get('.est').text()).toBe('未定价')
-    expect(mountExpanded('bunny', { today: null }).get('.est').text()).toBe('未定价')
+    expect(unpriced.find('.hud-top-cost').exists()).toBe(false)
+    expect(mountExpanded('bunny', { today: null }).find('.hud-top-cost').exists()).toBe(false)
   })
 
   it('Credits 不限额显示 ∞', () => {
@@ -257,6 +258,6 @@ describe('挂件状态', () => {
       primary: { label: 'Credits', percentage: 100, unlimited: true },
       secondary: null,
     })
-    expect(wrapper.get('.v').text()).toBe('∞')
+    expect(wrapper.get('.hud-metric-v').text()).toBe('∞')
   })
 })

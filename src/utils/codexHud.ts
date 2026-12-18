@@ -5,7 +5,7 @@ import {
   type CodexQuotaAccount,
 } from './codexQuota'
 
-export type CodexHudSkin = 'bunny' | 'penguin' | 'snail'
+export type CodexHudSkin = 'bunny' | 'penguin' | 'snail' | 'cat' | 'pulse'
 export type HudSource = 'codex' | 'antigravity'
 export type HudDisplayMode = HudSource | 'both'
 export const hudSourceName = (source?: HudSource) => source === 'antigravity' ? 'AGY' : 'Codex'
@@ -14,11 +14,14 @@ export interface CodexHudWindow {
   label: string
   percentage: number
   unlimited?: boolean
+  resetAt?: number | null
 }
 
 export interface CodexHudState {
   skin: CodexHudSkin
   source?: HudSource
+  accountLabel?: string | null
+  envBadge?: string | null
   theme: { theme: string; base: 'light' | 'dark'; accent: string; atmosphere: boolean }
   primary: CodexHudWindow | null
   secondary: CodexHudWindow | null
@@ -32,7 +35,21 @@ export interface CodexHudState {
   comparison?: HudReading[]
 }
 
-export type HudReading = Pick<CodexHudState, 'primary' | 'secondary' | 'today' | 'severe' | 'stale' | 'placeholder'> & { source: HudSource }
+export type HudReading = Pick<CodexHudState, 'primary' | 'secondary' | 'today' | 'severe' | 'stale' | 'placeholder' | 'accountLabel' | 'envBadge'> & { source: HudSource }
+
+export function formatHudReset(resetAt?: number | null, nowMs = Date.now()): string {
+  if (resetAt == null || !Number.isFinite(resetAt)) return ''
+  const diffSec = Math.max(0, Math.round(resetAt - nowMs / 1000))
+  if (diffSec < 60) return '即将重置'
+  const minutes = Math.ceil(diffSec / 60)
+  if (minutes < 60) return `${minutes} 分钟后重置`
+  const hours = Math.floor(minutes / 60)
+  const remMin = minutes % 60
+  if (hours < 24) return remMin > 0 ? `${hours} 小时 ${remMin} 分后重置` : `${hours} 小时后重置`
+  const days = Math.floor(hours / 24)
+  const remHours = hours % 24
+  return remHours > 0 ? `${days} 天 ${remHours} 小时后重置` : `${days} 天后重置`
+}
 
 export function compareHudReadings(codex: CodexHudState, agy: CodexHudState): CodexHudState {
   return {
@@ -41,8 +58,15 @@ export function compareHudReadings(codex: CodexHudState, agy: CodexHudState): Co
     stale: codex.stale || agy.stale,
     placeholderAlert: codex.placeholderAlert || agy.placeholderAlert,
     comparison: ([['codex', codex], ['antigravity', agy]] as const).map(([source, reading]) => ({
-      source, primary: reading.primary, secondary: reading.secondary,
-      today: reading.today, severe: reading.severe, stale: reading.stale, placeholder: reading.placeholder,
+      source,
+      accountLabel: reading.accountLabel,
+      envBadge: reading.envBadge,
+      primary: reading.primary,
+      secondary: reading.secondary,
+      today: reading.today,
+      severe: reading.severe,
+      stale: reading.stale,
+      placeholder: reading.placeholder,
     })),
   }
 }
@@ -60,6 +84,8 @@ export const HUD_SKINS = [
   { id: 'bunny', name: '兔子', desc: '双耳显示两档额度' },
   { id: 'penguin', name: '企鹅', desc: '肚皮显示主额度' },
   { id: 'snail', name: '蜗牛', desc: '螺壳显示主额度' },
+  { id: 'cat', name: '小猫', desc: '胸口能量槽显示主额度' },
+  { id: 'pulse', name: '双环', desc: '极简仪表环显示两档额度' },
 ] as const
 
 export const DEFAULT_HUD_SKIN: CodexHudSkin = 'bunny'
@@ -95,13 +121,17 @@ export const HUD_LIFE_MOVES: Record<CodexHudSkin, CodexHudMove[]> = {
   bunny: ['bow', 'hop', 'fold'],
   penguin: ['waddle', 'flap', 'peek'],
   snail: ['stretch', 'tangle', 'tuck'],
+  cat: ['hop', 'bow', 'fold'],
+  pulse: ['spin', 'bounce', 'wiggle'],
 }
 
-/** 见底 / 刷新失败那一下：蜗牛缩壳，另两只没有壳可缩，用各自「收一下」的那条形。 */
+/** 见底 / 刷新失败那一下：蜗牛缩壳，另几款用各自「收一下」或震动提示。 */
 export const HUD_ALERT_MOVES: Record<CodexHudSkin, CodexHudMove> = {
   bunny: 'fold',
   penguin: 'flap',
   snail: 'tuck',
+  cat: 'fold',
+  pulse: 'wiggle',
 }
 
 /** 打盹不进生活池，由导演按 `HUD_DOZE_EVERY` 插入。 */
@@ -160,12 +190,14 @@ export function buildCodexHudSnapshot(source: CodexHudSource): CodexHudState {
     state.primary = {
       label: hudQuotaLabel(primary.id, account),
       percentage: primary.percentage,
+      resetAt: primary.resetTime,
     }
     const secondary = standard[1]
     if (secondary) {
       state.secondary = {
         label: hudQuotaLabel(secondary.id, account),
         percentage: secondary.percentage,
+        resetAt: secondary.resetTime,
       }
     }
     state.severe = primary.percentage <= 9

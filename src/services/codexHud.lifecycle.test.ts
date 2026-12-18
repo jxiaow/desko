@@ -129,7 +129,7 @@ it('双源锁定时重新读取 Codex 与 AGY，只发送实时聚合数字', as
     { source: 'codex', primary: { label: 'w', percentage: 42 } },
     { source: 'antigravity', primary: { label: 'w', percentage: 1 }, secondary: { label: '5h', percentage: 100 }, severe: true, today: { tokens: 1234 } },
   ])
-  expect(JSON.stringify(payload())).not.toContain('agy@example.test')
+  expect(payload().state.comparison?.[1]?.accountLabel).toBe('agy@example.test')
   await saveHudSource('antigravity')
   await flushPromises()
   expect(payload().state).toMatchObject({ source: 'antigravity', primary: { label: 'w', percentage: 1 } })

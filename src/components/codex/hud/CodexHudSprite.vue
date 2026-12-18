@@ -9,12 +9,14 @@ import AppIcon from '../../shared/AppIcon.vue'
 import { formatTokenCount } from '../../../utils/codexUsage'
 import {
   formatHudCost,
+  formatHudReset,
   hudSourceName,
   HUD_MOVE_MS,
   HUD_SKINS,
   type CodexHudMove,
   type CodexHudState,
   type CodexHudWindow,
+  type HudReading,
   type HudSource,
 } from '../../../utils/codexHud'
 
@@ -30,10 +32,11 @@ const props = withDefaults(defineProps<{
   react?: boolean
   /** 生活场景动作：导演按池轮转放，点角色推进一步；只有桌面窗口传 */
   move?: CodexHudMove | ''
+  refreshing?: boolean
   reminderCount?: number
 }>(), { panelOpen: true })
 
-const emit = defineEmits<{ toggle: []; pet: []; open: [source: HudSource]; reminders: [] }>()
+const emit = defineEmits<{ toggle: []; pet: []; open: [source: HudSource]; refresh: []; reminders: [] }>() 
 const skinName = computed(() => HUD_SKINS.find(skin => skin.id === props.state.skin)?.name)
 
 const f = (n: number) => n.toFixed(2)
@@ -179,11 +182,99 @@ function snail(p: number): string {
 </g></g></g>`
 }
 
+function cat(p: number): string {
+  const id = `hud-c${hudSpriteSeq++}`
+  const t1 = f(62 - 15 * p)
+  const t2 = f(62 - 15 * p - 0.6)
+  return `
+<g class="figure"><g class="act"><g class="mv-fig">
+<g class="cat-tail">
+<path class="tail" d="M 74,58 C 84,56 89,47 85,40 C 83,37 79,38 80,41"/>
+</g>
+<path class="body" d="M 36,64 C 36,52 44,45 56,45 C 68,45 76,52 76,64 Z"/>
+<rect class="belly" x="45" y="48" width="22" height="14" rx="6"/>
+<clipPath id="${id}a"><rect x="45" y="48" width="22" height="14" rx="6"/></clipPath>
+<g clip-path="url(#${id}a)">
+  <path class="belly-fill" d="M 44,${t1} Q 49,${t2} 54,${t1} T 64,${t1} T 69,${t1} L 69,63 L 44,63 Z"/>
+  <path class="fill-edge" d="M 44,${t1} Q 49,${t2} 54,${t1} T 64,${t1} T 69,${t1}"/>
+</g>
+<rect class="belly-line" x="45" y="48" width="22" height="14" rx="6"/>
+<g class="mv-head">
+<g class="ear-l"><g class="mv-ear-l"><g class="ear-flick">
+<path class="ear" d="M 37,27 L 35,9 L 49,18 Z"/>
+<path class="ear-inner" d="M 38.6,23.5 L 37.6,13.5 L 46,19.2 Z"/>
+</g></g></g>
+<g class="ear-r"><g class="mv-ear-r"><g class="ear-flick">
+<path class="ear" d="M 75,27 L 77,9 L 63,18 Z"/>
+<path class="ear-inner" d="M 73.4,23.5 L 74.4,13.5 L 66,19.2 Z"/>
+</g></g></g>
+<ellipse class="head" cx="56" cy="31" rx="21" ry="16"/>
+<g class="mug">
+<g class="eyes">
+  <circle class="eye-dot" cx="47.5" cy="29.5" r="2.1"/>
+  <circle class="eye-glint" cx="48.1" cy="28.8" r=".65"/>
+  <circle class="eye-dot" cx="64.5" cy="29.5" r="2.1"/>
+  <circle class="eye-glint" cx="65.1" cy="28.8" r=".65"/>
+</g>
+<path class="nose" d="M 54.4,33.2 L 57.6,33.2 L 56,35.2 Z"/>
+<path class="mouth" d="M 52.6,36.6 Q 54.3,38.4 56,36.4 Q 57.7,38.4 59.4,36.6"/>
+<ellipse class="blush" cx="42" cy="34.5" rx="3.2" ry="1.8"/>
+<ellipse class="blush" cx="70" cy="34.5" rx="3.2" ry="1.8"/>
+</g>
+<path class="whisker" d="M 28,30.5 L 37,31.5"/>
+<path class="whisker" d="M 28,34.5 L 37,34.2"/>
+<path class="whisker" d="M 84,30.5 L 75,31.5"/>
+<path class="whisker" d="M 84,34.5 L 75,34.2"/>
+</g>
+<ellipse class="paw paw-a" cx="44" cy="63.5" rx="4.6" ry="2.8"/>
+<ellipse class="paw paw-b" cx="68" cy="63.5" rx="4.6" ry="2.8"/>
+</g></g></g>`
+}
+
+function pulse(p: number, w: number | null): string {
+  const rOuter = 23
+  const cOuter = 2 * Math.PI * rOuter
+  const dashOuter = f(cOuter * p)
+  const rInner = 15.5
+  const cInner = 2 * Math.PI * rInner
+  const innerP = w ?? p
+  const dashInner = f(cInner * innerP)
+  return `
+<g class="figure"><g class="act"><g class="mv-fig">
+<circle class="pulse-track" cx="56" cy="34" r="${rOuter}"/>
+<circle class="pulse-ring-main" cx="56" cy="34" r="${rOuter}" stroke-dasharray="${dashOuter} ${f(cOuter)}" transform="rotate(-90 56 34)"/>
+<circle class="pulse-track pulse-track-sub" cx="56" cy="34" r="${rInner}"/>
+<circle class="pulse-ring-sub" cx="56" cy="34" r="${rInner}" stroke-dasharray="${dashInner} ${f(cInner)}" transform="rotate(-90 56 34)"/>
+<circle class="pulse-ripple" cx="56" cy="34" r="5.5"/>
+<g class="pulse-orbit"><circle class="pulse-dot" cx="56" cy="11" r="2.4"/></g>
+<circle class="pulse-core" cx="56" cy="34" r="4.2"/>
+</g></g></g>`
+}
+
 const locked = computed(() => props.state.locked === true)
 const empty = computed(() => !locked.value && (props.state.comparison
   ? props.state.comparison.every(reading => !reading.primary)
   : props.state.placeholder !== null))
 const low = computed(() => !empty.value && props.state.severe)
+const comparisonTotal = computed(() => {
+  const comparison = props.state.comparison
+  if (!comparison) return null
+  let hasToday = false
+  let tokens = 0
+  let costUsd: number | null = null
+  for (const reading of comparison) {
+    if (reading.today) {
+      hasToday = true
+      tokens += reading.today.tokens
+      if (reading.source === 'codex' && reading.today.costUsd != null && Number.isFinite(reading.today.costUsd)) {
+        costUsd = reading.today.costUsd
+      }
+    }
+  }
+  if (!hasToday) return null
+  const tokText = `今日合计 ${formatTokenCount(tokens)} tok`
+  return costUsd != null ? `${tokText} · ${formatHudCost(costUsd)}` : tokText
+})
 const headingStatus = computed(() => {
   if (locked.value) return '应用已锁定'
   const comparison = props.state.comparison
@@ -191,6 +282,7 @@ const headingStatus = computed(() => {
     const available = comparison.filter(reading => reading.primary)
     const lowSources = available.filter(reading => reading.severe).map(reading => hudSourceName(reading.source))
     if (lowSources.length) return `${lowSources.join('、')} 额度偏低`
+    if (comparisonTotal.value) return comparisonTotal.value
     if (available.length === 1) return `${hudSourceName(available[0].source)} 额度可用`
     return available.length ? '两项额度均可用' : '暂无额度'
   }
@@ -208,7 +300,11 @@ const charMarkup = computed(() => {
     ? penguin(p)
     : props.state.skin === 'snail'
       ? snail(p)
-      : bunny(p, secondaryP.value)
+      : props.state.skin === 'cat'
+        ? cat(p)
+        : props.state.skin === 'pulse'
+          ? pulse(p, secondaryP.value)
+          : bunny(p, secondaryP.value)
   // v-html 在 HTML 里必须自带 svg 根，否则 path 只是惰性节点，什么也不画。
   const sweat = low.value && !locked.value ? '<path class="sweat" d="M96 10c-1 4-5 6-5 9a5 5 0 0 0 10 0c0-3-4-5-5-9z"/>' : ''
   const sleep = locked.value ? '<path class="sleep" d="M92 12h9l-9 8h9m1-16h6l-6 6h6"/>' : ''
@@ -225,12 +321,6 @@ const primaryValue = computed(() => {
   const primary = props.state.primary
   if (!primary) return ''
   return primary.unlimited ? '∞' : `${primary.percentage}%`
-})
-
-const secondaryValue = computed(() => {
-  const secondary = props.state.secondary
-  if (secondary?.unlimited) return '∞'
-  return secondary ? `${secondary.percentage}%` : ''
 })
 
 const compactLabel = computed(() => {
@@ -257,14 +347,39 @@ const statusMessage = computed(() => {
 
 const readingValue = (window: CodexHudWindow | null) => window?.unlimited ? '∞' : window ? `${window.percentage}%` : '—'
 
-const todayValue = computed(() =>
-  props.state.today ? formatTokenCount(props.state.today.tokens) : '—'
-)
+const expandedRows = computed<HudReading[]>(() => {
+  if (props.state.comparison?.length) return props.state.comparison
+  return [{
+    source: props.state.source ?? 'codex',
+    accountLabel: props.state.accountLabel,
+    envBadge: props.state.envBadge,
+    primary: props.state.primary,
+    secondary: props.state.secondary,
+    today: props.state.today,
+    severe: props.state.severe,
+    stale: props.state.stale,
+    placeholder: props.state.placeholder,
+  }]
+})
 
-const costValue = computed(() =>
-  props.state.source === 'antigravity' || (locked.value && !props.state.today)
-    ? '' : props.state.today ? formatHudCost(props.state.today.costUsd) : '未定价'
-)
+const summaryStats = computed(() => {
+  let hasTokens = false
+  let tokens = 0
+  let costUsd: number | null = null
+  for (const row of expandedRows.value) {
+    if (row.today) {
+      hasTokens = true
+      tokens += row.today.tokens
+      if (row.source === 'codex' && row.today.costUsd != null && Number.isFinite(row.today.costUsd)) {
+        costUsd = row.today.costUsd
+      }
+    }
+  }
+  return {
+    tokensText: hasTokens ? `${formatTokenCount(tokens)} tok` : null,
+    costText: costUsd != null ? formatHudCost(costUsd) : null,
+  }
+})
 </script>
 
 <template>
@@ -291,69 +406,87 @@ const costValue = computed(() =>
       </div>
     </div>
     <div v-if="expanded" class="hud-panel-content" :inert="!panelOpen">
-      <span v-if="pinned" class="pin-mark" title="已固定展开，可在挂件设置中取消"><AppIcon name="pin" :size="12" /></span>
-      <div v-if="!state.comparison" class="hud-compact-reading hud-expanded-reading">
-        <span class="hud-quota-ring" :style="{ '--quota-angle': `${(state.primary?.percentage ?? 0) * 3.6}deg` }"></span>
-        <span>{{ compactLabel }}</span>
+      <div class="hud-top-bar">
+        <div class="hud-top-summary">
+          <template v-if="summaryStats.tokensText">
+            <span class="hud-top-k">今日</span>
+            <b class="hud-top-v">{{ summaryStats.tokensText }}</b>
+            <span v-if="summaryStats.costText" class="hud-top-cost">{{ summaryStats.costText }}</span>
+          </template>
+          <span v-else class="hud-top-status">{{ headingStatus }}</span>
+        </div>
+        <div class="hud-top-actions">
+          <span v-if="locked" class="hud-top-lock" title="应用已锁定，点击卡片前往解锁"><AppIcon name="lock" :size="11" /></span>
+          <button
+            v-if="react"
+            class="hud-refresh-btn"
+            :class="{ spinning: refreshing }"
+            type="button"
+            title="刷新配额与今日用量"
+            aria-label="刷新配额与今日用量"
+            :disabled="refreshing"
+            @pointerdown.stop
+            @click.stop="emit('refresh')"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
+          <span v-if="pinned" class="hud-top-pin" title="已固定展开，可在挂件设置中取消"><AppIcon name="pin" :size="12" /></span>
+        </div>
       </div>
-      <div class="hud-card-heading">
-        <strong>{{ state.comparison ? 'Codex + AGY' : hudSourceName(state.source) }} · {{ skinName }}</strong>
-        <span>{{ headingStatus }}</span>
-      </div>
-      <div v-if="state.comparison" class="tag hud-comparison">
-        <component :is="react ? 'button' : 'div'" v-for="reading in state.comparison" :key="reading.source"
-          class="hud-source-card" :class="{ low: reading.severe, stale: reading.stale }"
-          :type="react ? 'button' : undefined" :aria-label="react ? (locked ? `解锁后打开 ${hudSourceName(reading.source)} 账号页` : `打开 ${hudSourceName(reading.source)} 账号页`) : undefined"
-          @pointerdown.stop @click.stop="react && emit('open', reading.source)">
-          <strong>
-            {{ hudSourceName(reading.source) }}
-            <span v-if="reading.stale" class="hud-source-state" :title="locked ? '用量刷新失败' : '刷新失败，显示缓存'">{{ locked ? '读取失败' : '缓存' }}</span>
-            <AppIcon v-if="react" class="hud-source-arrow" name="chevRight" :size="10" />
-          </strong>
-          <span v-if="reading.primary" class="hud-source-quota">
-            <span>{{ reading.primary.label }} <b>{{ readingValue(reading.primary) }}</b></span>
-            <span v-if="reading.secondary">{{ reading.secondary.label }} <b>{{ readingValue(reading.secondary) }}</b></span>
-          </span>
-          <span v-else class="hud-source-quota">{{ reading.placeholder || '暂无额度' }}</span>
-          <span class="hud-source-today" :title="reading.today ? `今日 ${reading.today.tokens.toLocaleString()} Token${reading.source === 'codex' ? ' · ' + formatHudCost(reading.today.costUsd) : ''}` : undefined">
-            {{ reading.today ? `今日 ${formatTokenCount(reading.today.tokens)} tok` : '今日用量 —' }}
-          </span>
+
+      <div class="hud-rows" :class="{ 'is-single': expandedRows.length === 1 }">
+        <component
+          :is="react ? 'button' : 'div'"
+          v-for="row in expandedRows"
+          :key="row.source"
+          class="hud-row-card"
+          :class="{ low: row.severe, stale: row.stale }"
+          :type="react ? 'button' : undefined"
+          :aria-label="react ? (locked ? `解锁后打开 ${hudSourceName(row.source)} 账号页` : `打开 ${hudSourceName(row.source)} 账号页`) : undefined"
+          @pointerdown.stop
+          @click.stop="react && emit('open', row.source)"
+        >
+          <div class="hud-row-head">
+            <strong class="hud-row-source">{{ hudSourceName(row.source) }}</strong>
+            <span v-if="row.envBadge" class="hud-row-badge">{{ row.envBadge }}</span>
+            <span v-if="row.stale" class="hud-row-state">{{ locked ? '读取失败' : '缓存' }}</span>
+            <span class="hud-row-today" :title="row.today ? `今日 ${row.today.tokens.toLocaleString()} Token${row.today.costUsd != null ? ' · ' + formatHudCost(row.today.costUsd) : ''}` : undefined">
+              <template v-if="row.today">
+                <span>{{ `${formatTokenCount(row.today.tokens)} tok` }}</span><span v-if="row.today.costUsd != null" class="hud-row-cost">{{ formatHudCost(row.today.costUsd) }}</span>
+              </template>
+              <template v-else>—</template>
+            </span>
+            <AppIcon v-if="react" class="hud-source-arrow" name="chevRight" :size="11" />
+          </div>
+          <div v-if="row.accountLabel" class="hud-row-account" :title="row.accountLabel">{{ row.accountLabel }}</div>
+
+          <div v-if="row.primary" class="hud-row-metrics">
+            <span class="hud-metric-main">
+              <span class="hud-metric-k">{{ row.primary.label }}</span>
+              <b class="hud-metric-v">{{ readingValue(row.primary) }}</b>
+              <span v-if="formatHudReset(row.primary.resetAt)" class="hud-metric-reset">{{ formatHudReset(row.primary.resetAt) }}</span>
+            </span>
+            <span v-if="row.secondary" class="hud-metric-sub">
+              <span class="hud-metric-k">{{ row.secondary.label }}</span>
+              <b>{{ readingValue(row.secondary) }}</b>
+              <span v-if="expandedRows.length === 1 && formatHudReset(row.secondary.resetAt)" class="hud-metric-reset">{{ formatHudReset(row.secondary.resetAt) }}</span>
+            </span>
+          </div>
+          <div v-else class="hud-row-placeholder">{{ row.placeholder || '暂无额度' }}</div>
+
+          <div v-if="row.primary" class="hud-source-track" aria-hidden="true">
+            <i :style="{ width: `${Math.max(0, Math.min(100, row.primary.percentage))}%` }"></i>
+          </div>
         </component>
       </div>
-      <div v-else class="tag" :title="locked ? '点击前往解锁' : `打开 ${hudSourceName(state.source)}`">
-        <div class="hud-row1">
-          <span v-if="promptTone" class="prompt" :class="promptTone" :title="statusMessage">!</span>
-          <template v-if="state.primary">
-            <span class="k">{{ state.primary.label }}</span>
-            <b class="v">{{ primaryValue }}</b>
-            <template v-if="state.secondary">
-              <span class="k week">{{ state.secondary.label }}</span>
-              <b class="v2">{{ secondaryValue }}</b>
-            </template>
-            <i class="caret" :class="promptTone"></i>
-          </template>
-          <span v-else class="placeholder">{{ state.placeholder }}</span>
-        </div>
-        <div v-if="state.primary" class="hud-quota-track" aria-hidden="true"><i :style="{ width: `${state.primary.percentage}%` }"></i></div>
-        <div class="hud-usage-line">
-        <div class="hud-row2">
-          <b :class="state.today ? 'tok' : 'none'">{{ todayValue }}</b>
-          <span class="unit">tok</span>
-        </div>
-        <div class="hud-row3">
-          <span v-if="statusMessage" class="status-text" :class="promptTone" :title="`${statusMessage}；${costValue}`">{{ statusMessage }}</span>
-          <span v-if="costValue && (locked || !statusMessage)" class="est">{{ costValue }}</span>
-        </div>
-        </div>
-      </div>
     </div>
-    <button v-if="react && !pinned" class="hud-hit hud-toggle" type="button"
+    <button v-if="react && !pinned && !(expanded && panelOpen)" class="hud-hit hud-toggle" type="button"
       :aria-label="expanded && panelOpen ? '收起额度挂件' : '展开额度挂件'" :aria-expanded="expanded && panelOpen"
       @pointerdown.stop @click.stop="emit('toggle')"></button>
     <div class="hud-character" aria-hidden="true">
       <div class="char" v-html="charMarkup" />
     </div>
-    <button v-if="react" class="hud-hit hud-pet-action" type="button" :aria-label="`和${skinName}互动`"
+    <button v-if="react && !(expanded && panelOpen)" class="hud-hit hud-pet-action" type="button" :aria-label="`和${skinName}互动`"
       @click.stop="$event.detail === 0 && emit('pet')"></button>
     <button v-if="react && reminderCount" type="button" class="hud-reminder-badge"
       :title="`${reminderCount} 条待办提醒已到期`" :aria-label="`查看 ${reminderCount} 条到期待办提醒`"
@@ -383,7 +516,8 @@ const costValue = computed(() =>
   --hud-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
   box-shadow: var(--hud-shadow);
 }
-.sprite.expanded { width: 316px; height: 148px; border-radius: 16px; }
+.sprite.expanded { width: 404px; height: 280px; border-radius: 16px; }
+.sprite.expanded.panel-open .hud-character { opacity: 0; pointer-events: none; }
 @container (min-width: 200px) {
   .sprite.react:not(.expanded) {
     translate: var(--hud-open-x, 0px) var(--hud-open-y, 0px);
@@ -552,6 +686,20 @@ const costValue = computed(() =>
 .sprite.empty :deep(.body-line),
 .sprite.empty :deep(.eye-glint) { display: none; }
 .sprite.empty .char { filter: none; }
+.sprite :deep(.tail) { fill: none; stroke: #24262b; stroke-width: 2.6; stroke-linecap: round; }
+.sprite.empty :deep(.tail) { stroke: var(--text-muted); stroke-dasharray: 2.4 2.2; stroke-width: 1.4; }
+.sprite :deep(.pulse-track) { fill: none; stroke: var(--track-bg); stroke-width: 4.2; }
+.sprite :deep(.pulse-track-sub) { stroke-width: 3.4; opacity: .75; }
+.sprite :deep(.pulse-ring-main) { fill: none; stroke: var(--accent); stroke-width: 4.2; stroke-linecap: round; }
+.sprite :deep(.pulse-ring-sub) { fill: none; stroke: color-mix(in srgb, var(--accent) 55%, var(--text-muted)); stroke-width: 3.4; stroke-linecap: round; }
+.sprite :deep(.pulse-core) { fill: var(--accent); opacity: .9; transform-box: fill-box; transform-origin: center; }
+.sprite :deep(.pulse-ripple) { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.sprite :deep(.pulse-orbit) { transform-origin: 56px 34px; }
+.sprite :deep(.pulse-dot) { fill: var(--accent); opacity: .9; }
+.sprite.low :deep(.pulse-ring-main), .sprite.low :deep(.pulse-core), .sprite.low :deep(.pulse-dot) { stroke: var(--danger); fill: var(--danger); }
+.sprite.low :deep(.pulse-ring-main), .sprite.low :deep(.pulse-ripple) { fill: none; stroke: var(--danger); }
+.sprite.empty :deep(.pulse-ring-main), .sprite.empty :deep(.pulse-ring-sub), .sprite.empty :deep(.pulse-core), .sprite.empty :deep(.pulse-ripple), .sprite.empty :deep(.pulse-orbit) { display: none; }
+.sprite.empty :deep(.pulse-track) { stroke: var(--text-muted); stroke-dasharray: 3 3; opacity: .55; }
 
 /* 分层各占一个 transform：.figure 呼吸/摇摆 → .act 触发位移 → 耳摆 → 耳抽 → 眼眨。
    同一元素挂两条 transform 动画只会互相覆盖，所以一层一个 <g>。 */
@@ -561,12 +709,22 @@ const costValue = computed(() =>
 }
 .sprite.idle[data-kind="penguin"] :deep(.figure) { animation-name: hud-idle-waddle; animation-duration: 2.9s; }
 .sprite.idle[data-kind="snail"] :deep(.figure) { animation-duration: 4.6s; }
+.sprite.idle[data-kind="cat"] :deep(.figure) { animation-duration: 3.1s; }
+.sprite.idle[data-kind="pulse"] :deep(.figure) { animation: none; }
+.sprite.idle :deep(.cat-tail) {
+  transform-box: fill-box; transform-origin: 10% 90%;
+  animation: hud-tail-wag 2.6s ease-in-out infinite;
+}
+.sprite.idle :deep(.pulse-core) { animation: hud-pulse-core 2.4s ease-in-out infinite; }
+.sprite.idle :deep(.pulse-ripple) { animation: hud-pulse-ripple 2.8s cubic-bezier(.16, .8, .3, 1) infinite; }
+.sprite.idle :deep(.pulse-orbit) { animation: hud-pulse-orbit 5.2s linear infinite; }
 .sprite.idle :deep(.eyes) {
   transform-box: fill-box; transform-origin: center;
   animation: hud-blink 5.6s ease-in-out infinite;
 }
 .sprite.idle[data-kind="penguin"] :deep(.eyes) { animation-duration: 6.7s; }
 .sprite.idle[data-kind="snail"] :deep(.eyes) { animation-duration: 4.9s; }
+.sprite.idle[data-kind="cat"] :deep(.eyes) { animation-duration: 4.4s; }
 .sprite.idle :deep(.ear-l),
 .sprite.idle :deep(.ear-r) {
   transform-box: fill-box;
@@ -589,7 +747,7 @@ const costValue = computed(() =>
 .sprite.idle:not(.mv-stretch, .mv-tangle, .mv-tuck, .mv-doze) :deep(.stalk-r) { animation: hud-sway 2.8s ease-in-out infinite; }
 .sprite.idle :deep(.flip-r), .sprite.idle :deep(.stalk-r) { animation-delay: -1.4s; }
 .sprite.idle[data-locked] :deep(.eyes) { animation: none; }
-.sprite:is(.mv-bounce, .mv-wiggle, .mv-spin) .char { transform-origin: center bottom; animation: var(--pet-animation) var(--mv-dur) ease-in-out; }
+.sprite:is(.mv-bounce, .mv-wiggle, .mv-spin) .char { transform-origin: center center; animation: var(--pet-animation) var(--mv-dur) ease-in-out; }
 .sprite.mv-bounce { --pet-animation: hud-click-hop; }
 .sprite.mv-wiggle { --pet-animation: hud-click-wiggle; }
 .sprite.mv-spin { --pet-animation: hud-click-spin; }
@@ -726,13 +884,17 @@ const costValue = computed(() =>
 .sprite.idle.mv-doze :deep(.ear-l),
 .sprite.idle.mv-doze :deep(.ear-r),
 .sprite.idle.mv-doze :deep(.ear-flick),
-.sprite.idle.mv-doze :deep(.antennae) { animation: none; }
+.sprite.idle.mv-doze :deep(.antennae),
+.sprite.idle.mv-doze :deep(.cat-tail),
+.sprite.idle.mv-doze :deep(.pulse-orbit),
+.sprite.idle.mv-doze :deep(.pulse-ripple) { animation: none; }
 .sprite.idle.mv-doze :deep(.eyes) { animation: hud-doze-eyes var(--mv-dur) ease-in-out; }
-.sprite.mv-doze[data-kind="bunny"] :deep(.mv-fig) { animation: hud-doze-bunny-fig var(--mv-dur) ease-in-out; }
-.sprite.mv-doze[data-kind="bunny"] :deep(.mv-head) { animation: hud-doze-bunny-head var(--mv-dur) ease-in-out; }
-.sprite.mv-doze[data-kind="bunny"] :deep(.mug) { animation: hud-doze-bunny-mug var(--mv-dur) ease-in-out; }
-.sprite.mv-doze[data-kind="bunny"] :deep(.mv-ear-l) { animation: hud-doze-bunny-ear-l var(--mv-dur) ease-in-out; }
-.sprite.mv-doze[data-kind="bunny"] :deep(.mv-ear-r) { animation: hud-doze-bunny-ear-r var(--mv-dur) ease-in-out; }
+.sprite.mv-doze:is([data-kind="bunny"], [data-kind="cat"]) :deep(.mv-fig) { animation: hud-doze-bunny-fig var(--mv-dur) ease-in-out; }
+.sprite.mv-doze:is([data-kind="bunny"], [data-kind="cat"]) :deep(.mv-head) { animation: hud-doze-bunny-head var(--mv-dur) ease-in-out; }
+.sprite.mv-doze:is([data-kind="bunny"], [data-kind="cat"]) :deep(.mug) { animation: hud-doze-bunny-mug var(--mv-dur) ease-in-out; }
+.sprite.mv-doze:is([data-kind="bunny"], [data-kind="cat"]) :deep(.mv-ear-l) { animation: hud-doze-bunny-ear-l var(--mv-dur) ease-in-out; }
+.sprite.mv-doze:is([data-kind="bunny"], [data-kind="cat"]) :deep(.mv-ear-r) { animation: hud-doze-bunny-ear-r var(--mv-dur) ease-in-out; }
+.sprite.mv-doze[data-kind="pulse"] :deep(.pulse-core) { animation: hud-doze-pulse var(--mv-dur) ease-in-out; }
 .sprite.mv-doze[data-kind="penguin"] :deep(.mv-fig) { animation: hud-doze-penguin-fig var(--mv-dur) ease-in-out; }
 .sprite.mv-doze[data-kind="penguin"] :deep(.flip-l) { animation: hud-doze-penguin-flip-l var(--mv-dur) ease-in-out; }
 .sprite.mv-doze[data-kind="penguin"] :deep(.flip-r) { animation: hud-doze-penguin-flip-r var(--mv-dur) ease-in-out; }
@@ -752,6 +914,26 @@ const costValue = computed(() =>
 @keyframes hud-sway {
   0%, 100% { transform: rotate(-2.8deg); }
   50% { transform: rotate(2.4deg); }
+}
+@keyframes hud-tail-wag {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(10deg); }
+}
+@keyframes hud-pulse-core {
+  0%, 100% { transform: scale(1); opacity: .9; }
+  50% { transform: scale(1.24); opacity: 1; }
+}
+@keyframes hud-pulse-ripple {
+  0% { transform: scale(1); opacity: .65; }
+  75%, 100% { transform: scale(3.4); opacity: 0; }
+}
+@keyframes hud-pulse-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes hud-doze-pulse {
+  0%, 100% { transform: scale(1); opacity: .9; }
+  25%, 75% { transform: scale(.72); opacity: .35; }
 }
 @keyframes hud-blink {
   0%, 4.5%, 7.5%, 51%, 54%, 100% { transform: scaleY(1); }
@@ -1075,36 +1257,103 @@ const costValue = computed(() =>
   .sprite.idle :deep(.ear-r),
   .sprite.idle :deep(.ear-flick),
   .sprite.idle :deep(.antennae),
+  .sprite.idle :deep(.cat-tail),
+  .sprite.idle :deep(.pulse-core),
+  .sprite.idle :deep(.pulse-ripple),
+  .sprite.idle :deep(.pulse-orbit),
   .sprite.react :deep(.eyes) { animation: none; }
   /* 招牌动作与打盹不用管：JS 那道闸门在 reduce 下根本不会挂 mv-* 的 class。 */
 }
 
-.tag { position: absolute; inset: 50px 15px 16px; display: flex; flex-direction: column; gap: 9px; min-width: 0; padding-block: 10px; border-top: 1px solid var(--border); white-space: nowrap; }
-.hud-card-heading { position: absolute; inset: 9px 88px auto 62px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
-.hud-card-heading > span { font-size: var(--text-label); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pin-mark { right: 6px; top: 1px; width: 13px; height: 13px; }
+.hud-panel-content {
+  display: flex; flex-direction: column; padding: 13px 15px 14px; gap: 10px;
+}
+.hud-top-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 24px; flex-shrink: 0;
+}
+.hud-top-summary {
+  display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap;
+}
+.hud-top-k { color: var(--text-muted); font-size: 12px; }
+.hud-top-v { color: var(--text); font: 600 14px var(--font-mono), var(--font-ui); letter-spacing: 0; }
+.hud-top-cost {
+  padding: 1px 7px; border-radius: 99px; background: var(--fill); border: 1px solid var(--border);
+  color: var(--text-secondary); font: 500 11.5px var(--font-mono), var(--font-ui);
+}
+.hud-top-status { color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+.hud-top-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.hud-top-lock { display: inline-flex; align-items: center; color: var(--text-muted); opacity: .75; margin-right: 2px; }
+.hud-top-pin { display: inline-flex; align-items: center; color: var(--text-muted); opacity: .8; }
+.hud-refresh-btn {
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-muted);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.hud-refresh-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text); }
+.hud-refresh-btn:disabled { opacity: .65; cursor: default; }
+.hud-refresh-btn.spinning :deep(svg) { animation: hud-refresh-spin .9s linear infinite; }
+@keyframes hud-refresh-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.hud-rows {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 9px;
+}
+.hud-row-card {
+  width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 11px;
+  background: var(--fill); color: var(--text); font: inherit; text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.hud-rows.is-single .hud-row-card { padding: 14px 14px; gap: 10px; }
+button.hud-row-card { cursor: pointer; }
+button.hud-row-card:hover { border-color: var(--accent-border); background: var(--hover-bg); }
+button.hud-row-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hud-row-head {
+  display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap;
+}
+.hud-row-source { font-size: 13px; font-weight: 600; color: var(--text); flex-shrink: 0; }
+.hud-row-badge {
+  padding: 0 5px; height: 17px; line-height: 16px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--hud-bg);
+  color: var(--text-secondary); font-size: 10.5px; font-weight: 500; flex-shrink: 0;
+}
+.hud-row-account {
+  width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-muted); font-size: 11.5px; line-height: 1.3; margin-top: -2px;
+}
+.hud-row-state { color: var(--warning); font-size: 11px; flex-shrink: 0; }
+.hud-row-today {
+  margin-inline-start: auto; flex-shrink: 0; display: inline-flex; align-items: baseline; gap: 6px;
+  color: var(--text-secondary); font: 500 12px var(--font-mono), var(--font-ui);
+}
+.hud-row-cost {
+  color: var(--text-muted); font-size: 11.5px;
+}
+.hud-source-arrow { flex-shrink: 0; color: var(--text-muted); margin-left: 2px; }
+.hud-row-metrics {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px; white-space: nowrap;
+  margin-top: 1px;
+}
+.hud-metric-main, .hud-metric-sub { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.hud-metric-k { color: var(--text-secondary); font-size: 11.5px; }
+.hud-metric-v { color: var(--text); font: 600 14.5px var(--font-mono), var(--font-ui); letter-spacing: 0; }
+.hud-metric-sub b { color: var(--text); font: 600 13px var(--font-mono), var(--font-ui); }
+.hud-metric-reset {
+  color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums;
+  margin-left: 4px; letter-spacing: .01em;
+}
+.hud-row-card.low .hud-metric-v { color: var(--danger); }
+.hud-row-placeholder { color: var(--text-muted); font-size: 12px; }
+.hud-source-track { height: 5px; width: 100%; overflow: hidden; border-radius: 99px; background: var(--track-bg); margin-top: 2px; }
+.hud-source-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 180ms ease; }
+.hud-row-card.low .hud-source-track i { background: var(--danger); }
 .hud-comparison-compact {
   position: absolute; inset: 8px 14px 8px 61px; display: grid; align-content: center; gap: 4px;
 }
 .hud-source-reading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; line-height: 1.25; }
 .hud-source-reading span { color: var(--text-secondary); font-size: var(--text-caption); }
 .hud-source-reading b { font: 600 12px var(--font-mono), var(--font-ui); }
-.hud-source-reading.low b, .hud-source-card.low .hud-source-quota b { color: var(--danger); }
-.hud-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 8px 0; }
-.hud-source-card {
-  display: grid; min-width: 0; grid-template-rows: auto auto auto; align-content: center; gap: 5px; padding: 6px 10px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--fill); color: var(--text);
-  font: inherit; font-size: 12px; line-height: 1.25; text-align: left; white-space: nowrap;
-}
-button.hud-source-card { cursor: pointer; }
-button.hud-source-card:hover { border-color: var(--accent-border); background: var(--hover-bg); }
-button.hud-source-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.hud-source-card strong { display: flex; align-items: center; gap: 4px; font-weight: 600; }
-.hud-source-arrow { margin-inline-start: auto; color: var(--text-muted); }
-.hud-source-state { color: var(--warning); font-size: var(--text-description); font-weight: 400; }
-.hud-source-quota { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--text-secondary); font-size: var(--text-caption); }
-.hud-source-quota b { color: var(--text); font: 600 13px var(--font-mono), var(--font-ui); }
-.hud-source-today { overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: var(--text-caption); }
+.hud-source-reading.low b { color: var(--danger); }
 .hud-row1 { display: flex; align-items: baseline; gap: 6px; }
 .hud-quota-track { height: 5px; flex-shrink: 0; overflow: hidden; border-radius: 99px; background: var(--track-bg); }
 .hud-quota-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }

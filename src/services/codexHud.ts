@@ -18,6 +18,7 @@ import {
   quotaRefreshMinutes,
   loadTodayUsage,
   refreshAccounts,
+  refreshQuotas,
   refreshQuotasOnEnter,
   acquireQuotaTicker,
   releaseQuotaTicker,
@@ -147,19 +148,24 @@ function hudTheme(): CodexHudState['theme'] {
 }
 
 export function buildCodexHudState(): CodexHudState {
-  return buildCodexHudSnapshot({
-    account: currentAccount.value,
-    skin: hudSkin.value,
-    theme: hudTheme(),
-    today: usageToday.value
-      ? { tokens: usageToday.value.totalTokens, costUsd: usageToday.value.estimatedCostUsd }
-      : null,
-  })
+  const account = currentAccount.value
+  return {
+    ...buildCodexHudSnapshot({
+      account,
+      skin: hudSkin.value,
+      theme: hudTheme(),
+      today: usageToday.value
+        ? { tokens: usageToday.value.totalTokens, costUsd: usageToday.value.estimatedCostUsd }
+        : null,
+    }),
+    accountLabel: account ? (account.account_name?.trim() || account.email || null) : null,
+    envBadge: account?.auth_mode === 'apikey' ? 'API' : null,
+  }
 }
 
 interface LockedHudPayload {
-  account: CodexQuotaAccount | null
-  agyQuota: { hourly: number | null; weekly: number | null; model: number | null } | null
+  account: (CodexQuotaAccount & { account_label?: string | null }) | null
+  agyQuota: { hourly: number | null; weekly: number | null; model: number | null; accountLabel?: string | null; isWsl?: boolean } | null
   today: CodexHudState['today']
   quotaFailed: boolean
   usageFailed: boolean
@@ -202,17 +208,26 @@ let agyLastQuotaAttempt = 0
 let agyTodayDay = ''
 const agyTodaySources = new Map<string, number>()
 
+function parseIsoSeconds(iso?: string | null): number | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null
+}
+
 function buildAgyHudState(): CodexHudState {
   const snapshot = dataActive ? agySnapshot.value : null
   const account = snapshot?.account
   const windows = agyQuotaWindows(account).map(bucket => ({
     label: bucket.id === '5h' ? '5h' : 'w',
     percentage: Math.round(bucket.remaining * 100),
+    resetAt: parseIsoSeconds(bucket.resetTime),
   })).sort((a, b) => a.percentage - b.percentage)
   const model = agyQuotaModelRemaining(account)
-  if (!windows.length && model != null) windows.push({ label: '模型', percentage: Math.round(model * 100) })
+  if (!windows.length && model != null) windows.push({ label: '模型', percentage: Math.round(model * 100), resetAt: null })
   return {
     source: 'antigravity', skin: hudSkin.value, theme: hudTheme(),
+    accountLabel: account ? (account.name?.trim() || account.email) : null,
+    envBadge: snapshot?.distro ? 'WSL' : null,
     primary: windows[0] ?? null, secondary: windows[1] ?? null,
     placeholder: windows.length ? null : account ? '暂无额度' : '暂无当前账号',
     severe: windows.some(window => window.percentage <= agyQuotaSettings.threshold),
@@ -376,6 +391,8 @@ function buildLockedAgyQuota(quota: LockedHudPayload['agyQuota']): CodexHudState
   }
   return {
     ...state,
+    accountLabel: quota?.accountLabel ?? state.accountLabel ?? null,
+    envBadge: quota?.isWsl ? 'WSL' : null,
     primary: windows[0] ?? null,
     secondary: windows[1] ?? null,
     severe: windows.some(window => window.percentage <= agyQuotaSettings.threshold),
@@ -402,9 +419,13 @@ async function refreshLockedReading(source: HudSource, reading: LockedHudReading
   if (epoch !== lockedEpoch || !active || dataActive || !(source === 'codex' ? showsCodex() : showsAgy())) return
   const previous = buildLockedHudState(source)
   if (refreshQuota) {
-    const state = source === 'codex' ? buildCodexHudSnapshot({
-      account: result.account, skin: hudSkin.value, theme: hudTheme(), today: previous.today,
-    }) : buildLockedAgyQuota(result.agyQuota)
+    const state = source === 'codex' ? {
+      ...buildCodexHudSnapshot({
+        account: result.account, skin: hudSkin.value, theme: hudTheme(), today: previous.today,
+      }),
+      accountLabel: result.account?.account_label ?? previous.accountLabel ?? null,
+      envBadge: result.account?.auth_mode === 'apikey' ? 'API' : null,
+    } : buildLockedAgyQuota(result.agyQuota)
     if (!state.primary) state.placeholder = result.quotaFailed ? '额度刷新失败' : '暂无实时额度'
     reading.state = { ...state, source, stale: previous.stale, placeholderAlert: result.quotaFailed }
   } else {
@@ -482,6 +503,32 @@ function refreshOnResume(): void {
   void refreshAccounts({ silent: true })
   void refreshHudUsage()
   void refreshQuotasOnEnter()
+}
+
+async function refreshFromHud(): Promise<void> {
+  if (!active || !hudWanted) return
+  if (!dataActive) {
+    for (const reading of lockedReadings.values()) reading.quotaRequestedAt = undefined
+    refreshLockedData()
+    return
+  }
+  const tasks: Promise<unknown>[] = []
+  if (showsCodex()) {
+    tasks.push((async () => {
+      await refreshAccounts({ silent: true })
+      const current = currentAccount.value
+      await Promise.all([
+        loadTodayUsage(),
+        current ? refreshQuotas([current.id], { silent: true }) : Promise.resolve(),
+      ])
+    })())
+  }
+  if (showsAgy()) {
+    agyLastQuotaAttempt = 0
+    tasks.push(refreshAgyHud(true))
+  }
+  await Promise.allSettled(tasks)
+  await pushState()
 }
 
 async function ensureAgyHudData(): Promise<void> {
@@ -650,6 +697,7 @@ async function initializeHudBridge(): Promise<void> {
       else if (showsAgy()) hudOpenHandler?.('antigravity')
     }),
     await listen('codex-hud:open-settings', () => requestOpenSettingsTab('hud')),
+    await listen('codex-hud:refresh', () => { void refreshFromHud() }),
     await listen('tray-hud-toggle', () => { void toggleHudFromTray() }),
   ]
   window.addEventListener('focus', refreshOnResume)

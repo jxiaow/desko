@@ -32,6 +32,8 @@ const panelOpen = ref(false)
 const animatePanel = ref(false)
 const hud = ref<HTMLElement | null>(null)
 const pinned = ref(false)
+const refreshing = ref(false)
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
 const appWindow = getCurrentWindow()
 const ariaLabel = computed(() => {
   if (!state.value) return '桌面额度挂件'
@@ -351,6 +353,17 @@ function openHudSource(source: HudSource): void {
   void invoke('desko_hud_open_codex', { source }).catch(() => {})
 }
 
+function refreshHud(): void {
+  if (refreshing.value) return
+  refreshing.value = true
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    refreshing.value = false
+    refreshTimer = undefined
+  }, 1200)
+  void emitTo('main', 'codex-hud:refresh').catch(() => {})
+}
+
 /** 右键打开原生设置入口。 */
 function onContextMenu(): void {
   void invoke('desko_hud_context_menu').catch(() => {})
@@ -504,6 +517,7 @@ onUnmounted(() => {
   clearTimeout(sceneTimer)
   clearTimeout(moveTimer)
   clearTimeout(hoverLeaveTimer)
+  clearTimeout(refreshTimer)
   clearDwell()
   unlisten.forEach((stop) => stop())
   unlisten = []
@@ -536,6 +550,7 @@ onUnmounted(() => {
       :animate-panel="animatePanel"
       :pinned="pinned"
       :move="moveId"
+      :refreshing="refreshing"
       :reminder-count="reminderCount"
       idle
       react
@@ -543,6 +558,7 @@ onUnmounted(() => {
       @toggle="setExpanded(!expanded)"
       @pet="playPetMove"
       @open="openHudSource"
+      @refresh="refreshHud"
       @reminders="noteRemindersApi.open().catch(() => {})"
     />
   </div>

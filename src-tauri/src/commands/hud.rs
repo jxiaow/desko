@@ -18,9 +18,9 @@ const MAIN_LABEL: &str = "main";
 const HUD_URL: &str = "hud.html";
 // Match the sprite dimensions plus the HUD webview's 4 px padding on each side.
 const HUD_WIDTH: f64 = 156.0;
-const HUD_EXPANDED_WIDTH: f64 = 324.0;
+const HUD_EXPANDED_WIDTH: f64 = 412.0;
 const HUD_HEIGHT: f64 = 70.0;
-const HUD_EXPANDED_HEIGHT: f64 = 156.0;
+const HUD_EXPANDED_HEIGHT: f64 = 288.0;
 const HUD_MARGIN: i32 = 24;
 const POSITION_KEY: &str = "codex_hud_position";
 const ALWAYS_ON_TOP_KEY: &str = "codex_hud_always_on_top";
@@ -750,9 +750,20 @@ fn locked_today(report: codex_session_manager::CodexSessionUsageReport) -> HudLo
     }
 }
 
-/// 只留挂件渲染要用的字段；token、邮箱、API Key 在这个结构里不存在。
+/// 只留挂件渲染要用的字段（含账号展示名，不含 token、API Key 等凭据）。
 fn sanitize_locked_account(account: &CodexAccount) -> HudLockedAccount {
+    let account_label = account
+        .account_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            let email = account.email.trim();
+            (!email.is_empty()).then(|| email.to_owned())
+        });
     HudLockedAccount {
+        account_label,
         auth_mode: account.auth_mode.clone(),
         authorization_status: account.authorization_status.clone(),
         quota: account.quota.clone(),
@@ -772,14 +783,20 @@ pub struct HudLockedPayload {
 }
 
 #[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HudLockedAgyQuota {
     hourly: Option<f64>,
     weekly: Option<f64>,
     model: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_label: Option<String>,
+    is_wsl: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct HudLockedAccount {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_label: Option<String>,
     auth_mode: CodexAuthMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     authorization_status: Option<String>,
@@ -912,6 +929,7 @@ fn agy_quota_reading(quota: &serde_json::Value) -> HudLockedAgyQuota {
             all_windows.weekly
         },
         model: gemini_model.or(all_model),
+        ..HudLockedAgyQuota::default()
     }
 }
 
@@ -971,6 +989,7 @@ async fn refresh_locked_agy_quota(
     let Some((target, credential)) = active else {
         return Ok(None);
     };
+    let is_wsl = matches!(target, AgyTarget::Wsl { .. });
     let mut credential = agy::oauth::identify(credential).await?;
     let email = agy::email(&credential).ok_or("无法确认 AGY 登录")?;
     credential["id_token_email"] = serde_json::json!(email);
@@ -990,7 +1009,10 @@ async fn refresh_locked_agy_quota(
         Ok(quota) => quota,
         Err(_) => agy::legacy_quota::refresh(&email, &credential).await?.0,
     };
-    Ok(Some(agy_quota_reading(&quota)))
+    let mut reading = agy_quota_reading(&quota);
+    reading.account_label = Some(email);
+    reading.is_wsl = is_wsl;
+    Ok(Some(reading))
 }
 
 /// 本地用量和联网额度分开读取，网络请求不会阻塞用量刷新。
@@ -1069,6 +1091,7 @@ mod tests {
     fn locked_payload_only_exposes_render_fields() {
         let payload = HudLockedPayload {
             account: Some(HudLockedAccount {
+                account_label: Some("demo@example.com".into()),
                 auth_mode: CodexAuthMode::OAuth,
                 authorization_status: Some("ok".into()),
                 quota: None,
@@ -1087,7 +1110,8 @@ mod tests {
             assert!(
                 matches!(
                     key.as_str(),
-                    "auth_mode"
+                    "account_label"
+                        | "auth_mode"
                         | "authorization_status"
                         | "quota"
                         | "quota_error"
