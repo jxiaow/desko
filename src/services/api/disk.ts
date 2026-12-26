@@ -12,8 +12,10 @@ export interface Snapshot {
   skipped: number
 }
 export interface Candidate { ageDays?:number; path: string; bytes: number; kind: string }
+export interface TempFolder { id: number; path: string; bytes: number; count: number; installer: boolean; test?: 'Playwright' | 'pytest' | null }
 export interface DirectoryIndex {
   root: Branch
+  tempFolders?: TempFolder[]
   large: [string, number][]
   token: string
   caches?: Sizes
@@ -22,6 +24,31 @@ export interface Preview extends DirectoryIndex {
   history: Snapshot[]
   items: Candidate[]
   directoryOnly?: boolean
+  guests?: GuestScan[]
+}
+
+export interface GuestScan {
+  name: string
+  path: string
+  bytes?: number | null
+  canTrim: boolean
+  note?: string
+  report?: {
+    used: number
+    root: boolean
+    partial?: boolean
+    rows: { label: string; count: number; bytes: number; total: number; skipped: number; stale?: boolean }[]
+    projects?: { label: string; total: number; incremental: number }[]
+    tempFolders?: { label: string; total: number; idleDays: number }[]
+  } | null
+}
+
+export interface ScanProgress {
+  count: number
+  totals: Sizes
+  folders?: number
+  guest?: string
+  step?: string
 }
 
 export function disk<T>(action: string, args: Record<string, unknown> = {}) {

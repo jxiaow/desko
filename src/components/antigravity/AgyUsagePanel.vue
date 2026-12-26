@@ -4,8 +4,9 @@ import { agySessionKey, agyTotal, type AgyHistory } from '../../services/api/ant
 import type { CodexSessionUsageReport, CodexUsageBucket } from '../../services/api/codex'
 import { formatTokenCount as compact, localDayKey, usageWindowFrom, type UsageRange } from '../../utils/codexUsage'
 import { usagePosterData, type UsagePosterData } from '../../utils/codexUsagePoster'
+import { buildDirectoryShortNames, shortEnvironmentLabel } from '../../utils/scopeDirectory'
 import AppIcon from '../shared/AppIcon.vue'
-import OptionSelect from '../shared/OptionSelect.vue'
+import ScopePicker, { type ScopeDirectoryOption } from '../shared/ScopePicker.vue'
 import CodexDailyUsageChart from '../codex/CodexDailyUsageChart.vue'
 import CodexLoadingSkeleton from '../codex/CodexLoadingSkeleton.vue'
 import CodexTodayUsageChart from '../codex/CodexTodayUsageChart.vue'
@@ -26,22 +27,43 @@ const sessionMap = computed(() => new Map(props.report?.sessions.map(row => [agy
 const clock = computed(() => new Date(props.updatedAt || Date.now()))
 const environmentName = (env: string) => env === 'Windows' ? 'Windows 原生' : `WSL · ${env}`
 const environmentUsage = computed(() => (props.report?.usage ?? []).filter(row => !source.value || row.source === source.value))
-const directories = computed(() => {
-  if (!source.value) return []
-  const paths = environmentUsage.value.map(row => sessionMap.value.get(agySessionKey(row.source, row.id))?.project ?? '')
-  return [...new Set(paths.filter(Boolean))].sort((a, b) => a.localeCompare(b))
+const environmentOptions = computed(() =>
+  sources.value.map(value => {
+    const label = environmentName(value)
+    return { value, label, shortLabel: shortEnvironmentLabel(label) }
+  }))
+const directoryOptions = computed<ScopeDirectoryOption[]>(() => {
+  const byScope = new Map<string, { env: string; dir: string; tokens: number }>()
+  for (const row of environmentUsage.value) {
+    const dir = sessionMap.value.get(agySessionKey(row.source, row.id))?.project ?? ''
+    if (!dir) continue
+    const mapKey = `${row.source}::${dir}`
+    const existing = byScope.get(mapKey)
+    if (existing) existing.tokens += agyTotal(row.tokens)
+    else byScope.set(mapKey, { env: row.source, dir, tokens: agyTotal(row.tokens) })
+  }
+  const items = [...byScope.values()]
+  const shortNames = buildDirectoryShortNames(items.map(item => item.dir))
+  return items
+    .sort((a, b) => b.tokens - a.tokens || a.dir.localeCompare(b.dir))
+    .map(item => ({
+      value: item.dir,
+      name: shortNames.get(item.dir) || item.dir,
+      path: item.dir,
+      environment: item.env,
+      envLabel: shortEnvironmentLabel(environmentName(item.env)),
+      metric: compact(item.tokens),
+    }))
 })
-const environmentOptions = computed(() => [
-  { value: '', label: '全部环境' },
-  ...sources.value.map(value => ({ value, label: environmentName(value) })),
-])
-const directoryOptions = computed(() => [
-  { value: '', label: '全部目录' },
-  ...directories.value.map(value => ({ value, label: value })),
-])
+const directories = computed(() => [...new Set(directoryOptions.value.map(item => item.value))])
 const scopedUsage = computed(() => directory.value
   ? environmentUsage.value.filter(row => sessionMap.value.get(agySessionKey(row.source, row.id))?.project === directory.value)
   : environmentUsage.value)
+
+function applyScope(payload: { environment: string; directory: string }) {
+  source.value = payload.environment
+  directory.value = payload.directory
+}
 
 function empty(key: string, label = key): CodexUsageBucket {
   return { key, label, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0, requestCount: 0, estimatedCostUsd: null }
@@ -59,8 +81,7 @@ const metric = computed(() => [
 ])
 watch([source, directory, range], () => { openModel.value = ''; poster.value = undefined })
 watch(() => props.active, active => { if (!active) poster.value = undefined })
-watch(sources, values => { if (source.value && !values.includes(source.value)) source.value = '' })
-watch(source, () => { directory.value = '' })
+watch(sources, values => { if (source.value && !values.includes(source.value)) { source.value = ''; directory.value = '' } })
 watch(directories, paths => { if (directory.value && !paths.includes(directory.value)) directory.value = '' })
 
 function summarize(window: UsageRange) {
@@ -131,19 +152,15 @@ function share() {
       <p v-if="failure || report.errors.length" class="agy-usage-note" role="alert">{{ failure || report.errors.join(' · ') }}</p>
       <section class="agy-usage-summary" aria-label="用量汇总">
         <header class="agy-usage-controls">
-          <div class="usage-scope-filters">
-            <div class="usage-scope-field">
-              <span>环境</span>
-              <OptionSelect :model-value="source" :options="environmentOptions" aria-label="用量环境"
-                :menu-width="200" @update:model-value="source = String($event)" />
-            </div>
-            <div class="usage-scope-field">
-              <span>目录</span>
-              <OptionSelect :model-value="directory" :options="directoryOptions"
-                aria-label="用量目录" :disabled="!directories.length" :title="directory || '全部目录'"
-                :menu-width="360" @update:model-value="directory = String($event)" />
-            </div>
-          </div>
+          <ScopePicker
+            v-if="environmentOptions.length || directoryOptions.length"
+            :environment="source"
+            :directory="directory"
+            :environments="environmentOptions"
+            :directories="directoryOptions"
+            aria-label="用量筛选范围"
+            @change="applyScope"
+          />
           <nav class="usage-ranges seg" aria-label="统计窗口">
             <button v-for="option in ranges" :key="option.value" class="seg-btn" :class="{ on: range === option.value }"
               :aria-pressed="range === option.value" type="button" @click="range = option.value">{{ option.label }}</button>
@@ -185,7 +202,6 @@ function share() {
   </div>
 </template>
 
-<style scoped src="../shared/usage-scope-filters.css"></style>
 <style scoped>
 .agy-usage { display: flex; flex-direction: column; gap: 14px; }
 .agy-usage-summary { padding: 14px 16px; border: 1px solid var(--accent-border); border-radius: var(--radius-lg); background: var(--hero-bg); }

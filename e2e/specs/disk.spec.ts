@@ -1,7 +1,25 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { bootUnlocked } from '../helpers'
 
 test.use({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/132.0.0.0' })
+
+async function expectCenteredStage(page: Page) {
+  const stage = page.locator('.disk-page .stage')
+  await expect(stage.locator('canvas')).toBeInViewport({ratio: 1})
+  const layout = await stage.evaluate(el => {
+    const page = el.parentElement!.getBoundingClientRect()
+    const center = page.x + page.width / 2
+    const canvas = el.querySelector('canvas')!.getBoundingClientRect()
+    const tasks = el.querySelector('.steps')?.getBoundingClientRect()
+    const offsets = Array.from(el.querySelectorAll('canvas,.readout,h2,.buttons,.steps')).map(node => {
+      const rect = node.getBoundingClientRect()
+      return Math.abs(rect.x + rect.width / 2 - center)
+    })
+    return { offset: Math.max(...offsets), below: !tasks || tasks.top >= canvas.bottom }
+  })
+  expect(layout.offset).toBeLessThan(1)
+  expect(layout.below).toBe(true)
+}
 
 test('disk preview needs a fresh scan and explicit confirmation', async ({ page }) => {
   await bootUnlocked(page, { settings: { disk_enabled: 'true' } }, '/notes')
@@ -33,7 +51,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
           return {limits:{'C:\\':args.request.setting[1]},low:args.request.setting[1] === 100 ? ['C:\\'] : []}
         case 'distros': return { Ubuntu: 'ext4.vhdx' }
         case 'probeWsl': return {token:'offline-'+(++checks),rows:[
-          {name:'Ubuntu',path:'D:\\Linux\\Ubuntu\\ext4.vhdx',reason:checks === 1 ? '虚拟磁盘正被占用' : null}
+          {name:'Ubuntu',path:'D:\\Linux\\Ubuntu\\ext4.vhdx',canTrim:true,reason:checks === 1 ? '虚拟磁盘正被占用' : null}
         ]}
         case 'compact': return { before: 5e10, after: 4e10 }
         case 'files': return args.request.id === 2 ? [
@@ -61,9 +79,12 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
         case 'prepareRecycle': return args.request.permanent ? {ticket:'delete',rows:[
           {path:'C:\\Dev\\Tests',files:12,bytes:2e9},{path:'C:\\Dev\\notes.txt',files:1,bytes:32768}
         ]} : {ticket:'ticket1',rows:[{path:large[3][0],files:1,bytes:400e6}]}
-        case 'clean': if (args.request.token === 'once') return { root,large,removed:0,skipped:1,bytes:0,token:'retry',
-          failures:[{path:'C:\\Temp\\b.tmp',reason:'文件正在使用'}],retry:[{path:'C:\\Temp\\b.tmp',kind:'临时文件',bytes:512}] }
-          return { root,large,token:'after',retry:[],failures:[],removed: 1, skipped: 0, bytes: 512 }
+        case 'clean': {
+          const keep = {path:'C:\\Temp\\keep.tmp',kind:'临时文件',bytes:123}
+          if (args.request.token === 'once') return { root,large,removed:0,skipped:1,bytes:0,token:'retry',
+          failures:[{path:'C:\\Temp\\b.tmp',reason:'文件正在使用'}],retryIndices:[1],items:[keep,{path:'C:\\Temp\\b.tmp',kind:'临时文件',bytes:512}] }
+          return { root,large,token:'after',items:[keep],retryIndices:[],failures:[],removed: 1, skipped: 0, bytes: 512 }
+        }
         case 'linuxCache': return {token:'fixture',root:false,rows:[{label:'/var/tmp',total:300e9,count:42,bytes:200e9,skipped:2}]}
         case 'wsl': return { total: 300, used: 100, free: 200 }
       }
@@ -122,7 +143,8 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
     await expect(view).not.toContainText(/剩余空间提醒|自定义清理规则/)
     await page.screenshot({ path:test.info().outputPath('width'+width+'.png') })
   }
-  await expect(page.getByLabel('选择类别 临时文件')).toBeChecked()
+  await expect(page.getByLabel('选择整组 推荐清理')).toBeChecked()
+  await expect(page.getByLabel('选择类别 Rust 增量缓存')).not.toBeChecked()
   await expect(page.getByLabel('选择类别 Rust 依赖中间文件')).not.toBeChecked()
   await click('取消全选')
   await click('统计周期')
@@ -136,7 +158,7 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await closeSettings()
   await expect(page.getByText(/剩余空间低于 100/)).toBeVisible()
   await click('检查该目录')
-  await click('推荐选择')
+  await page.getByLabel('选择类别 Rust 增量缓存').check()
   await expect(page.getByText(/预计可达到提醒线/)).toBeVisible()
   await click('取消全选')
   await click('取消限定')
@@ -144,10 +166,10 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await choose(reminder,'关闭')
   await closeSettings()
   await click('检查该目录')
-  await expect(page.getByLabel('选择类别 临时文件')).toHaveCount(0)
+  await expect(page.getByLabel('选择整组 推荐清理')).toHaveCount(0)
   await click('取消限定')
   await expect(page.getByLabel(/libdemo/)).toHaveCount(0)
-  const temp = page.getByLabel('选择类别 临时文件')
+  const temp = page.getByLabel('选择整组 推荐清理')
   await temp.check()
   await expect(page.getByText(/已选 1 个类别 · 63 个文件/)).toBeVisible()
   await click('查看明细 临时文件')
@@ -167,6 +189,8 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await expect(page.getByText(/已选 1 个类别 · 1 个文件/)).toBeVisible()
   await click('取消全选')
   await click('推荐选择')
+  await expect(page.getByLabel('选择类别 Rust 增量缓存')).not.toBeChecked()
+  await page.getByLabel('选择类别 Rust 增量缓存').check()
   await expect(page.getByLabel('选择类别 Rust 依赖中间文件')).not.toBeChecked()
   await expect(page.getByLabel('选择类别 规则 · 编译日志')).not.toBeChecked()
   await expect(page.getByText(/已选 2 个类别 · 65 个文件/)).toBeVisible()
@@ -280,6 +304,11 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await page.getByRole('button', {name:/^WSL 虚拟磁盘/}).click()
   expect((await calls()).some((c:any) => c.action === 'wsl')).toBe(false)
   await expect(page.getByText('虚拟磁盘正被占用')).toBeVisible()
+  await click('深度压缩')
+  await expect(page.getByRole('dialog')).toContainText('fstrim /')
+  await expect(page.getByRole('dialog')).toContainText('未保存的数据可能丢失')
+  await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click()
+  expect((await calls()).some((c:any) => c.action === 'compact')).toBe(false)
   await expect(page.getByText('压缩虚拟磁盘')).toHaveCount(0)
   await page.screenshot({path:test.info().outputPath('blocked.png')})
   await click('重新检测')
@@ -295,7 +324,9 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   expect((await calls()).some((c: any) => c.action === 'compact')).toBe(false)
   await click('压缩虚拟磁盘')
   await click('已备份，开始压缩')
-  await expect(page.getByText(/Ubuntu 压缩完成/)).toBeVisible()
+  await expect(page.getByRole('heading',{name:'虚拟磁盘压缩完成'})).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('Ubuntu · 46.57 GiB → 37.25 GiB')
+  await click('返回磁盘空间')
   expect(await calls()).toContainEqual({ action: 'compact', token: 'offline-2', distro: 'Ubuntu' })
   await expect(page.getByText('压缩虚拟磁盘')).toHaveCount(0)
   await click('读取内部空间')
@@ -310,6 +341,11 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await click('重新检测')
   await expect(page.getByText('压缩虚拟磁盘')).toBeVisible()
   expect((await calls()).filter((c:any) => c.action === 'scan')).toHaveLength(1)
+  await click('深度压缩')
+  await click('已保存，停止并深度压缩')
+  await expect(page.getByRole('status')).toContainText('已执行 TRIM')
+  expect(await calls()).toContainEqual({ action:'compact', token:'offline-3', distro:'Ubuntu', trim:true })
+  await click('返回磁盘空间')
   await click('历史记录')
   await expect(page.getByText(/净变化/)).toBeVisible()
   await click('返回磁盘空间')
@@ -329,11 +365,13 @@ test('disk preview needs a fresh scan and explicit confirmation', async ({ page 
   await expect(page.getByText('文件正在使用')).toBeVisible()
   await click('重试失败项')
   await page.getByRole('dialog').getByRole('button',{name:'永久删除'}).click()
-  expect(await calls()).toContainEqual({ action:'clean', indices:[0],token:'retry' })
+  expect(await calls()).toContainEqual({ action:'clean', indices:[1],token:'retry' })
   await expect(page.getByText(/已删除 1 个/)).toContainText('当前可用空间没有增加')
   expect(await calls()).toContainEqual({ action: 'clean', indices: [1], token: 'once' })
   await expect(page.getByRole('heading',{name:'清理完成'})).toBeVisible()
   await click('返回列表')
+  await expect(page.getByLabel('选择整组 推荐清理')).toBeVisible()
+  await expect(page.getByLabel('选择整组 推荐清理')).not.toBeChecked()
   await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
   await expect.poll(calls).toContainEqual({action:'files',token:'after',id:2})
   await expect(page.getByRole('navigation',{name:'目录路径'})).toContainText('Dev')
@@ -408,10 +446,10 @@ test('one scan serves cleanup and the expandable directory list', async ({page})
   await expect(page.getByText('未发现清理候选或大文件')).toBeVisible()
   await expect(page.getByRole('button',{name:'查看目录'})).toBeVisible()
   await page.screenshot({path:test.info().outputPath('overview.png')})
-  await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL/)
+  await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL 虚拟磁盘/)
   await page.getByRole('button',{name:'查看目录'}).click()
   await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
-  await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL/)
+  await expect(page.locator('.disk-page')).not.toContainText(/开发缓存|WSL 虚拟磁盘/)
   await expect(hero).toContainText('可用空间')
   await expect(page.getByRole('button',{name:'重新扫描'})).toHaveCount(0)
   await expect.poll(requests).toEqual(['scan','files:scan1'])
@@ -424,9 +462,165 @@ test('one scan serves cleanup and the expandable directory list', async ({page})
   await expect.poll(requests).toEqual(['scan','files:scan1','scan','files:scan3'])
   await expect(page.getByRole('group',{name:'目录列表'})).toBeVisible()
   await expect(page.getByRole('button',{name:'重新扫描'})).toHaveCount(0)
-  await expect(page.locator('.disk-page')).not.toContainText('WSL')
+  await expect(page.locator('.disk-page')).not.toContainText('WSL 虚拟磁盘')
   await page.getByRole('button',{name:'历史记录'}).click()
   await expect(page.getByText(/Node\.js/)).toBeVisible()
+})
+
+test('manual review keeps large folders, WSL and file selections separate', async ({page})=>{
+  await bootUnlocked(page,{settings:{disk_enabled:'true'}},'/notes')
+  await page.evaluate(async()=>{
+    const path='/e2e/mocks/backend.ts'
+    const backend=(await import(/* @vite-ignore */ path)).getBackend()
+    const invoke=backend.invoke.bind(backend)
+    const gb=1024**3
+    const temp='C:\\Users\\demo\\AppData\\Local\\Temp\\'
+    const calls:any[]=[]
+    ;(window as any).diskCalls=calls
+    backend.invoke=async(command:string,args:any)=>{
+      if(command!=='disk_action')return invoke(command,args)
+      calls.push(args.request)
+      switch(args.request.action){
+        case 'drives':return {'C:\\':[952*gb,100*gb]}
+        case 'history':return []
+        case 'scan':return {
+          root:{children:[],direct:0,count:4,total:20*gb},token:'preview',large:[['C:\\Files\\QtCompile.zip',3*gb]],
+          history:[{at:Date.now(),total:952*gb,free:100*gb,caches:{},folders:{},files:[],wsl:{'ext4.vhdx':32*gb},skipped:0}],
+          items:[{kind:'Rust 增量构建产物',path:'C:\\dev\\custom\\debug\\incremental\\crate\\s-test\\metadata.rmeta',bytes:12*gb}],
+          tempFolders:[{id:3,path:temp+'install',count:32,bytes:2*gb,installer:true},
+            {id:4,path:temp+'other',count:18,bytes:gb,installer:false},
+            ...Array.from({length:101},(_,i)=>({id:i+5,path:temp+'playwright_chromiumdev_profile-'+String(i).padStart(6,'0'),count:0,bytes:0,installer:false,test:'Playwright'}))],
+        }
+        case 'prepareRecycle':return {ticket:'folder',rows:[{path:temp+'install',bytes:2*gb,files:32}]}
+        case 'distros':return {Ubuntu:'ext4.vhdx'}
+        case 'probeWsl':return {token:'offline',rows:[{name:'Ubuntu',path:'ext4.vhdx',reason:'正在使用'}]}
+        case 'wsl':return {total:500*gb,free:480*gb,used:20*gb}
+        case 'linuxCache':return {root:false,rows:[],projects:[{label:'~/dev/target',total:9*gb,incremental:4*gb}],
+          tempFolders:[{label:'/var/tmp/old',total:2*gb,idleDays:9}]}
+        default:throw Error('Unexpected '+args.request.action)
+      }
+    }
+  })
+  await page.getByRole('link',{name:'磁盘空间'}).click()
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  await click('开始扫描')
+  await expect(page.locator('.estimate')).toContainText('12.00 GiB')
+  await expect(page.getByText('已选预计释放 0 B')).toBeVisible()
+  await expect(page.getByRole('button',{name:'立即清理'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:/最大压缩包 · QtCompile/})).toBeVisible()
+  await expect(page.getByText(/复核临时目录 · 1 个/)).toBeVisible()
+  await page.getByLabel('选择类别 Playwright').check()
+  await expect(page.getByText('移至回收站 101 个目录 · 0 B')).toBeVisible()
+  await click('取消全选')
+  await page.getByLabel('选择类别 VS 安装残留').check()
+  await click('立即清理')
+  await expect(page.getByRole('dialog')).toContainText('1 个完整目录移入回收站')
+  await page.getByRole('dialog').getByRole('button',{name:'取消'}).click()
+  const calls=()=>page.evaluate(()=>(window as any).diskCalls)
+  expect(await calls()).toContainEqual({action:'prepareRecycle',token:'preview',targets:[{folder:3}],classified:true})
+  await click('查看 WSL 占用 · 32.00 GiB')
+  await expect(page.getByRole('button',{name:'分析 Linux 缓存'})).toBeEnabled()
+  expect((await calls()).some((r:any)=>['wsl','linuxCache'].includes(r.action))).toBe(false)
+  await click('分析 Linux 缓存')
+  await expect(page.getByText(/其中增量缓存 4.00 GiB/)).toBeVisible()
+  await expect(page.getByText('/var/tmp/old',{exact:false})).toBeVisible()
+  await expect(page.getByRole('button',{name:'清理 Linux 缓存'})).toHaveCount(0)
+  expect((await calls()).some((r:any)=>['clean','cleanLinux','recycle'].includes(r.action))).toBe(false)
+})
+
+test('one confirmation runs folder, file, Linux and compact tasks on the refreshed index',async({page})=>{
+  await bootUnlocked(page,{settings:{disk_enabled:'true'}},'/notes')
+  await page.evaluate(async()=>{
+    const path='/e2e/mocks/backend.ts'
+    const backend=(await import(/* @vite-ignore */ path)).getBackend()
+    const invoke=backend.invoke.bind(backend)
+    const gb=1024**3
+    const dir='C:\\Users\\demo\\AppData\\Local\\Temp\\12345678.vsi'
+    const file={kind:'临时文件',path:'C:\\Temp\\unrelated.tmp',bytes:gb}
+    const snap={at:Date.now(),total:500*gb,free:40*gb,caches:{},folders:{},files:[],wsl:{},skipped:0}
+    const ubuntu={name:'Ubuntu',path:'C:\\Ubuntu\\ext4.vhdx',bytes:36*gb,canTrim:true,
+            report:{used:12*gb,root:false,rows:[{label:'/var/tmp',total:9*gb,count:31,bytes:7*gb,skipped:0},{label:'~/.cache',total:gb,count:4,bytes:gb,skipped:0}]}}
+    const index={root:{children:[],direct:0,count:2,total:20*gb},large:[],tempFolders:[]}
+    const calls:any[]=[]
+    ;(window as any).diskCalls=calls
+    backend.invoke=async(command:string,args:any)=>{
+      if(command!=='disk_action')return invoke(command,args)
+      const r=args.request
+      calls.push(r)
+      switch(r.action){
+        case 'drives':return {'C:\\':[snap.total,snap.free]}
+        case 'history':return []
+        case 'scan':return {...index,token:'s',history:[snap],
+          items:[{...file,path:dir+'\\data.tmp'},file],
+          tempFolders:[{id:4,path:dir,installer:true,bytes:2*gb,count:32}],
+          guests:[ubuntu,
+            {name:'Debian',path:'C:\\Debian\\ext4.vhdx',bytes:2*gb,canTrim:true,note:'已停止，未启动检查'}]}
+        case 'prepareRecycle':return {ticket:'ticket',rows:[{path:dir,bytes:2*gb,files:32}]}
+        case 'recycle':return {...index,items:[file],token:'r',changed:true}
+        case 'clean':return {...index,bytes:gb,token:'c',items:[],retryIndices:[],removed:1,skipped:0,failures:[]}
+        case 'cleanGuest': {
+          Object.assign(ubuntu.report.rows[0],{stale:true})
+          return {removed:0,skipped:0,stale:1,guest:ubuntu}
+        }
+        case 'progress':return {step:'同步文件系统'}
+        case 'compactGuest':return await new Promise(resolve=>{
+          ;(window as any).finishTrim=()=>{snap.free+=10*gb;resolve({before:36*gb,after:27*gb,guest:{...ubuntu,canTrim:false,bytes:27*gb}})}
+        })
+        default:throw Error(r.action)
+      }
+    }
+  })
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  const calls=()=>page.evaluate(()=>(window as any).diskCalls)
+  await page.getByRole('link',{name:'磁盘空间'}).click()
+  await expect(page.getByLabel('扫描时启动已停止的 WSL')).not.toBeChecked()
+  await click('开始扫描')
+  await expect(page.getByText('已停止，未启动检查')).toBeVisible()
+  await expect(page.getByLabel('Ubuntu 深度压缩')).not.toBeChecked()
+  await page.getByLabel('选择类别 VS 安装残留').check()
+  await page.getByLabel('选择 Ubuntu 全部任务（含深度压缩）').check()
+  await expect(page.getByLabel('Ubuntu /var/tmp')).toBeChecked()
+  await expect(page.getByLabel('Ubuntu 深度压缩')).toBeChecked()
+  await page.getByLabel('Ubuntu ~/.cache').uncheck()
+  await expect(page.getByText('已选预计释放 1.00 GiB')).toBeVisible()
+  await page.screenshot({path:test.info().outputPath('unified.png')})
+  await click('立即清理')
+  const dialog=page.getByRole('dialog')
+  await expect(dialog).toContainText('1 个文件')
+  await expect(dialog).toContainText('回收站')
+  await expect(dialog).toContainText('fstrim /')
+  await expect(dialog).not.toContainText('Debian')
+  await dialog.getByRole('button',{name:'取消'}).click()
+  expect((await calls()).some((r:any)=>['clean','recycle','cleanGuest','compactGuest'].includes(r.action))).toBe(false)
+  await click('立即清理')
+  await click('已保存，清理并压缩')
+  await expect(page.getByText('同步文件系统')).toBeVisible()
+  await expectCenteredStage(page)
+  await page.screenshot({path:test.info().outputPath('progress.png')})
+  await page.evaluate(()=>(window as any).finishTrim())
+  await expect(page.getByRole('heading',{name:'清理结束，部分任务未完成'})).toBeVisible()
+  await expect(page.getByText('10.00 GiB',{exact:true})).toBeVisible()
+  await expect(page.getByText(/回收 9.00 GiB/)).toBeVisible()
+  await expectCenteredStage(page)
+  await expect(page.getByRole('button',{name:'返回列表'})).toBeInViewport({ratio:1})
+  await page.screenshot({path:test.info().outputPath('mixed-result.png'),animations:'disabled'})
+  await page.setViewportSize({width:800,height:600})
+  await expectCenteredStage(page)
+  await expect(page.getByRole('button',{name:'返回列表'})).toBeInViewport({ratio:1})
+  await page.screenshot({path:test.info().outputPath('mixed-small.png'),animations:'disabled'})
+  expect((await calls()).filter((r:any)=>['clean','recycle','cleanGuest','compactGuest'].includes(r.action))).toEqual([
+    {action:'recycle',token:'s',ticket:'ticket'},
+    {action:'clean',token:'r',indices:[0]},
+    {action:'cleanGuest',token:'c',distro:'Ubuntu',scopes:['/var/tmp']},
+    {action:'compactGuest',token:'c',distro:'Ubuntu'},
+  ])
+  await click('返回列表')
+  await expect(page.getByLabel('Ubuntu /var/tmp')).toBeDisabled()
+  await expect(page.getByLabel('Ubuntu ~/.cache')).toBeEnabled()
+  await expect(page.getByLabel('Ubuntu ~/.cache')).not.toBeChecked()
+  await expect(page.getByLabel('Ubuntu 深度压缩')).toHaveCount(0)
+  await expect(page.getByLabel('Debian 深度压缩')).toBeEnabled()
+  await expect(page.getByLabel('选择类别 VS 安装残留')).toHaveCount(0)
 })
 
 test('rapid build growth, distinct hashes and report retention', async ({page})=>{
@@ -577,7 +771,7 @@ test('cleanup uses native counters and measures free space independently of dele
         case 'clean':return await new Promise(resolve=>{
           (window as any).completeCleanup=()=>{
             finished=true
-            resolve({removed:1200,skipped:0,bytes:1200*gb/128,token:'updated',failures:[],retry:[],large:[],
+            resolve({removed:1200,skipped:0,bytes:1200*gb/128,token:'updated',failures:[],items:[],retryIndices:[],large:[],
               root:{children:[{id:1,name:'Documents',count:3,bytes:gb}],count:3,direct:0,total:gb}})
 
           }
@@ -589,6 +783,7 @@ test('cleanup uses native counters and measures free space independently of dele
   const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
   await page.getByRole('link',{name:'磁盘空间'}).click()
   await click('开始扫描')
+  await page.getByLabel('选择类别 Rust 增量缓存').check()
   await click('立即清理')
   await click('永久删除')
   const progress=page.getByRole('progressbar',{name:'清理进度'})
@@ -596,6 +791,7 @@ test('cleanup uses native counters and measures free space independently of dele
   await expect(page.getByText('正在清理临时文件')).toBeVisible()
   await expect(page.getByText('已清理 6.25 GiB')).toBeVisible()
   await expect(page.getByRole('button',{name:'空间管理'})).toHaveCount(0)
+  await expectCenteredStage(page)
   await page.screenshot({path:test.info().outputPath('running.png')})
   await page.evaluate(()=>(window as any).completeCleanup())
   await expect(page.getByText('7.00 GiB',{exact:true})).toBeVisible()
@@ -604,6 +800,7 @@ test('cleanup uses native counters and measures free space independently of dele
   await page.locator('.disk-page .stage.done').evaluate(async el=>{
     await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished))
   })
+  await expectCenteredStage(page)
   await page.screenshot({path:test.info().outputPath('done.png')})
   await click('查看目录')
   await expect(page.getByText('kept.log',{exact:true})).toBeVisible()
@@ -627,12 +824,12 @@ test('scan counts, cancellation and failed cleanup do not leave stale results',a
       switch(args.request.action){
         case 'drives':return {'C:\\':[snap.total,snap.free]}
         case 'history':return scans>1?[snap]:[]
-        case 'progress':return 362496
+        case 'progress':return {count:362496,totals:{'临时文件':2**30,'Rust 依赖中间文件':2**31},folders:3,guest:'Ubuntu'}
         case 'scan':
           if(++scans===1)await new Promise<void>((_,reject)=>{stop=()=>reject(new Error('扫描已取消'))})
           return {token:'session'+scans,items:[item],history:[snap],root:{children:[],count:1,total:item.bytes,direct:item.bytes},large:[]}
         case 'cancel':stop();return null
-        case 'clean':return {root:{children:[],count:1,total:item.bytes,direct:item.bytes},large:[],removed:0,skipped:1,bytes:0,failures:[{path:item.path,reason:'文件正在使用'}],retry:[item],token:'retry'}
+        case 'clean':return {root:{children:[],count:1,total:item.bytes,direct:item.bytes},large:[],removed:0,skipped:1,bytes:0,failures:[{path:item.path,reason:'文件正在使用'}],items:[item],retryIndices:[0],token:'retry'}
         default:throw Error('Unexpected action '+args.request.action)
       }
     }
@@ -647,8 +844,17 @@ test('scan counts, cancellation and failed cleanup do not leave stale results',a
   await click('开始扫描')
   const scan=page.getByRole('progressbar',{name:'扫描进度'})
   await expect(scan).toHaveAttribute('aria-valuetext','已检查 362496 项')
+  await expect(scan).toContainText('3.00 GiB')
+  await expect(page.getByLabel('任务进度')).toContainText('3 个目录')
+  await expect(page.getByLabel('任务进度')).toContainText('Ubuntu')
   await expect(scan).not.toHaveAttribute('aria-valuenow',/.+/)
-  await page.screenshot({path:test.info().outputPath('scanning.png')})
+  for (const [width,height] of [[800,600],[1280,720],[1440,900],[1040,690]]) {
+    await page.setViewportSize({width,height})
+    await expectCenteredStage(page)
+    await expect(page.getByRole('button',{name:'取消扫描'})).toBeInViewport({ratio:1})
+    await expect.poll(()=>page.getByLabel('任务进度').evaluate(el=>el.scrollHeight-el.clientHeight)).toBe(0)
+    await page.screenshot({path:test.info().outputPath('scanning-'+width+'.png')})
+  }
   await click('取消扫描')
   await expect(scan).toHaveCount(0)
   await click('关闭提示')
@@ -661,10 +867,10 @@ test('scan counts, cancellation and failed cleanup do not leave stale results',a
       await page.getByRole('link',{name:/笔记/}).first().click()
       await enter()
     }else await click('返回列表')
-    await expect(hero).toContainText('可用空间')
+    await expect(hero).toContainText('可清理文件 · 1 项')
     await expect(failed).toHaveCount(0)
     await expect(page.getByRole('button',{name:'重试失败项'})).toHaveCount(0)
-    await expect(page.getByRole('button',{name:'立即清理'})).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'立即清理'})).toBeDisabled()
   }
   await page.screenshot({path:test.info().outputPath('returned.png')})
 })

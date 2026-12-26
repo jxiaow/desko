@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest'
 import { diagnosis, isIgnored, cacheProjects, selectionImpact, cacheFolder, groupsFor, priorityDrive, suggestedIndices } from './advice'
 
+it('keeps temporary backups manual even when the space deficit is large', () => {
+  const rows = [{kind:'临时备份文件', path:'important.bak', index:0, bytes:512}]
+  expect(suggestedIndices(rows,[],1024)).toEqual([])
+  expect(selectionImpact(rows)).toContain('永久删除所选备份')
+})
+
 it('prioritizes actual alert deficits then free fraction', () => {
   const drives: Record<string,[number,number]> = { C:[100e9,30e9], D:[500e9,40e9] }
   expect(priorityDrive(drives, {})).toBe('D')
@@ -18,8 +24,8 @@ it('stops at the remaining deficit, excludes custom rules and keeps original ind
   const rows = ['规则 · 临时文件','临时文件','Rust 增量缓存','临时文件'].map((kind,i) =>
     ({kind, path:String(i), index:9-i, bytes:10-i}))
   expect(groupsFor(rows)[0]).toEqual({kind:'临时文件', count:2, bytes:16})
-  expect(suggestedIndices(rows,[8],8)).toEqual([7])
-  expect(suggestedIndices(rows,[],0)).toEqual([8,7,6])
+  expect(suggestedIndices(rows,[8],8)).toEqual([6])
+  expect(suggestedIndices(rows,[],0)).toEqual([8,6])
 })
 
 it('only explains the risks of the actual selection, including files outside the active filter', () => {
@@ -75,4 +81,18 @@ it('offers sizeable Rust build selections on a first scan without claiming growt
   const root='C:\\Dev\\MoxuBuild\\target\\debug\\deps'
   const item={kind:'Rust 近期构建文件',path:root+'\\libdemo-0123456789abcdef.rlib',bytes:2**30}
   expect(diagnosis({['Rust 构建产物 · '+root]:2**31},{},[item])).toMatchObject({title:'MoxuBuild',growth:0,buildBytes:2**30})
+})
+
+it('groups custom Cargo roots without preselecting extra findings',()=>{
+  const root='C:\\Dev\\target\\core-service\\'
+  const deps='Rust 构建产物 · '+root+'release\\deps'
+  const inc='Rust 增量缓存 · '+root+'debug\\incremental'
+  const rows=['Rust 增量构建产物','近期临时文件','桌面应用网页缓存','Rust 独立构建产物','Rust 共享增量缓存'].map((kind,index)=>({
+    kind,index,bytes:2**30,path:index?'C:\\Temp\\other':root+'debug\\incremental\\unit\\s-id\\metadata.rmeta',
+  }))
+  expect(suggestedIndices(rows,[],0)).toEqual([])
+  expect(selectionImpact(rows)).not.toContain('自定义')
+  expect(diagnosis({[deps]:2**31,[inc]:2**30},{},rows)).toMatchObject({
+    title:'core-service',root,available:2**30,bytes:3*2**30,
+  })
 })

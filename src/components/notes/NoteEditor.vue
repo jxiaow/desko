@@ -37,6 +37,7 @@ import ImageNodeView from './ImageNodeView.vue'
 import NoteScrollTop from './NoteScrollTop.vue'
 import NoteBlockControls from './NoteBlockControls.vue'
 import { moveNoteBlock, noteBlockAt, noteBlockNeighbor } from '../../utils/noteBlocks'
+import { deleteEmptyMiddleListItem, mergeAdjacentLists } from '../../utils/noteLists'
 import type { IconName } from '../../utils/icons'
 
 const pageActive = usePageActive()
@@ -88,6 +89,33 @@ const NoteRhythm = Extension.create({
         },
         props: {
           decorations(state) { return this.getState(state) },
+        },
+      }),
+    ]
+  },
+})
+
+const NoteListContinuity = Extension.create({
+  name: 'noteListContinuity',
+  priority: 200,
+  addKeyboardShortcuts() {
+    return {
+      Backspace: ({ editor }) => {
+        if (editor.view.composing) return false
+        const tr = deleteEmptyMiddleListItem(editor.state)
+        if (!tr) return false
+        editor.view.dispatch(tr)
+        return true
+      },
+    }
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('noteListContinuity'),
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some(tr => tr.docChanged)) return null
+          return mergeAdjacentLists(newState)
         },
       }),
     ]
@@ -622,6 +650,7 @@ const editor = useEditor({
     NoteImage,
     NoteFile,
     NoteRhythm,
+    NoteListContinuity,
     NoteReminderDecorations,
   ],
   onCreate: ({ editor }) => {

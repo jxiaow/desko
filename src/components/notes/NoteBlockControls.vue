@@ -43,7 +43,12 @@ function layout() {
   }
   const region = root.getBoundingClientRect()
   const rect = node.getBoundingClientRect()
-  position.value = { x: rect.left - region.left - 24, y: rect.top - region.top }
+  // For ordered/bullet list items, ::marker sits in the parent list's left padding;
+  // anchor the handle outside the parent list edge so it never overlaps list numbers or bullets.
+  const listAnchor = active.value?.node.type.name === 'listItem' && node.parentElement instanceof HTMLElement
+    ? node.parentElement.getBoundingClientRect().left
+    : rect.left
+  position.value = { x: listAnchor - region.left - 24, y: rect.top - region.top }
 }
 
 function selectionChanged() {
@@ -57,14 +62,23 @@ function contentChanged() {
   selectionChanged()
 }
 
-function blockAtElement(element: EventTarget | null) {
+function blockAtElement(element: EventTarget | null, clientY?: number) {
   if (!(element instanceof Element)) return null
   const { view } = props.editor
   if (!view.dom.contains(element) || element === view.dom) return null
   let block: Element | null = element.closest('li')
   if (!block || !view.dom.contains(block)) {
-    block = element
-    while (block.parentElement && block.parentElement !== view.dom) block = block.parentElement
+    if ((element.tagName === 'OL' || element.tagName === 'UL') && clientY !== undefined) {
+      const items = Array.from(element.children).filter(child => child.tagName === 'LI')
+      block = items.find(item => {
+        const itemRect = item.getBoundingClientRect()
+        return clientY >= itemRect.top && clientY <= itemRect.bottom
+      }) ?? null
+      if (!block) return null
+    } else {
+      block = element
+      while (block.parentElement && block.parentElement !== view.dom) block = block.parentElement
+    }
   }
   const parent = block.parentNode
   if (!parent) return null
@@ -74,7 +88,7 @@ function blockAtElement(element: EventTarget | null) {
 
 function pointerMove(event: PointerEvent) {
   if (menuOpen.value || dragging.value || props.suppressed) return
-  const block = blockAtElement(event.target)
+  const block = blockAtElement(event.target, event.clientY)
   if (block) hovered.value = block.pos
 }
 function resetHover() {
@@ -135,7 +149,7 @@ function clearDrop() {
 
 function updateDrop(x: number, y: number) {
   const current = dragging.value
-  const clicked = blockAtElement(document.elementFromPoint(x, y))
+  const clicked = blockAtElement(document.elementFromPoint(x, y), y)
   if (!current || !clicked || current.doc !== props.editor.state.doc) { clearDrop(); return }
   const target = noteBlockDropTarget(props.editor.state.doc, current.source, clicked)
   const node = props.editor.view.nodeDOM(target.pos)

@@ -1,3 +1,4 @@
+use super::temp::Kind;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,18 @@ struct Node {
 pub struct Tree {
     nodes: Vec<Node>,
     pub large: Vec<(String, u64)>,
+    // Kept out of the top-100 cache ranking and the permanent file cleanup.
+    temp: BTreeMap<usize, (PathBuf, Kind)>,
+}
+
+#[derive(Serialize)]
+pub struct TempFolder<'a> {
+    pub id: usize,
+    pub path: &'a Path,
+    pub bytes: u64,
+    pub count: u64,
+    pub installer: bool,
+    pub test: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -41,7 +54,61 @@ impl Tree {
         Self {
             nodes: vec![Node::default()],
             large: vec![],
+            temp: BTreeMap::new(),
         }
+    }
+    pub(super) fn track_temp(&mut self, id: usize, path: &Path, kind: Kind) {
+        self.temp.insert(id, (path.into(), kind));
+    }
+    pub(super) fn skip_temp(&mut self, id: Option<usize>) {
+        if let Some(id) = id {
+            self.temp.remove(&id);
+        }
+    }
+    pub(super) fn file_scope(&self, id: usize) -> Option<&Path> {
+        let (root, kind) = self.temp.get(&id)?;
+        (*kind == Kind::Other).then_some(root.as_path())
+    }
+    #[cfg(windows)]
+    pub(super) fn review_kind(&self, path: &Path) -> Option<Kind> {
+        self.temp
+            .values()
+            .find_map(|(p, kind)| (p == path && *kind != Kind::Other).then_some(*kind))
+    }
+    pub fn temp_folders(&self) -> Vec<TempFolder<'_>> {
+        let mut folders = Vec::new();
+        for (&id, (path, kind)) in &self.temp {
+            let node = &self.nodes[id];
+            if (*kind == Kind::Other && node.total < 64 << 20)
+                || node.detached
+                || self.branch(id).is_none()
+                || !kind.complete(path)
+            {
+                continue;
+            }
+            folders.push(TempFolder {
+                id,
+                path,
+                bytes: node.total,
+                count: node.count,
+                installer: *kind == Kind::Installer,
+                test: match kind {
+                    Kind::Playwright => Some("Playwright"),
+                    Kind::Pytest => Some("pytest"),
+                    _ => None,
+                },
+            });
+        }
+        folders.sort_by_key(|row| std::cmp::Reverse(row.bytes));
+        let mut generic = 0;
+        folders.retain(|row| {
+            if row.installer || row.test.is_some() {
+                return true;
+            }
+            generic += 1;
+            generic <= 100
+        });
+        folders
     }
     pub(super) fn add(&mut self, parent: usize, path: &Path) -> usize {
         let id = self.nodes.len();
@@ -88,13 +155,13 @@ impl Tree {
         let mut deleted_large = std::collections::HashSet::new();
         for item in removed {
             let node = &mut self.nodes[item.node];
-            let bytes = item.bytes.min(node.direct);
+            let bytes = item.file_size.min(node.direct);
             node.direct -= bytes;
             self.adjust_totals(item.node, (bytes, 1), (0, 0));
             if let Some(bytes) = item.cache_key.as_ref().and_then(|k| caches.get_mut(k)) {
-                *bytes = bytes.saturating_sub(item.bytes);
+                *bytes = bytes.saturating_sub(item.file_size);
             }
-            if item.bytes >= 100 * 1024 * 1024 {
+            if item.file_size >= 100 * 1024 * 1024 {
                 deleted_large.insert(item.path.as_path());
             }
         }
@@ -252,6 +319,7 @@ fn cleanup_preserves_folders_and_files_not_removed() {
     let bytes = 128 * 1024 * 1024;
     let item = crate::Candidate {
         node,
+        temp_scope: None,
         cache_key: Some("cache".into()),
         bytes,
         path: "gone.bin".into(),
@@ -260,6 +328,9 @@ fn cleanup_preserves_folders_and_files_not_removed() {
         modified: std::time::SystemTime::now(),
         #[cfg(windows)]
         identity: [0; 3],
+        #[cfg(windows)]
+        links: 1,
+        file_size: bytes,
     };
     tree.file(node, bytes, &item.path);
     tree.file(node, bytes, Path::new("busy.bin"));

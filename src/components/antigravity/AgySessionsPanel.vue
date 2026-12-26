@@ -8,7 +8,8 @@ import { formatTokenCount } from '../../utils/codexUsage'
 import { writeClipboardText } from '../../utils/clipboard'
 import CodexLoadingSkeleton from '../codex/CodexLoadingSkeleton.vue'
 import AppIcon from '../shared/AppIcon.vue'
-import OptionSelect from '../shared/OptionSelect.vue'
+import ScopePicker, { type ScopeDirectoryOption } from '../shared/ScopePicker.vue'
+import { buildDirectoryShortNames, shortEnvironmentLabel } from '../../utils/scopeDirectory'
 
 const props = defineProps<{ report?: AgyHistory; pending: boolean; failure: string; query: string; searchBody: boolean; locate: string }>()
 const emit = defineEmits<{ retry: []; located: [] }>()
@@ -36,15 +37,43 @@ const time = (stamp: number) => new Date(stamp * 1000).toLocaleString('zh-CN', {
 const all = computed(() => props.report?.sessions ?? [])
 const sources = computed(() => [...new Set(all.value.map(row => row.source))]
   .sort((a, b) => Number(b === 'Windows') - Number(a === 'Windows') || a.localeCompare(b)))
-const projects = computed(() => [...new Set(all.value.filter(row => !source.value || row.source === source.value).map(row => row.project).filter(Boolean))].sort())
-const projectOptions = computed(() => [
-  { value: '', label: '全部目录' },
-  ...projects.value.map(value => ({ value, label: projectName(value), title: value })),
-])
-const environmentOptions = computed(() => [
-  { value: '', label: '全部环境' },
-  ...sources.value.map(value => ({ value, label: value === 'Windows' ? 'Windows 原生' : `WSL · ${value}` })),
-])
+const environmentOptions = computed(() =>
+  sources.value.map(value => {
+    const label = value === 'Windows' ? 'Windows 原生' : `WSL · ${value}`
+    return { value, label, shortLabel: shortEnvironmentLabel(label) }
+  }))
+const directoryOptions = computed<ScopeDirectoryOption[]>(() => {
+  const byScope = new Map<string, { env: string; dir: string; count: number; recent: number }>()
+  for (const row of all.value) {
+    if (source.value && row.source !== source.value) continue
+    if (!row.project) continue
+    const mapKey = `${row.source}::${row.project}`
+    const existing = byScope.get(mapKey)
+    if (existing) {
+      existing.count += 1
+      existing.recent = Math.max(existing.recent, row.updatedAt)
+    } else {
+      byScope.set(mapKey, { env: row.source, dir: row.project, count: 1, recent: row.updatedAt })
+    }
+  }
+  const items = [...byScope.values()]
+  const shortNames = buildDirectoryShortNames(items.map(item => item.dir))
+  return items
+    .sort((a, b) => b.recent - a.recent || a.dir.localeCompare(b.dir))
+    .map(item => {
+      const envLabel = item.env === 'Windows' ? 'Windows 原生' : `WSL · ${item.env}`
+      return {
+        value: item.dir,
+        name: shortNames.get(item.dir) || projectName(item.dir),
+        path: item.dir,
+        environment: item.env,
+        envLabel: shortEnvironmentLabel(envLabel),
+        metric: `${item.count} 条`,
+      }
+    })
+})
+const projects = computed(() => [...new Set(directoryOptions.value.map(item => item.value))])
+const scopedSessionCount = computed(() => all.value.filter(row => !source.value || row.source === source.value).length)
 const normalized = computed(() => props.query.trim().toLowerCase())
 const rows = computed(() => all.value.filter(row =>
   (!project.value || row.project === project.value) && (!source.value || row.source === source.value)
@@ -56,6 +85,12 @@ const total = computed(() => rows.value.reduce((sum, row) => sum + agyTotal(row.
 function setEnvironment(value: string | number) {
   source.value = String(value)
   project.value = ''
+  if (source.value && selected.value?.source !== source.value) selectedKey.value = ''
+}
+
+function applySessionScope(payload: { environment: string; directory: string }) {
+  source.value = payload.environment
+  project.value = payload.directory
   if (source.value && selected.value?.source !== source.value) selectedKey.value = ''
 }
 
@@ -155,10 +190,16 @@ async function exportTranscript(row: AgySession) {
     <div v-else class="agy-session-browser" :class="{ 'has-detail': selected }">
       <div class="agy-list-pane">
         <div class="agy-session-filters">
-          <OptionSelect :model-value="source" :options="environmentOptions" aria-label="会话环境"
-            :menu-width="200" @update:model-value="setEnvironment" />
-          <OptionSelect :model-value="project" :options="projectOptions" aria-label="项目目录"
-            :menu-width="240" :title="project || '全部目录'" @update:model-value="project = String($event)" />
+          <ScopePicker
+            :environment="source"
+            :directory="project"
+            :environments="environmentOptions"
+            :directories="directoryOptions"
+            :all-metric="`${scopedSessionCount} 条`"
+            aria-label="会话筛选范围"
+            full-width
+            @change="applySessionScope"
+          />
         </div>
         <p class="agy-session-summary" role="status">{{ searching ? '正在搜索正文…' : `${rows.length} 条会话 · ${formatTokenCount(total)} Token` }}</p>
         <p v-if="failure || searchError || report.errors.length" class="agy-session-summary" role="alert">{{ failure || searchError || report.errors.join(' · ') }}</p>
@@ -224,8 +265,7 @@ async function exportTranscript(row: AgySession) {
 .agy-list-pane, .agy-session-detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .agy-session-detail, .agy-session-placeholder { border-inline-start: 1px solid var(--border); min-width: 0; }
 .agy-session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.agy-session-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 136px)); gap: 6px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.agy-session-filters :deep(.select) { width: 100%; min-width: 0; }
+.agy-session-filters { padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .agy-session-summary { margin: 0; padding: 6px 12px; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
 .agy-session-summary[role="alert"] { color: var(--warn); }
 .agy-session-list, .agy-message-list { overflow: auto; min-height: 0; overscroll-behavior: contain; }

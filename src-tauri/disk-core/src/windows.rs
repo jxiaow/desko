@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use std::os::windows::{
     ffi::OsStrExt,
     fs::{MetadataExt, OpenOptionsExt},
@@ -35,26 +36,207 @@ pub fn allocated(path: &Path) -> Option<u64> {
 }
 
 fn identity(file: &fs::File) -> Option<[u32; 3]> {
+    let (id, links) = file_id(file)?;
+    (links == 1).then_some(id)
+}
+
+fn file_id(file: &fs::File) -> Option<([u32; 3], u32)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
-        || info.nNumberOfLinks != 1
+        || info.nNumberOfLinks == 0
     {
         return None;
     }
-    Some([
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-    ])
+    Some((
+        [
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ],
+        info.nNumberOfLinks,
+    ))
 }
 
 pub(super) fn preview_identity(path: &Path) -> Option<[u32; 3]> {
+    let (id, links) = preview_id(path)?;
+    (links == 1).then_some(id)
+}
+
+fn preview_id(path: &Path) -> Option<([u32; 3], u32)> {
     let file = fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .ok()?;
-    identity(&file)
+    file_id(&file)
+}
+
+fn shared_object(path: &Path, local: &Path) -> bool {
+    path.starts_with(local)
+        && path
+            .extension()
+            .is_some_and(|ext| ext == "o" || ext == "obj")
+        && path.parent().is_some_and(finalized_session)
+        && cargo_profile(path).is_some_and(|profile| detached(profile, local))
+}
+
+pub(super) fn candidate_identity(
+    path: &Path,
+    local: Option<&Path>,
+    kind: &mut String,
+) -> Option<([u32; 3], u32)> {
+    let (id, links) = preview_id(path)?;
+    if links > 1 {
+        if !kind.starts_with("Rust ") || !shared_object(path, local?) {
+            return None;
+        }
+        *kind = "Rust 共享增量缓存".into();
+    }
+    Some((id, links))
+}
+
+// Run after top-N truncation. Every name must be present in this scan and in
+// the same incremental directory. Attribute physical bytes only once.
+pub(super) fn finish_link_groups(items: &mut Vec<Candidate>) {
+    let mut groups = BTreeMap::new();
+    for item in items.iter().filter(|i| i.links > 1) {
+        let root = item.path.ancestors().nth(3).unwrap();
+        let (first, count, valid) =
+            groups
+                .entry(item.identity)
+                .or_insert((root.to_owned(), 0u32, true));
+        *count += 1;
+        *valid &= first == root;
+    }
+    items.retain(|item| {
+        item.links == 1
+            || groups
+                .get(&item.identity)
+                .is_some_and(|(_, count, valid)| *valid && *count == item.links)
+    });
+    for item in items.iter_mut().filter(|i| i.links > 1) {
+        let (_, count, _) = groups.get_mut(&item.identity).unwrap();
+        *count -= 1;
+        let links = u64::from(item.links);
+        item.bytes = item.file_size / links + u64::from(u64::from(*count) < item.file_size % links);
+    }
+}
+
+pub struct CleanupBatch {
+    remaining: BTreeMap<[u32; 3], u32>,
+    checked_temp: BTreeMap<PathBuf, bool>,
+}
+impl CleanupBatch {
+    pub fn new<'a>(selected: impl Iterator<Item = &'a Candidate>) -> Self {
+        let mut remaining = BTreeMap::new();
+        let mut groups = BTreeMap::new();
+        for item in selected.filter(|i| i.links > 1) {
+            let (links, paths) = groups
+                .entry(item.identity)
+                .or_insert((item.links, BTreeSet::new()));
+            if preview_id(&item.path) == Some((item.identity, *links)) {
+                paths.insert(&item.path);
+            }
+        }
+        for (id, (links, paths)) in groups {
+            if paths.len() == links as usize {
+                remaining.insert(id, links);
+            }
+        }
+        Self {
+            remaining,
+            checked_temp: BTreeMap::new(),
+        }
+    }
+    pub fn remove(&mut self, item: &Candidate) -> Result<u64, String> {
+        if let Some(scope) = &item.temp_scope {
+            if !*self
+                .checked_temp
+                .entry(scope.root.clone())
+                .or_insert_with(|| temp::permits_files(scope))
+            {
+                return Err("临时目录包含活动、锁或工作文件，请重新扫描".into());
+            }
+        }
+        if item.links == 1 {
+            remove_with_links(item, 1)?;
+            return Ok(item.file_size);
+        }
+        let count = self
+            .remaining
+            .get_mut(&item.identity)
+            .ok_or("共享缓存未全部选中或已变化，请重新扫描并选择整组")?;
+        remove_with_links(item, *count)?;
+        *count -= 1;
+        Ok(if *count == 0 { item.file_size } else { 0 })
+    }
+
+    pub fn retryable(&self, item: &Candidate) -> bool {
+        item.links == 1 || self.remaining.contains_key(&item.identity)
+    }
+
+    // Keep the original order and return retry indices in the new preview.
+    pub fn retain_pending(
+        &self,
+        items: &mut Vec<Candidate>,
+        removed: &[usize],
+        failed: &BTreeSet<usize>,
+    ) -> Vec<usize> {
+        let deleted: BTreeSet<_> = removed.iter().copied().collect();
+        let mut scopes = BTreeMap::new();
+        let mut parents = BTreeSet::new();
+        for &index in removed {
+            let item = &items[index];
+            if let (Some(scope), Some(parent)) = (&item.temp_scope, item.path.parent()) {
+                if parents.insert(parent) {
+                    scopes
+                        .entry(scope.id)
+                        .or_insert_with(|| scope.clone())
+                        .record_deletion(parent);
+                }
+            }
+        }
+        let mut retry = Vec::new();
+        let mut original = 0;
+        let mut retained = 0;
+        items.retain_mut(|item| {
+            let keep = !deleted.contains(&original);
+            if keep {
+                if let Some(scope) = &mut item.temp_scope {
+                    if let Some(updated) = scopes.get(&scope.id) {
+                        *scope = updated.clone();
+                    }
+                }
+                if failed.contains(&original) {
+                    retry.push(retained);
+                }
+                retained += 1;
+            }
+            original += 1;
+            keep
+        });
+        self.reconcile(items);
+        retry
+    }
+
+    // Only account for links deleted through this batch. Never trust a smaller
+    // link count observed on disk to relax the original selection checks.
+    fn reconcile(&self, remaining: &mut [Candidate]) {
+        let mut counts = self.remaining.clone();
+        for item in remaining.iter_mut().filter(|i| i.links > 1) {
+            let Some(&links) = self.remaining.get(&item.identity) else {
+                continue;
+            };
+            if links == 0 || links == item.links {
+                continue;
+            }
+            let index = counts.get_mut(&item.identity).unwrap();
+            *index -= 1;
+            item.links = links;
+            item.bytes = item.file_size / u64::from(links)
+                + u64::from(u64::from(*index) < item.file_size % u64::from(links));
+        }
+    }
 }
 
 // Match the opened object against its original absolute path, including all parents.
@@ -136,46 +318,73 @@ fn io_reason(err: std::io::Error) -> String {
     }
 }
 pub fn remove_checked(item: &Candidate) -> Result<(), String> {
+    if item
+        .temp_scope
+        .as_ref()
+        .is_some_and(|scope| !temp::permits_files(scope))
+    {
+        return Err("临时目录已变化，请重新扫描".into());
+    }
+    if item.links != 1 {
+        return Err("共享缓存需成组检查".into());
+    }
+    remove_with_links(item, 1)
+}
+fn remove_with_links(item: &Candidate, links: u32) -> Result<(), String> {
     let path = &item.path;
+    let local = resolved_local_app_data();
+    if (item.links > 1 || item.kind == "Rust 共享增量缓存")
+        && !local.as_deref().is_some_and(|dir| shared_object(path, dir))
+    {
+        return Err("独立构建目录已变化，请重新扫描".into());
+    }
     if let Some(rule) = &item.rule {
         if !rule.matches(path, item.bytes, item.modified) {
             return Err("文件状态或清理规则已变化，请重新扫描".into());
         }
-    } else if eligible(
-        path,
-        &resolved_temp_dir(),
-        resolved_local_app_data().as_deref(),
-        item.modified,
-    )
-    .is_none()
-    {
+    } else if eligible(path, &resolved_temp_dir(), local.as_deref(), item.modified).is_none() {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
-    let _guard = if let Some(profile) = cargo_profile(path).or_else(|| dependency_profile(path)) {
-        match fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(profile.join(".cargo-lock"))
-        {
-            Ok(lock) => {
-                if !plain(&lock.metadata().map_err(io_reason)?) {
-                    return Err("文件状态或清理规则已变化，请重新扫描".into());
-                }
-                Some(lock)
+    let mut guards = Vec::new();
+    if let Some(profile) = cargo_profile(path)
+        .or_else(|| dependency_profile(path))
+        .or_else(|| {
+            local
+                .as_deref()
+                .and_then(|dir| detached_dependency(path, dir))
+        })
+    {
+        let standalone = local.as_deref().is_some_and(|dir| detached(profile, dir));
+        for marker in [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"] {
+            if marker != ".cargo-lock" && !standalone {
+                continue;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !cargo_layout(profile) => None,
-            Err(e) => {
-                return Err(if matches!(e.raw_os_error(), Some(32 | 33)) {
-                    "项目正在构建，请结束构建后重试".to_string()
-                } else {
-                    io_reason(e)
-                });
+            match fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(profile.join(marker))
+            {
+                Ok(lock) => {
+                    if !plain(&lock.metadata().map_err(io_reason)?) {
+                        return Err("文件状态或清理规则已变化，请重新扫描".into());
+                    }
+                    guards.push(lock)
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        && (marker != ".cargo-lock" || (!standalone && !cargo_layout(profile))) => {
+                }
+                Err(e) => {
+                    return Err(if matches!(e.raw_os_error(), Some(32 | 33)) {
+                        "项目正在构建，请结束构建后重试".to_string()
+                    } else {
+                        io_reason(e)
+                    });
+                }
             }
         }
-    } else {
-        None
-    };
+    }
     let file = fs::OpenOptions::new()
         .access_mode(DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
         .share_mode(0)
@@ -185,16 +394,24 @@ pub fn remove_checked(item: &Candidate) -> Result<(), String> {
     let meta = file.metadata().map_err(io_reason)?;
     if !plain(&meta)
         || !meta.is_file()
-        || meta.len() != item.bytes
+        || meta.len() != item.file_size
         || meta.modified().map_err(io_reason)? != item.modified
     {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
+    if file_id(&file) != Some((item.identity, links))
+        || (item.links > 1 && meta.permissions().readonly())
+    {
+        return Err("文件身份、硬链接数或只读状态已变化".into());
+    }
     clear_readonly(&file, meta.file_attributes())?;
-    dispose(&file, path, item.identity)
+    dispose_checked(&file, path, item.identity, links)
 }
 
 fn dispose(file: &fs::File, path: &Path, id: [u32; 3]) -> Result<(), String> {
+    dispose_checked(file, path, id, 1)
+}
+fn dispose_checked(file: &fs::File, path: &Path, id: [u32; 3], links: u32) -> Result<(), String> {
     let raw: Vec<u16> = path.as_os_str().encode_wide().collect();
     let prefix: Vec<u16> = "\\\\?\\".encode_utf16().collect();
     let expected = if raw.starts_with(&prefix) {
@@ -217,7 +434,7 @@ fn dispose(file: &fs::File, path: &Path, id: [u32; 3]) -> Result<(), String> {
     if n == 0 || !eq_wide_path(&actual[..n as usize], &expected) {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
-    if identity(file).ok_or("文件存在硬链接或无法验证身份")? != id {
+    if file_id(file) != Some((id, links)) {
         return Err("文件状态或清理规则已变化，请重新扫描".into());
     }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
@@ -238,6 +455,133 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_temp_cleanup_allows_own_changes_but_rechecks_sibling_locks() {
+        use std::os::windows::fs::FileTimesExt;
+        let temp = resolved_temp_dir().join(format!("disk-batch-{}", std::process::id()));
+        fs::create_dir(&temp).unwrap();
+        let root = temp.join("idle");
+        fs::create_dir(&root).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(10 * 86400);
+        let age = |path: &Path| {
+            fs::OpenOptions::new()
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_created(old).set_modified(old))
+                .unwrap();
+        };
+        for file in ["first.tmp", "second.tmp", "third.tmp"] {
+            let path = root.join(file);
+            fs::write(&path, "test").unwrap();
+            age(&path);
+        }
+        age(&root);
+        let mut pending = scan(&temp, &temp, &[], |_| Ok(())).unwrap().1;
+        pending.retain(|item| item.path.starts_with(&root));
+        assert_eq!(pending.len(), 3);
+        for _ in 0..2 {
+            let mut batch = CleanupBatch::new(pending.iter().take(1));
+            assert_eq!(batch.remove(&pending[0]).unwrap(), 4);
+            assert!(batch
+                .retain_pending(&mut pending, &[0], &BTreeSet::new())
+                .is_empty());
+        }
+        let lock = root.join(".lock");
+        fs::write(&lock, "locked").unwrap();
+        age(&lock);
+        age(&root);
+        assert!(CleanupBatch::new(pending.iter())
+            .remove(&pending[0])
+            .is_err());
+        assert!(pending[0].path.is_file());
+        fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn detached_artifacts_require_build_markers_and_all_shared_names() {
+        let local = resolved_local_app_data().unwrap();
+        let root = local.join(format!("DeskoFixture-{}Build", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let profile = root.join("target/debug");
+        let deps = profile.join("deps");
+        let crate_dir = profile.join("incremental/crate-abc");
+        for d in [
+            &deps,
+            &crate_dir,
+            &profile.join(".fingerprint"),
+            &profile.join("build"),
+        ] {
+            fs::create_dir_all(d).unwrap();
+        }
+        for f in [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"] {
+            fs::write(profile.join(f), "").unwrap();
+        }
+        let scan_items = || {
+            scan(&root, &resolved_temp_dir(), &[], |_| Ok(()))
+                .unwrap()
+                .1
+        };
+        let exe = deps.join("demo-0123456789abcdef.exe");
+        let dll = deps.join("demo-0123456789abcdef.dll.lib");
+        let output = profile.join("demo-0123456789abcdef.exe");
+        let anonymous = deps.join("demo.exe");
+        for f in [&exe, &dll, &output, &anonymous] {
+            fs::write(f, "test").unwrap();
+        }
+        assert!(scan_items().is_empty());
+        fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
+        let artifacts = scan_items();
+        assert_eq!(artifacts.len(), 2);
+        let guard = fs::File::open(profile.join(".cargo-artifact-lock")).unwrap();
+        assert!(remove_checked(&artifacts[0]).is_err());
+        drop(guard);
+        let unselected = artifacts[0].clone();
+        for item in artifacts {
+            remove_checked(&item).unwrap();
+        }
+        assert!(output.is_file() && anonymous.is_file());
+        let object = |suffix: &str| {
+            let prefix = format!("s-hp9c07p3wq-{suffix}");
+            let dir = crate_dir.join(format!("{prefix}-5sgnovnhiw4w8qsh9c57990a6"));
+            fs::create_dir(&dir).unwrap();
+            fs::write(crate_dir.join(format!("{prefix}.lock")), "").unwrap();
+            dir.join("divvdu9zlntptf1e0i58rn18e.o")
+        };
+        let a = object("10j0j3j");
+        let b = object("20j0j3j");
+        fs::write(&a, "abcde").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        let items = scan_items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items.iter().map(|it| it.bytes).sum::<u64>(), 5);
+        assert!(CleanupBatch::new(items.iter().take(1))
+            .remove(&items[0])
+            .is_err());
+        let external = root.join("keep");
+        fs::hard_link(&a, &external).unwrap();
+        assert!(scan_items().is_empty());
+        assert!(CleanupBatch::new(items.iter()).remove(&items[0]).is_err());
+        fs::remove_file(external).unwrap();
+        let mut batch = CleanupBatch::new(items.iter());
+        assert_eq!(batch.remove(&items[0]).unwrap(), 0);
+        let guard = fs::File::open(profile.join(".cargo-build-lock")).unwrap();
+        assert!(batch.remove(&items[1]).is_err());
+        drop(guard);
+        let mut pending = vec![items[0].clone(), unselected.clone(), items[1].clone()];
+        let retry = batch.retain_pending(&mut pending, &[0], &BTreeSet::from([2]));
+        assert_eq!(retry, vec![1]);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].path, unselected.path);
+        assert_eq!(pending[1].bytes, 5);
+        assert_eq!(pending[1].links, 1);
+        let mut next = CleanupBatch::new(retry.iter().map(|&i| &pending[i]));
+        assert_eq!(next.remove(&pending[retry[0]]).unwrap(), 5);
+        assert!(!a.exists() && !b.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn only_deletes_the_original_idle_single_link_cache_file() {
         let root = std::env::temp_dir().join(format!("disk-clean-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
@@ -255,7 +599,7 @@ mod tests {
         };
         create();
         let preview = || {
-            scan(&root, &root, &[], |_| Ok(()))
+            scan(&root, &root.join("Temp"), &[], |_| Ok(()))
                 .unwrap()
                 .1
                 .pop()
@@ -379,6 +723,16 @@ impl RecycleItem {
         expected: u64,
         check: impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
+        Self::inspect_for_tree(path, directory, expected, None, check)
+    }
+
+    pub fn inspect_for_tree(
+        path: &Path,
+        directory: bool,
+        expected: u64,
+        tree: Option<&Tree>,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
         let mut result = Self {
             path: path.into(),
             bytes: 0,
@@ -397,12 +751,24 @@ impl RecycleItem {
         }
         let temp = resolved_temp_dir();
         let inside_temp = path.starts_with(&temp) && path != temp;
+        let review = tree
+            .filter(|_| directory && inside_temp)
+            .and_then(|t| t.review_kind(path));
+        let now = SystemTime::now();
+        if review
+            .is_some_and(|kind| temp::classify(&temp, path) != Some(kind) || !kind.complete(path))
+        {
+            return Err("临时目录标识已变化，请重新扫描".into());
+        }
         let mut pending = vec![path.to_owned()];
         while let Some(entry) = pending.pop() {
             if result.entries.len() % 256 == 0 {
                 check()?
             }
             let meta = fs::symlink_metadata(&entry).map_err(io_reason)?;
+            if review.is_some_and(|kind| !kind.allows(&entry, &meta, now)) {
+                return Err("临时目录包含近期活动或工作文件，请重新扫描".into());
+            }
             if entry == path && directory != meta.is_dir() {
                 return Err("项目类型已变化，请重新扫描".into());
             }
@@ -451,7 +817,10 @@ impl RecycleItem {
                 let actual = fs::canonicalize(&entry).map_err(io_reason)?;
                 if !actual
                     .as_os_str()
-                    .eq_ignore_ascii_case(std::ffi::OsStr::new(&format!(r"\\?\{}", entry.display())))
+                    .eq_ignore_ascii_case(std::ffi::OsStr::new(&format!(
+                        r"\\?\{}",
+                        entry.display()
+                    )))
                 {
                     return Err("路径已重定向，请重新扫描".into());
                 }

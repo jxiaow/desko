@@ -27,12 +27,13 @@ import {
 import { useConfirmStore } from '../../stores/confirm'
 import { useToastStore } from '../../stores/toast'
 import AppIcon from '../shared/AppIcon.vue'
-import OptionSelect from '../shared/OptionSelect.vue'
 import PopoverMenu from '../shared/PopoverMenu.vue'
+import ScopePicker, { type ScopeDirectoryOption } from '../shared/ScopePicker.vue'
 import CodexSessionDetail from './CodexSessionDetail.vue'
 import CodexUsageNotes from './CodexUsageNotes.vue'
 import CodexLoadingSkeleton from './CodexLoadingSkeleton.vue'
 import { formatTokenCount as compact, formatUsageCost, formatUsageCostDetail } from '../../utils/codexUsage'
+import { buildDirectoryShortNames, shortEnvironmentLabel } from '../../utils/scopeDirectory'
 import { isWebRuntime } from '../../services/runtime'
 import { invoke } from '../../services/transport'
 import { useEscapeClose } from '../../composables/useEscapeClose'
@@ -174,10 +175,8 @@ function isTempDirectory(cwd: string): boolean {
   return /^(?:\/private)?\/(?:var\/)?tmp(?:\/|$)/.test(path)
 }
 
-const environmentOptions = computed(() => [
-  { value: '', label: '全部环境' },
-  ...sessionEnvironmentOptions.value.map(value => ({ value, label: value })),
-])
+const environmentOptions = computed(() =>
+  sessionEnvironmentOptions.value.map(value => ({ value, label: value, shortLabel: shortEnvironmentLabel(value) })))
 const environmentSessions = computed(() => sessions.value.filter(session =>
   matchesSessionEnvironment(session, sessionEnvironmentFilter.value)))
 
@@ -209,27 +208,41 @@ function groupName(s: CodexSessionRecord): string {
 }
 
 const notesAnchor = ref<HTMLElement | null>(null)
-const directoryAnchor = ref<HTMLElement | null>(null)
-const directoryOptions = computed(() => {
-  const options = [{ value: '*', label: '全部目录', name: '全部', count: environmentSessions.value.length }, ...groups.value.map(g => ({
-    value: g.key, name: g.name, count: g.items.length, label: g.key === TEMP_DIRECTORY_GROUP ? g.name : `${g.name} — ${g.cwd || '未知目录'}`,
-  }))]
+const scopeDirectories = computed<ScopeDirectoryOption[]>(() => {
+  const shortNames = buildDirectoryShortNames(groups.value.map(g => g.cwd).filter(Boolean))
+  const options: ScopeDirectoryOption[] = []
   const temporary = groups.value.find(group => group.key === TEMP_DIRECTORY_GROUP)
   if (temporary || sessionDirectoryFilter.value === PROJECT_DIRECTORIES) {
-    options.splice(1, 0, { value: PROJECT_DIRECTORIES, label: '排除临时目录', name: '排除临时目录', count: environmentSessions.value.length - (temporary?.items.length ?? 0) })
+    options.push({
+      value: PROJECT_DIRECTORIES,
+      name: '排除临时目录',
+      metric: `${environmentSessions.value.length - (temporary?.items.length ?? 0)} 条`,
+      special: true,
+    })
+  }
+  for (const g of groups.value) {
+    const isTemp = g.key === TEMP_DIRECTORY_GROUP
+    const hasWsl = g.items.some(item => isWsl(item))
+    const hasLocal = g.items.some(item => !isWsl(item))
+    options.push({
+      value: g.key,
+      name: isTemp ? g.name : (g.cwd ? (shortNames.get(g.cwd) || g.name) : g.name),
+      path: isTemp ? undefined : (g.cwd || undefined),
+      envLabel: hasWsl && !hasLocal ? 'WSL' : (!hasWsl && hasLocal ? '本机' : undefined),
+      metric: `${g.items.length} 条`,
+      special: isTemp,
+    })
   }
   const chosen = sessionDirectoryFilter.value
   if (chosen !== null && !options.some(option => option.value === chosen)) {
     const name = chosen === TEMP_DIRECTORY_GROUP ? '临时目录' : chosen === '∅' ? '未知目录' : chosen
-    options.push({ value: chosen, label: name, name, count: 0 })
+    options.push({ value: chosen, name, path: chosen === TEMP_DIRECTORY_GROUP || chosen === '∅' ? undefined : chosen, metric: '0 条' })
   }
   return options
 })
-const chosenDirectory = computed(() => directoryOptions.value.find(option => option.value === (sessionDirectoryFilter.value ?? '*')))
-function pickDirectory(value: string) {
-  directoryAnchor.value?.focus()
-  directoryAnchor.value = null
-  setDirectory(value)
+function applySessionScope(payload: { environment: string; directory: string }) {
+  sessionEnvironmentFilter.value = payload.environment
+  sessionDirectoryFilter.value = payload.directory || null
 }
 const scopedGroups = computed(() => sessionDirectoryFilter.value === null
   ? groups.value : groups.value.filter(group => sessionDirectoryFilter.value === PROJECT_DIRECTORIES
@@ -276,10 +289,6 @@ watch(() => selected.value?.sessionId, id => {
 }, { flush: 'post' })
 function setDirectory(value: string | number) {
   sessionDirectoryFilter.value = value === '*' ? null : String(value)
-}
-function setEnvironment(value: string | number) {
-  sessionEnvironmentFilter.value = String(value)
-  sessionDirectoryFilter.value = null
 }
 watch([sessionEnvironmentFilter, sessionDirectoryFilter], () => {
   renderedCount.value = SESSION_BATCH_SIZE
@@ -515,24 +524,16 @@ function onListKeydown(e: KeyboardEvent) {
       <div class="sess-browser" :class="{ 'has-detail': !!selected }">
         <div class="sess-list-pane">
           <div v-if="sessionsLoaded || sessionEnvironmentFilter || sessionDirectoryFilter !== null" class="sess-filters">
-            <OptionSelect :model-value="sessionEnvironmentFilter" :options="environmentOptions" aria-label="会话环境"
-              :title="sessionEnvironmentFilter || '全部环境'"
-              :menu-width="200" @update:model-value="setEnvironment" />
-            <div class="sess-directory-bar">
-              <button class="select sess-directory-select" type="button" aria-label="目录筛选" aria-haspopup="menu"
-                :aria-expanded="!!directoryAnchor" :class="{ active: sessionDirectoryFilter !== null }" :title="chosenDirectory?.label"
-                @click="directoryAnchor = directoryAnchor ? null : $event.currentTarget as HTMLElement">
-                <span>目录：{{ chosenDirectory?.name }}</span><AppIcon name="chevDown" :size="11" />
-              </button>
-              <button v-if="canTrashCurrentDirectory" class="btn-secondary directory-menu-button danger" type="button" :disabled="!!busyId" @click="trashCurrentDirectory">清空此目录</button>
-              <PopoverMenu v-if="directoryAnchor" :anchor="directoryAnchor" :width="300" :max-height="320" align="start" @close="directoryAnchor = null">
-                <button v-for="option in directoryOptions" :key="option.value" class="pop-item sess-directory-option" type="button"
-                  role="menuitemradio" :aria-label="option.label" :title="option.label" :aria-checked="chosenDirectory?.value === option.value"
-                  @click="pickDirectory(option.value)">
-                  <span>{{ option.label }}</span><small aria-hidden="true">{{ chosenDirectory?.value === option.value ? '✓ ' : '' }}{{ option.count }}</small>
-                </button>
-              </PopoverMenu>
-            </div>
+            <ScopePicker
+              :environment="sessionEnvironmentFilter"
+              :directory="sessionDirectoryFilter ?? ''"
+              :environments="environmentOptions"
+              :directories="scopeDirectories"
+              :all-metric="`${environmentSessions.length} 条`"
+              aria-label="会话筛选范围"
+              full-width
+              @change="applySessionScope"
+            />
           </div>
           <header class="sess-topbar" :title="sumReady ? sumText : undefined">
             <div class="sess-summary-strip">
@@ -550,6 +551,7 @@ function onListKeydown(e: KeyboardEvent) {
                 </span>
                 <span v-if="tokensBusy" class="hero-pending" role="status">{{ sumReady ? '更新中…' : '读取中…' }}</span>
               </div>
+              <button v-if="canTrashCurrentDirectory" class="btn-secondary directory-menu-button danger" type="button" :disabled="!!busyId" @click="trashCurrentDirectory">清空此目录</button>
               <button class="sess-info-btn" type="button" aria-label="统计说明" title="统计说明" :aria-expanded="!!notesAnchor" @click="notesAnchor = notesAnchor ? null : $event.currentTarget as HTMLElement">
                 <AppIcon name="info" :size="14" />
               </button>
@@ -598,7 +600,7 @@ function onListKeydown(e: KeyboardEvent) {
             <div v-else-if="!visibleSessions.length" class="rcard directory-empty">
               <p>{{ sessionDirectoryFilter === null ? '当前环境没有匹配的会话' : '当前目录没有匹配的会话' }}</p>
               <button v-if="sessionDirectoryFilter !== null" class="action-btn" type="button" @click="setDirectory('*')">查看全部目录</button>
-              <button v-else-if="sessionEnvironmentFilter" class="action-btn" type="button" @click="setEnvironment('')">查看全部环境</button>
+              <button v-else-if="sessionEnvironmentFilter" class="action-btn" type="button" @click="applySessionScope({ environment: '', directory: '' })">查看全部环境</button>
               <button v-if="sessionQuery.trim() && !groups.length" class="action-btn" type="button" @click="sessionQuery = ''">清空会话搜索</button>
             </div>
           </div>
@@ -647,16 +649,8 @@ function onListKeydown(e: KeyboardEvent) {
   flex-direction: column;
 }
 .sess-topbar { flex-shrink: 0; min-height: 28px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
-.sess-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 136px)); align-items: start; gap: 6px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.sess-filters :deep(.opt-trigger), .sess-directory-select { width: 100%; min-width: 0; }
-.sess-directory-bar { display: grid; gap: 6px; min-width: 0; }
-.sess-directory-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; padding-inline: 10px; }
-.sess-directory-select svg { opacity: 0.55; }
-.sess-directory-select span, .sess-directory-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sess-directory-option { justify-content: space-between; }
-.sess-directory-option[aria-checked="true"], .sess-directory-select.active { color: var(--text-brand); border-color: var(--accent-border); }
-.sess-directory-option small, .sess-directory-select svg { flex-shrink: 0; }
-.directory-menu-button { justify-self: end; height: 22px; padding-inline: 7px; white-space: nowrap; color: var(--danger); }
+.sess-filters { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.directory-menu-button { flex-shrink: 0; height: 22px; padding-inline: 7px; white-space: nowrap; color: var(--danger); }
 .sess-quick-btn.copy-confirmed { width: auto; white-space: nowrap; padding-inline: 4px; }
 .sess-load-more { display: block; margin: 12px auto; }
 .sess-summary-strip {

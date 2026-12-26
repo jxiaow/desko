@@ -141,7 +141,7 @@ fn dependency_intermediates_require_cargo_layout_hash_and_age() {
     old(&deps.join("libdemo-123456789abcdef0.dll"));
     old(&deps.join("libunhashed.rlib"));
     fs::write(deps.join("libfresh-123456789abcdef0.rmeta"), "new").unwrap();
-    let preview = || scan(root, root, &[], |_| Ok(())).unwrap().1;
+    let preview = || scan(root, &root.join("Temp"), &[], |_| Ok(())).unwrap().1;
     assert!(preview().is_empty());
     fs::write(root.join("target/release/.cargo-lock"), "").unwrap();
     let items = preview();
@@ -192,7 +192,7 @@ fn detached_cargo_cache_needs_build_markers() {
     ] {
         fs::write(deps.join(name), "data").unwrap();
     }
-    let preview = || scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    let preview = || scan(&f.0, &f.0.join("Temp"), &[], |_| Ok(())).unwrap().1;
     assert!(preview().is_empty());
     fs::create_dir(profile.join(".fingerprint")).unwrap();
     fs::create_dir(profile.join("build")).unwrap();
@@ -219,6 +219,58 @@ fn recycle_rejects_virtual_disks_and_changed_directories() {
 }
 
 #[test]
+fn custom_cargo_root_and_partial_cleanup_need_strong_markers() {
+    let f = Fixture::new();
+    let target = f.0.join("target/service");
+    let profile = target.join("release");
+    let deps = profile.join("deps");
+    let session =
+        profile.join("incremental/demo-123/s-hp9c07p3wq-10j0j3j-5sgnovnhiw4w8qsh9c57990a6");
+    for folder in [
+        &session,
+        &deps,
+        &profile.join("build"),
+        &profile.join(".fingerprint"),
+    ] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    for file in [profile.join(".cargo-lock"), target.join(".rustc_info.json")] {
+        fs::write(file, "").unwrap();
+    }
+    old(&deps.join("libdemo-123456789abcdef0.rlib"));
+    let object = session.join("divvdu9zlntptf1e0i58rn18e.o");
+    old(&object);
+    old(&session.join("metadata.rmeta"));
+    old(&session.join("not-a-compiler-object.obj"));
+    old(&session.join("keep.rmeta"));
+    let preview = || scan(&f.0, &f.0.join("temp"), &[], |_| Ok(())).unwrap();
+    assert!(preview().1.is_empty());
+    fs::write(target.join("CACHEDIR.TAG"), "").unwrap();
+    assert_eq!(preview().1.len(), 1);
+    let lock = session.with_file_name("s-hp9c07p3wq-10j0j3j.lock");
+    fs::write(&lock, "").unwrap();
+    let working = session.with_file_name("s-hp9c07p3wq-10j0j3j-working");
+    fs::create_dir(&working).unwrap();
+    old(&working.join("metadata.rmeta"));
+    let (snap, items, _) = preview();
+    assert_eq!(snap.caches.len(), 2);
+    assert_eq!(items.len(), 3);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|it| it.kind == "Rust 增量构建产物")
+            .count(),
+        2
+    );
+    let candidate = items.iter().find(|it| it.path == object).unwrap();
+    fs::remove_file(lock).unwrap();
+    assert_eq!(preview().1.len(), 1);
+    #[cfg(windows)]
+    assert!(disk_core::windows::remove(candidate).is_none());
+    assert!(candidate.path.exists());
+}
+
+#[test]
 fn recent_incremental_is_opt_in_and_only_generated_objects_match() {
     let f = Fixture::new();
     let profile = f.0.join("MoxuBuild/target/debug");
@@ -236,7 +288,7 @@ fn recent_incremental_is_opt_in_and_only_generated_objects_match() {
     ] {
         fs::write(session.join(file), "data").unwrap();
     }
-    let items = scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    let items = scan(&f.0, &f.0.join("Temp"), &[], |_| Ok(())).unwrap().1;
     assert_eq!(items.len(), 2);
     assert!(items.iter().all(|x| x.kind == "Rust 近期增量缓存"));
 }
@@ -281,7 +333,7 @@ fn msvc_debug_symbols_require_dep_info_and_cargo_layout() {
     ] {
         fs::write(deps.join(name), "test").unwrap();
     }
-    let items = scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    let items = scan(&f.0, &f.0.join("Temp"), &[], |_| Ok(())).unwrap().1;
     assert_eq!(items.len(), 2);
     assert!(items
         .iter()
@@ -302,7 +354,7 @@ fn batch_removes_generated_objects_before_their_validation_marker() {
     ] {
         fs::write(session.join(file), "data").unwrap();
     }
-    let mut items = scan(&f.0, &f.0, &[], |_| Ok(())).unwrap().1;
+    let mut items = scan(&f.0, &f.0.join("Temp"), &[], |_| Ok(())).unwrap().1;
     items.sort_by_key(|item| item.is_build_marker());
     assert_eq!(items.len(), 3);
     assert_eq!(items[0].required_marker().as_ref(), Some(&items[2].path));

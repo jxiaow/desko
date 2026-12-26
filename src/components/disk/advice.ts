@@ -21,22 +21,14 @@ export function groupsFor(items: Candidate[]) {
 }
 
 export const quickKinds = [
-  'Rust 增量缓存',
   '临时文件',
   '临时诊断文件',
   'Chrome 网页缓存',
   'Edge 网页缓存',
   '编辑器缓存',
-  'DirectX 着色器缓存',
   'GPU 着色器缓存',
-  'Python 下载缓存',
-  'npm 下载缓存',
-  'npm 运行日志',
-  'Yarn 下载缓存',
-  'Electron 下载缓存',
-  'Cargo 包缓存',
 ]
-export const builtin = (kind: string) => Object.prototype.hasOwnProperty.call(extra,kind) || quickKinds.includes(kind) || ['测试报告','Rust 依赖中间文件','Rust 近期构建文件','应用崩溃转储'].includes(kind)
+export const builtin = (kind: string) => Object.prototype.hasOwnProperty.call(impact,kind)
 
 // Only include files below this exact directory, even when paths contain the label delimiter.
 export function cacheFolder(label: string) {
@@ -56,7 +48,12 @@ export function suggestedIndices(visible: (Candidate & {index:number})[], select
 }
 
 const extra:Record<string,string> = {
+  'Rust 增量构建产物':'经构建目录和编译会话标识核对的对象文件、元数据或独立目录中的增量数据。请停止编译，确认可重建。',
+  '近期临时文件':'临时目录顶层 2 至 7 天未修改的 .tmp 文件，请关闭相关程序后核对。',
+  '桌面应用网页缓存':'至少 2 天未修改的 WebView2、Electron 网页及脚本缓存。建议退出相关应用，正在使用的文件会跳过。',
   'Rust 近期增量缓存':'最近 7 天的增量编译数据。先停止构建，确认可重新编译。下次构建会变慢。',
+  'Rust 独立构建产物':'本地独立构建目录 deps 中带哈希的可执行文件、动态库和链接产物。请确认可重建，且无需保留测试程序。',
+  'Rust 共享增量缓存':'独立构建目录内多个编译会话共享的对象文件，大小按硬链接数分摊。请停止构建并选中整组，缺少任一链接会跳过。',
   '设备日志':'至少 7 天前的设备运行记录。需要复现故障时请保留。',
   '历史测试报告':'至少 7 天前的自动化报告和截图。请确认无需归档，避免丢失测试证据。',
   '本地构建记录':'至少 7 天前的对象、构建日志与缓存。请先结束构建并确认可以重建。',
@@ -73,7 +70,8 @@ const extra:Record<string,string> = {
 }
 const impact: Record<string, string> = {
   ...extra,
-  '临时文件': '至少 7 天未修改的临时与备份文件（.tmp/.bak/.old/.cab 等），请先保存工作并关闭相关软件。',
+  '临时文件': '至少 7 天未修改的临时文件（.tmp/.chk/.cab/.msp），请先保存工作并关闭相关软件。',
+  '临时备份文件': '临时目录中的 .bak 和 .old 可能是唯一备份。请确认不再需要后手动选择。',
   'Rust 增量缓存': '旧索引可重新生成，下次编译会变慢。',
   'Rust 依赖中间文件': '只列出至少 24 小时未修改、带构建哈希的 .rlib、.rmeta、.d 和 .pdb。请停止构建并确认可重新编译，删除后构建会变慢。',
   'Rust 近期构建文件': '24 小时内生成的依赖中间文件。请先停止构建，确认不再需要调试符号且可以重新编译。',
@@ -100,6 +98,7 @@ export function selectionImpact(rows: Candidate[]) {
   const rust = rows.some(r => r.kind.startsWith('Rust '))
   const custom = rows.filter(r => !builtin(r.kind)).length
   return (custom ? '含 ' + custom + ' 个自定义规则文件，请确认无需保留。' : '') +
+    (rows.some(r => r.kind === '临时备份文件') ? '将永久删除所选备份，请确认无需恢复。' : '') +
     (rows.some(r => r.path.toLowerCase().endsWith('.pdb')) ? '将丢失所选调试符号。' : '') +
     (rows.some(r => r.kind === 'npm 下载缓存') ? '再次安装可能需要联网。' : '') +
     (rows.some(r => /日志|报告|诊断|构建记录/.test(r.kind)) ? '请确认无需保留排错记录和测试证据。' : '') +
@@ -114,7 +113,7 @@ export function cacheProjects(entries: [string, number][], totals: Map<string, n
   for (const [label,bytes] of entries) {
     const path = cacheFolder(label).slice(0,-1)
     const kind = label.split(' · ')[0]
-    const match = path.match(/^(.*\\target\\)(debug|release)\\(deps|build|incremental)$/i)
+    const match = kind.startsWith('Rust ') ? path.match(/^(.*\\)(debug|release)\\(deps|build|incremental)$/i) : null
     const root = match?.[1] ?? path + '\\'
     const project = projects.get(root) ?? {root,kind,bytes:0,available:0,rows:[] as Row[]}
     const available = totals.get(label) ?? 0

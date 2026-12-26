@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CodexUsageBucket } from '../../services/api/codex'
-import { loadUsage, usageBusy, usageDirectory, usageDirectoryOptions, usageEnvironment, usageEnvironmentOptions, usageError, usageHistoryEmpty, usageRange, usageReportRange, scopedUsageReport as usageReport, usageUpdatedAt } from '../../services/codexState'
+import { loadUsage, usageBusy, usageDirectory, usageEnvironment, usageEnvironmentOptions, usageError, usageHistoryEmpty, usageRange, usageReport as rawUsageReport, usageReportRange, scopedUsageReport as usageReport, usageUpdatedAt } from '../../services/codexState'
 import { formatTokenCount as compact, formatUsageCost, formatUsageCostDetail, localDayKey } from '../../utils/codexUsage'
+import { buildDirectoryShortNames, shortEnvironmentLabel } from '../../utils/scopeDirectory'
 import { writeClipboardText } from '../../utils/clipboard'
 import { useToastStore } from '../../stores/toast'
 import { errText } from '../../services/api/backup'
 import AppIcon from '../shared/AppIcon.vue'
-import OptionSelect from '../shared/OptionSelect.vue'
+import ScopePicker, { type ScopeDirectoryOption } from '../shared/ScopePicker.vue'
 import CodexUsageNotes from './CodexUsageNotes.vue'
 import CodexLoadingSkeleton from './CodexLoadingSkeleton.vue'
 import CodexDailyUsageChart from './CodexDailyUsageChart.vue'
@@ -45,14 +46,38 @@ function scheduleDayRefresh() {
 onUnmounted(() => clearTimeout(dayTimer))
 usePageAutoRefresh(() => loadUsage({ preferCache: true }), () => usageBusy.value, { immediate: true })
 
-const environmentOptions = computed(() => [
-  { value: '', label: '全部环境' },
-  ...usageEnvironmentOptions.value.map(value => ({ value, label: value })),
-])
-const directoryOptions = computed(() => [
-  { value: '', label: '全部目录' },
-  ...usageDirectoryOptions.value.map(value => ({ value, label: value })),
-])
+const environmentOptions = computed(() =>
+  usageEnvironmentOptions.value.map(value => ({ value, label: value, shortLabel: shortEnvironmentLabel(value) })))
+
+const directoryOptions = computed<ScopeDirectoryOption[]>(() => {
+  const byEnv = rawUsageReport.value?.byEnvironment
+  if (!byEnv) return []
+  const envs = usageEnvironment.value ? [usageEnvironment.value] : usageEnvironmentOptions.value
+  const rawItems: { env: string; dir: string; tokens: number }[] = []
+  for (const env of envs) {
+    const byDir = byEnv[env]?.byDirectory
+    if (!byDir) continue
+    for (const [dir, bucket] of Object.entries(byDir)) {
+      rawItems.push({ env, dir, tokens: bucket.totals.totalTokens })
+    }
+  }
+  const shortNames = buildDirectoryShortNames(rawItems.map(item => item.dir))
+  return rawItems
+    .sort((a, b) => b.tokens - a.tokens || a.dir.localeCompare(b.dir))
+    .map(item => ({
+      value: item.dir,
+      name: shortNames.get(item.dir) || item.dir,
+      path: item.dir,
+      environment: item.env,
+      envLabel: shortEnvironmentLabel(item.env),
+      metric: compact(item.tokens),
+    }))
+})
+
+function applyUsageScope(payload: { environment: string; directory: string }) {
+  usageEnvironment.value = payload.environment
+  usageDirectory.value = payload.directory
+}
 
 const num = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 const days = computed(() => usageReport.value?.byDay.slice(-30) ?? [])
@@ -165,21 +190,19 @@ function pct(part: number, whole: number): number {
         <p v-if="usageBusy && usageReportRange !== usageRange" class="page-note" role="status">正在读取{{ ranges[usageRange] }}，暂显示{{ scope }}。</p>
         <p v-if="usageError" class="page-note" role="status">刷新失败，显示上次统计：{{ usageError }}</p>
         <section class="usg-sum" :aria-label="scope">
-          <div v-if="usageEnvironmentOptions.length" class="usage-scope-filters">
-            <div class="usage-scope-field">
-              <span>环境</span>
-              <OptionSelect :model-value="usageEnvironment" :options="environmentOptions" aria-label="用量环境"
-                :menu-width="200" @update:model-value="usageEnvironment = String($event)" />
-            </div>
-            <div class="usage-scope-field">
-              <span>目录</span>
-              <OptionSelect :model-value="usageDirectory" :options="directoryOptions"
-                aria-label="用量目录" :disabled="!usageDirectoryOptions.length" :title="usageDirectory || '全部目录'"
-                :menu-width="360" @update:model-value="usageDirectory = String($event)" />
-            </div>
-          </div>
           <div class="usg-heading">
-            <slot name="ranges" v-if="!openModel" />
+            <div class="usg-heading-controls">
+              <ScopePicker
+                v-if="environmentOptions.length || directoryOptions.length"
+                :environment="usageEnvironment"
+                :directory="usageDirectory"
+                :environments="environmentOptions"
+                :directories="directoryOptions"
+                aria-label="用量筛选范围"
+                @change="applyUsageScope"
+              />
+              <slot name="ranges" v-if="!openModel" />
+            </div>
             <span class="usg-period">{{ period }}</span>
           </div>
           <div class="usg-overview">
@@ -367,7 +390,6 @@ function pct(part: number, whole: number): number {
   </div>
 </template>
 
-<style scoped src="../shared/usage-scope-filters.css"></style>
 <style scoped>
 .page-note { font-size: var(--text-xs); }
 .usg-view .empty-title { margin: 0; }
@@ -389,20 +411,8 @@ function pct(part: number, whole: number): number {
   gap: 12px;
 }
 .usg-sum { padding: 0; }
-.usg-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; }
-.usage-scope-filters + .usg-heading { margin-block-start: 8px; }
-@container codex-usage (min-width: 750px) {
-  .usg-sum:has(> .usage-scope-filters) {
-    display: grid;
-    grid-template-columns: 192px minmax(0, 1fr);
-    column-gap: 14px;
-  }
-  .usg-sum > .usage-scope-filters {
-    grid-row: span 2;
-    align-self: center;
-  }
-  .usage-scope-filters + .usg-heading { margin-block-start: 0; }
-}
+.usg-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.usg-heading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .usg-heading :deep(.usage-ranges) { margin-inline-start: 0; }
 .usg-period { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .usg-sum { container-type: inline-size; }
