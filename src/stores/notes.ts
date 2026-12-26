@@ -5,6 +5,7 @@ import { createDraftCipherKey, sealDraft, openDraft, type DraftCipherKey, type S
 import { notesApi as api } from '../services/api/notes'
 import { settingsApi } from '../services/api/settings'
 import { mergeNoteHtml } from '../utils/noteMerge'
+import { completeNoteTask, type OpenNoteTask } from '../utils/noteTasks'
 import { hiddenCount, minusVisible, prune, unionVisible } from '../utils/selection'
 import { useToastStore } from './toast'
 import { useConfirmStore } from './confirm'
@@ -144,6 +145,7 @@ export const useNotesStore = defineStore('notes', () => {
   const mustRestageIds = new Set<string>()
   const recoveredRevisions = new Map<string, number>()
   let saveInFlight: Promise<void> | null = null
+  let taskSaveInFlight: Promise<void> | null = null
   // Staging and DB writes share one queue: an old save must not clear a newer staged draft.
   let persistenceTail: Promise<void> = Promise.resolve()
   let stageQueued = false
@@ -590,8 +592,61 @@ export const useNotesStore = defineStore('notes', () => {
 
   /** 切换书写面或卸载前调用，避免防抖窗口内的最后一次编辑丢失 */
   const flushNoteSave = async () => {
+    const epoch = noteEpoch
+    if (taskSaveInFlight) await taskSaveInFlight
+    if (epoch !== noteEpoch) return
     await commitSave()
     if (pendingComposer !== undefined) await enqueuePersistence(stageComposer)
+  }
+
+  // 待办汇总可能打开很久。先提交本机已有编辑，再校对服务端原文，并用服务端版本号防止读写间的覆盖。
+  // 不把尚未确认的勾选放进普通草稿队列，避免冲突后自动重试整篇旧正文。
+  const finishNoteTask = async (id: string, task: OpenNoteTask) => {
+    const epoch = noteEpoch
+    // 先等待之前的保存，再登记本次操作，避免 flush 等到自身。
+    const flight = flushNoteSave().then(() => epoch === noteEpoch ? writeNoteTask(id, task) : undefined)
+    taskSaveInFlight = flight
+    try { await flight } finally { if (taskSaveInFlight === flight) taskSaveInFlight = null }
+  }
+
+  const writeNoteTask = async (id: string, task: OpenNoteTask) => {
+    const epoch = noteEpoch
+    const note = findNote(id)
+    if (!note || note.archived || (note.encrypted && !isUnlocked(id))) return
+    const current = () => epoch === noteEpoch && findNote(id) === note && !pendingSaves.has(id)
+      && (!note.encrypted || isUnlocked(id))
+    const readLatest = async () => (await api.listNotes(id)).find(row => row.id === id)
+    const refresh = (latest?: Note, plain?: string) => {
+      if (!current()) return
+      if (latest?.encrypted && plain !== undefined) notePlains.value[id] = plain
+      else delete notePlains.value[id]
+      notes.value = latest ? notes.value.map(row => row.id === id ? withPlain(latest) : row) : notes.value.filter(row => row.id !== id)
+      toastStore.showToast('原笔记已变化，已刷新待办，请重新确认', 'info')
+    }
+
+    await enqueuePersistence(async () => {
+      if (!current()) return
+      const latest = await readLatest()
+      if (!current()) return
+      if (!latest || latest.archived || latest.encrypted !== note.encrypted) return refresh(latest)
+      const original = latest.encrypted ? await api.revealNote(id) : latest.content_html
+      if (!current()) return
+      if (original !== note.content_html) return refresh(latest, original)
+      const html = completeNoteTask(original, task)
+      if (!html) return
+      try {
+        await api.updateNote(id, {
+          title: latest.title, category: latest.category ?? undefined, content_html: html,
+        }, latest.updated_at)
+      } catch (error) {
+        if (!String(error).includes('暂存草稿没有覆盖已保存的内容')) throw error
+        return refresh(await readLatest())
+      }
+      if (!current()) return
+      if (latest.encrypted) notePlains.value[id] = html
+      const updated = { ...latest, content_html: html, updated_at: Date.now() }
+      notes.value = notes.value.map(row => row.id === id ? updated : row)
+    })
   }
 
   /** Lock may continue after a failed DB write only when the latest drafts are staged. */
@@ -1044,6 +1099,7 @@ export const useNotesStore = defineStore('notes', () => {
     clearPendingDeletes()
     persistenceTail = Promise.resolve()
     saveInFlight = null
+    taskSaveInFlight = null
     stageQueued = false
     clearSaveTimer()
     if (clearPendingOnLock) pendingSaves.clear()
@@ -1314,7 +1370,7 @@ export const useNotesStore = defineStore('notes', () => {
     noteAttachments, noteSaveState,
     notePlains, isUnlocked, noteKey,
     tagCounts, allTags, archivedNotes, archiveSummary, viewCounts, filteredNotes, groupedNotes,
-    fetchNotes, findNote, publishNote, saveNoteContent, flushNoteSave, prepareNoteLock, forceSealDrafts, recoverDrafts, clearFilters, toggleTagFilter,
+    fetchNotes, findNote, publishNote, saveNoteContent, finishNoteTask, flushNoteSave, prepareNoteLock, forceSealDrafts, recoverDrafts, clearFilters, toggleTagFilter,
     doDeleteNote, togglePin, toggleStar, setArchived, batchSetArchived, unarchiveAllFiltered,
     setupNoteKey, unlockNoteDomain, recoverNoteDomain, relockNoteDomain, changeNoteKey, refreshNoteKey,
     lockNote, unlockNote, relockNote, removeNoteLock, clearUnlockedNotes, discardDraftsForRestore, dropUnsealedDrafts,

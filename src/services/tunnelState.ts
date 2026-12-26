@@ -56,6 +56,19 @@ export function clearTunnelSession(): void {
   tnPollError.value = ''
 }
 
+/** 解锁后只接管已存在的进程，避免在工作区启动时加载完整接入配置。 */
+export async function tnRestoreStatus(): Promise<void> {
+  const version = ++refreshVersion
+  try {
+    const status = await tunnelApi.status()
+    if (version < appliedVersions.status) return
+    appliedVersions.status = version
+    tnStatus.value = status
+  } catch {
+    // 不阻塞解锁。打开隧道页时重新读取并展示具体错误。
+  }
+}
+
 export async function tnRefresh(): Promise<void> {
   const version = ++refreshVersion
   async function read<T>(field: keyof typeof appliedVersions, request: Promise<T>, apply: (value: T) => void) {

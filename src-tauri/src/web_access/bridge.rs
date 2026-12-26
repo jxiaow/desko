@@ -190,6 +190,11 @@ impl Backend for AppBackend {
                         if !WEB_MODULE_KEYS.contains(&key.as_str()) {
                             return Err("请在桌面端修改此设置".into());
                         }
+                        if command == "set_setting" && key == "tunnel_enabled" && args["value"] == "false" {
+                            commands::tunnel::disable(&self.app).map_err(|e| e.user_message())?;
+                            commands::settings::notify_module_change(&self.app, &key, "false");
+                            return Ok(Value::Null);
+                        }
                         let db = self.vault.state.db.lock().map_err(|_| "无法读取模块设置")?;
                         if command == "get_setting" { return result(db.get_meta(&key).map(|v| v.unwrap_or_default())); }
                         let value: String = arg(&args, "value")?;
@@ -199,7 +204,7 @@ impl Backend for AppBackend {
                         commands::settings::notify_module_change(&self.app, &key, &value);
                         Ok(Value::Null)
                     }
-                    "list_notes" => call!(notes::list_notes),
+                    "list_notes" => call!(notes::list_notes, "id"),
                     "create_note" => call!(notes::create_note, "input", "fromComposer"),
                     "update_note" => call!(notes::update_note, "id", "input", "expectedRevision"),
                     "delete_note" => call!(notes::delete_note, "id"),

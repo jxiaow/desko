@@ -56,8 +56,11 @@ pub struct AppState {
     pub unlock_attempts: Mutex<services::auth_service::UnlockThrottle>,
     /// 锁定请求的代次：前端完成锁定或重新解锁后取消旧请求的超时兜底。
     pub lock_epoch: std::sync::atomic::AtomicU64,
-    /// 备份密钥只在解锁后驻留内存，锁屏即清
+    /// 桌面备份密钥缓存随解锁会话清除。
     pub backup_key: Mutex<Option<Vec<u8>>>,
+    /// 锁定期间只授权自动备份线程继续已配置的任务，不保留主密钥。
+    locked_backup: Mutex<Option<services::auto_backup::Job>>,
+    locked_quota: Mutex<commands::locked_quota::Jobs>,
     /// 同一时刻只跑一个备份任务（手动、退出、定时共用一把闸）
     pub backup_busy: AtomicBool,
     /// 局域网文件传输服务子进程（默认关，开关在通用设置里）
@@ -166,6 +169,8 @@ fn main() {
                 unlock_attempts: Mutex::new(services::auth_service::UnlockThrottle::default()),
                 lock_epoch: std::sync::atomic::AtomicU64::new(0),
                 backup_key: Mutex::new(None),
+                locked_backup: Default::default(),
+                locked_quota: Default::default(),
                 backup_busy: AtomicBool::new(false),
                 fileshare: commands::fileshare::ProcState::default(),
                 tunnel: commands::tunnel::TunnelState::default(),
@@ -261,9 +266,11 @@ fn main() {
                 })
                 .build(app)?;
 
-            // 自动备份线程：定时/实时两档，都在后台判变更指纹，锁屏或没设备份密码就空转
+            // 自动备份线程：定时和实时备份独立于主窗口的锁定状态。
             services::auto_backup::spawn(app.handle().clone());
             services::note_reminders::spawn(app.handle().clone());
+            #[cfg(windows)]
+            commands::disk::spawn_locked_monitor(app.handle().clone());
 
             // 系统锁屏联动：收到会话锁屏广播时按设置把应用一并锁定
             session_lock::spawn(app.handle().clone());
@@ -410,6 +417,8 @@ fn main() {
             commands::tunnel::tunnel_remove_service,
             commands::tunnel::tunnel_set_service_policy,
             commands::tunnel::tunnel_status,
+            commands::tunnel::tunnel_discover_ports,
+            commands::tunnel::tunnel_set_background,
             commands::tunnel::tunnel_start,
             commands::tunnel::tunnel_stop,
             commands::tunnel::tunnel_revoke,
@@ -565,6 +574,8 @@ pub(crate) fn test_state() -> AppState {
         unlock_attempts: Mutex::new(services::auth_service::UnlockThrottle::default()),
         lock_epoch: std::sync::atomic::AtomicU64::new(0),
         backup_key: Mutex::new(None),
+        locked_backup: Default::default(),
+        locked_quota: Default::default(),
         backup_busy: AtomicBool::new(false),
         fileshare: commands::fileshare::ProcState::default(),
         tunnel: commands::tunnel::TunnelState::default(),

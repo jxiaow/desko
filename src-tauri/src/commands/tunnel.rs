@@ -1,8 +1,7 @@
 //! 内网穿透的命令层：二进制获取、授权与建隧道的幂等续做、cloudflared 子进程起停与运行态回填。
 //!
-//! 与局域网传输那条边车的差别全在「被监督的是外部二进制」这一件事上：它不写我们的状态文件，
-//! 也没有 `--parent` 那种自杀看门狗。所以运行态只能从 `--pidfile` 推导（它首次成功连上边缘才写，
-//! 不是启动就写），不留孤儿只能靠 Job Object —— desko 被强杀时句柄由系统关闭，组内进程跟着死。
+//! 独立运行只保留 Windows 上用户指定的连接器，授权和配置子进程仍跟随应用退出。
+//! 连接器身份由进程句柄核验，pidfile 仅用于判断其是否已注册到边缘。
 //! 起停要等子进程回话，一律 async：同步命令跑在主线程，轮询 sleep 会冻结窗口消息泵。
 //!
 //! 授权与建隧道这一段的进度不从远端查（cloudflared 没有 dry-run，也没有"这条域名归不归我"的问法），
@@ -13,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use fileshare_core::config::PublicPolicy;
@@ -54,6 +53,8 @@ const STAGED_CREDS: &str = "staged.json";
 pub struct StatusDto {
     /// 本机有没有可启动的隧道。没有，页面的启动钮就该说清为什么是灰的
     pub bound: bool,
+    pub background: bool,
+    pub supports_background: bool,
     #[serde(flatten)]
     pub run: RunStatus,
 }
@@ -88,11 +89,35 @@ pub struct ProvisionDto {
     pub name_taken: bool,
 }
 
-/// 活着的那条隧道进程和它的作业对象，同生共死：`take()` 出来杀完进程，
-/// 作业句柄随 `_job` 一起 Drop，漏网的重启子进程也一并了结。
+#[cfg(windows)]
+use tunnel_service::runner::{self, LiveProc};
+
+#[cfg(not(windows))]
 struct LiveProc {
     child: Child,
     _job: ProcessJob,
+}
+
+#[cfg(not(windows))]
+impl LiveProc {
+    fn new(child: Child, job: ProcessJob, _: &Path) -> Result<Self, AppError> {
+        Ok(Self { child, _job: job })
+    }
+    fn pid(&self) -> u32 { self.child.id() }
+    fn alive(&mut self) -> Result<bool, AppError> {
+        self.child.try_wait().map(|v| v.is_none()).map_err(|e| AppError::Tunnel(e.to_string()))
+    }
+    fn stop(&mut self) -> Result<(), AppError> {
+        self.child.kill().and_then(|_| self.child.wait()).map(|_| ())
+            .map_err(|e| AppError::Tunnel(format!("无法停止隧道：{e}")))
+    }
+}
+
+fn background() -> bool {
+    #[cfg(windows)]
+    { runner::enabled(&root()) }
+    #[cfg(not(windows))]
+    { false }
 }
 
 /// 在途的授权子进程。`url` 与 `tail` 由一条读线程填，界面轮询取。
@@ -129,36 +154,52 @@ fn root() -> PathBuf {
 
 // ── 进程判活 ─────────────────────────────────────────────────
 
-/// 取走活进程（若有）。已退出的先回收，顺带关掉作业句柄。
-fn take_dead_child(app: &AppHandle) {
+/// 只在 live 锁内接管和清退。即使重新打开后直接点停止、编辑或撤销，也能操作原进程。
+fn live_process(state: &TunnelState) -> Result<std::sync::MutexGuard<'_, Option<LiveProc>>, AppError> {
+    let mut guard = state.live.lock().map_err(|_| AppError::Tunnel("读取隧道进程失败".into()))?;
+    if let Some(live) = guard.as_mut() {
+        if !live.alive()? {
+            guard.take();
+            tunnel_service::clear_runtime_files(&root());
+        }
+    }
+    #[cfg(windows)]
+    if guard.is_none() {
+        *guard = runner::recover(&root())?;
+    }
+    Ok(guard)
+}
+
+fn live_pid(app: &AppHandle) -> Result<Option<u32>, AppError> {
+    Ok(live_process(&app.state::<AppState>().tunnel)?.as_ref().map(LiveProc::pid))
+}
+
+fn kill_process(app: &AppHandle) -> Result<(), AppError> {
     let state = app.state::<AppState>();
-    let Ok(mut guard) = state.tunnel.live.lock() else { return };
-    let alive = match guard.as_mut() {
-        Some(live) => matches!(live.child.try_wait(), Ok(None)),
-        None => false,
-    };
-    if !alive {
+    let mut guard = live_process(&state.tunnel)?;
+    if let Some(live) = guard.as_mut() {
+        live.stop()?;
         guard.take();
+        #[cfg(windows)]
+        if background() { runner::set_background(&root(), None, true)?; }
     }
+    tunnel_service::clear_runtime_files(&root());
+    Ok(())
 }
 
-fn child_alive(app: &AppHandle) -> bool {
-    take_dead_child(app);
-    let state = app.state::<AppState>();
-    let Ok(guard) = state.tunnel.live.lock() else { return false };
-    guard.is_some()
+/// 旧进程必须在数据库或模块入口切换之前退出。持有启动锁直到变更完成。
+pub(crate) fn stop_for_change<'a>(app: &AppHandle, state: &'a AppState) -> Result<std::sync::MutexGuard<'a, ()>, AppError> {
+    let guard = state.tunnel.starting.try_lock()
+        .map_err(|_| AppError::Tunnel("隧道正在变更，请稍后再试".into()))?;
+    kill_process(app)?;
+    Ok(guard)
 }
 
-fn kill_process(app: &AppHandle) {
+/// 桌面和 Web 共用此入口。停止失败时保留入口，用户仍可重试。
+pub(crate) fn disable(app: &AppHandle) -> Result<(), AppError> {
     let state = app.state::<AppState>();
-    let live = match state.tunnel.live.lock() {
-        Ok(mut guard) => guard.take(),
-        Err(_) => None,
-    };
-    if let Some(live) = live {
-        tunnel_service::kill_child(live.child);
-        // live._job 在这里 Drop：关掉作业句柄，组内残留进程由系统终止
-    }
+    let _guard = stop_for_change(app, &state)?;
+    meta_set(app, "tunnel_enabled", "false")
 }
 
 // ── 起停 ─────────────────────────────────────────────────────
@@ -173,26 +214,17 @@ fn tunnel_id(app: &AppHandle) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// 起进程的三个前提各有专属错文：把「没授权」报成「启动失败」会让人去查网络。
-fn require_credentials(app: &AppHandle, root: &Path, tunnel_id: &str) -> Result<(), AppError> {
-    if !tunnel_service::cert_path(root).exists() {
+fn require_credentials(root: &Path, tunnel_id: &str) -> Result<(), AppError> {
+    if !tunnel_service::cert_path(root).is_file() {
         return Err(AppError::Tunnel("本机还没有 Cloudflare 授权凭据，无法启动隧道".to_string()));
     }
-    // 服务表空 = 一条 ingress 都没有；配置文件哪怕在，也是上一轮删服务后留下的空壳
-    if service_counts(app)?.0 == 0 {
-        return Err(AppError::Tunnel(
-            "这条隧道还没有挂任何本地服务：先登记一项，再启动".to_string(),
-        ));
-    }
-    if !tunnel_service::config_path(root, tunnel_id).exists() {
-        return Err(AppError::Tunnel(
-            "这条隧道的配置文件不在，点「应用」重写一份再启动".to_string(),
-        ));
+    if !tunnel_service::creds_path(root, tunnel_id).is_file() {
+        return Err(AppError::Tunnel("本机缺少隧道凭据，请在接入配置中找回".into()));
     }
     Ok(())
 }
 
-fn start_inner(app: &AppHandle) -> Result<StatusDto, AppError> {
+fn start_inner(app: &AppHandle, approved: ApprovedTunnel) -> Result<StatusDto, AppError> {
     // 判活与登记之间隔着下载/起进程，全程占住启动闸；并发的第二路 start
     // 等闸放行后看到的已是活进程，直接回状态。
     let state = app.state::<AppState>();
@@ -201,20 +233,28 @@ fn start_inner(app: &AppHandle) -> Result<StatusDto, AppError> {
         .starting
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rows = approved_services(app, &approved)?;
+    if rows.iter().any(|s| !s.routed) {
+        apply_locked(app, &approved.tunnel_id, &rows)?;
+    }
     start_locked(app)
 }
 
 // 调用方持有 starting：配置替换、启动、停止共享同一把进程编排锁。
 fn start_locked(app: &AppHandle) -> Result<StatusDto, AppError> {
-    if child_alive(app) {
-        return Ok(status_inner(app));
+    if live_pid(app)?.is_some() {
+        return status_inner(app);
     }
     let root = root();
     let tunnel_id = tunnel_id(app)
         .ok_or_else(|| AppError::Tunnel("还没有可启动的隧道：需要先完成授权与创建".to_string()))?;
-    require_credentials(app, &root, &tunnel_id)?;
+    require_credentials(&root, &tunnel_id)?;
     // 失败的配置替换可能留下旧 YAML；手动启动也必须从当前服务表重建。
-    tunnel_service::write_config(&root, &tunnel_id, &ingress_rules(app)?)?;
+    let rules = ingress_rules(app)?;
+    if rules.is_empty() {
+        return Err(AppError::Tunnel("请先添加并应用本地服务映射".into()));
+    }
+    tunnel_service::write_config(&root, &tunnel_id, &rules)?;
     // 开门之前先把公网面的门槛重新说一遍：隧道停过、配置件被别的路径重建过，
     // 都不该出现"隧道在跑、公网门槛却还是上一次的"这种两套话
     sync_public(app)?;
@@ -234,45 +274,38 @@ fn start_locked(app: &AppHandle) -> Result<StatusDto, AppError> {
             tunnel_service::kill_child(child);
             return Err(AppError::Database("lock error".to_string()));
         };
-        *guard = Some(LiveProc { child, _job: job });
+        *guard = Some(LiveProc::new(child, job, &root)?);
     }
 
     // 只等两件事：pidfile 出现 = 注册成功；进程退出 = 别再假装在启动
     let step = 200;
     let mut waited = 0;
     while waited < START_TIMEOUT_MS {
-        let state = app.state::<AppState>();
-        let died = match state.tunnel.live.lock() {
-            Ok(mut guard) => match guard.as_mut() {
-                Some(live) => !matches!(live.child.try_wait(), Ok(None)),
-                None => true,
-            },
-            Err(_) => false,
-        };
-        if died {
-            kill_process(app);
-            tunnel_service::clear_runtime_files(&root);
+        let Some(pid) = live_pid(app)? else {
             let tail = tunnel_service::tail_log(&root, LOG_TAIL_BYTES).unwrap_or_default();
             return Err(AppError::Tunnel(if tail.is_empty() {
                 "隧道进程启动后立即退出，请检查网络出站是否被拦截".to_string()
             } else {
                 format!("隧道进程已退出：{}", tail)
             }));
-        }
-        if tunnel_service::is_registered(&root) {
+        };
+        if tunnel_service::registered_pid(&root) == Some(pid) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(step));
         waited += step;
     }
-    Ok(status_inner(app))
+    status_inner(app)
 }
 
-fn status_inner(app: &AppHandle) -> StatusDto {
-    StatusDto {
+fn status_inner(app: &AppHandle) -> Result<StatusDto, AppError> {
+    let run = tunnel_service::read_status(&root(), live_pid(app)?);
+    Ok(StatusDto {
         bound: tunnel_id(app).is_some(),
-        run: tunnel_service::read_status(&root(), child_alive(app)),
-    }
+        background: background(),
+        supports_background: cfg!(windows),
+        run,
+    })
 }
 
 // ── 授权与建隧道（P2）───────────────────────────────────────
@@ -634,17 +667,54 @@ fn ensure_tunnel_inner(app: &AppHandle, raw_name: &str, adopt: bool) -> Result<P
     Ok(provision_inner(app))
 }
 
-fn route_dns_pending(app: &AppHandle) -> Result<Vec<TunnelService>, AppError> {
+/// 桌面和 Web 都必须提交用户看到的整张表。监听状态会随目标进程变化，不参与确认。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedTunnel {
+    tunnel_id: String,
+    services: Vec<ServiceDto>,
+}
+
+fn validate_approval(
+    root: &Path, id: &str, rows: &[TunnelService], approved: &ApprovedTunnel,
+) -> Result<(), AppError> {
+    if id != approved.tunnel_id || rows.len() != approved.services.len()
+        || rows.iter().zip(&approved.services).any(|(row, seen)| {
+            row.id != seen.id || row.hostname != seen.hostname || row.port != seen.port
+                || row.routed != seen.routed || row.label != seen.label || row.preset != seen.preset
+                || row.public_read_only != seen.public_read_only
+                || !row.public_password_sha256.is_empty() != seen.has_public_password
+        })
+    {
+        return Err(AppError::Tunnel("隧道或映射已变化，请重新核对域名和端口后再应用".into()));
+    }
+    // route dns 会覆盖已有记录，先确认本机具备启动所需的两份凭据。
+    require_credentials(root, id)
+}
+
+/// 调用方持有 starting。服务的增删改和策略变更也使用同一把锁。
+fn approved_services(app: &AppHandle, approved: &ApprovedTunnel) -> Result<Vec<TunnelService>, AppError> {
+    if meta_get(app, "tunnel_enabled").as_deref() != Some("true") {
+        return Err(AppError::Tunnel("请先启用内网穿透".into()));
+    }
+    let id = tunnel_id(app)
+        .ok_or_else(|| AppError::Tunnel("还没有隧道：先建一条，再挂服务".to_string()))?;
     let state = app.state::<AppState>();
-    let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-    Ok(db.list_tunnel_services()?.into_iter().filter(|s| !s.routed).collect())
+    let rows = state.db.lock().map_err(|_| AppError::Database("lock error".into()))?.list_tunnel_services()?;
+    validate_approval(&root(), &id, &rows, approved)?;
+    Ok(rows)
 }
 
 fn ingress_rules(app: &AppHandle) -> Result<Vec<tunnel_service::IngressRule>, AppError> {
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
+    applied_rules(db.list_tunnel_services()?)
+}
+
+// 即使同一域名在 Cloudflare 还留有旧记录，未确认应用的端口也不能提前公开。
+fn applied_rules(rows: Vec<TunnelService>) -> Result<Vec<tunnel_service::IngressRule>, AppError> {
     let mut rules = Vec::new();
-    for s in db.list_tunnel_services()? {
+    for s in rows.into_iter().filter(|s| s.routed) {
         let port = u16::try_from(s.port)
             .map_err(|_| AppError::Tunnel(format!("{} 的端口不在可写的范围", s.hostname)))?;
         rules.push(tunnel_service::IngressRule { hostname: s.hostname, port });
@@ -652,57 +722,73 @@ fn ingress_rules(app: &AppHandle) -> Result<Vec<tunnel_service::IngressRule>, Ap
     Ok(rules)
 }
 
-/// 服务表 → 磁盘上那份配置。增删改之后一律重算，配置因此只是表的一个投影：
-/// 不存在"界面上删掉了、隧道还在往那个端口转"这种第二真相。
-fn sync_config(app: &AppHandle) -> Result<(), AppError> {
-    let state = app.state::<AppState>();
-    let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
+/// 调用方持有 starting，仅同步已经应用的映射。
+fn sync_config_locked(app: &AppHandle, stopped: bool) -> Result<(), AppError> {
     let Some(id) = tunnel_id(app) else { return Ok(()) };
     let rules = ingress_rules(app)?;
-    let was_alive = child_alive(app);
+    if stopped {
+        tunnel_service::write_config(&root(), &id, &rules)?;
+        if !rules.is_empty() { start_locked(app)?; }
+        return Ok(());
+    }
+    let was_alive = live_pid(app)?.is_some();
     let root = root();
     tunnel_service::apply_config_change(&root, &id, &rules,
-        || { if was_alive { kill_process(app); tunnel_service::clear_runtime_files(&root); } },
+        || if was_alive { kill_process(app) } else { Ok(()) },
         || {
             if was_alive && !rules.is_empty() { start_locked(app)?; }
             Ok(())
         })
 }
 
-/// 把服务表落到公网：先重写配置，再逐条把子域指过来。
+/// 只将已经登记成功的子域写入运行配置。
 ///
 /// 逐条而非一次：`route dns` 的失败原因（这个 zone 不在这个账号、记录被别人占着）只有子域能对上号，
 /// 而且前面几条已经成功了 —— 整批回滚反而会把好的那几条也说不清。停在哪条就报哪条，
 /// 已指的保持 `routed`，再点一次只补剩下的。
-fn apply_inner(app: &AppHandle) -> Result<ProvisionDto, AppError> {
-    let root = root();
-    require_authorized(&root)?;
-    let id = tunnel_id(app)
-        .ok_or_else(|| AppError::Tunnel("还没有隧道：先建一条，再挂服务".to_string()))?;
-    let total = service_counts(app)?.0;
-    if total == 0 {
+fn apply_inner(app: &AppHandle, approved: ApprovedTunnel) -> Result<ProvisionDto, AppError> {
+    let state = app.state::<AppState>();
+    let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
+    let rows = approved_services(app, &approved)?;
+    apply_locked(app, &approved.tunnel_id, &rows)?;
+    Ok(provision_inner(app))
+}
+
+fn apply_locked(app: &AppHandle, id: &str, rows: &[TunnelService]) -> Result<(), AppError> {
+    if rows.is_empty() {
         return Err(AppError::Tunnel(
             "还没有登记要挂出去的本地服务：先添加一项".to_string(),
         ));
     }
-    let naked = own_hostnames_without_password(app)?;
+    let naked: Vec<_> = rows.iter()
+        .filter(|s| s.preset == PRESET_FILESHARE && s.public_password_sha256.is_empty())
+        .map(|s| s.hostname.as_str())
+        .collect();
     if !naked.is_empty() {
         return Err(AppError::Tunnel(format!(
             "先给「{}」设公网口令——Desko 不把没设口令的服务挂上公网",
             naked.join("」「")
         )));
     }
-    sync_config(app)?;
-    // 策略先于路由：域名一指过来就可能有人敲门，那扇门得已经带上门槛
     sync_public(app)?;
-    for svc in route_dns_pending(app)? {
-        run_cli(&root, &tunnel_service::build_route_args(&root, &id, &svc.hostname))
+    let result = apply_pending_routes(app, &root(), id, rows);
+    // 部分成功时也要把已完成的映射同步给运行中的进程。
+    sync_config_locked(app, false)?;
+    result
+}
+
+fn apply_pending_routes(app: &AppHandle, root: &Path, id: &str, rows: &[TunnelService]) -> Result<(), AppError> {
+    for svc in rows.iter().filter(|s| !s.routed) {
+        run_cli(root, &tunnel_service::build_route_args(root, id, &svc.hostname))
             .map_err(|e| AppError::Tunnel(format!("{} 没能指到这条隧道：{}", svc.hostname, e)))?;
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-        db.set_tunnel_service_routed(&svc.id, true)?;
+        // 登记期间若映射被修改，旧地址的结果不应覆盖新映射的待应用状态。
+        if db.get_tunnel_service(&svc.id)?.is_some_and(|row| row.hostname == svc.hostname && row.port == svc.port) {
+            db.set_tunnel_service_routed(&svc.id, true)?;
+        }
     }
-    Ok(provision_inner(app))
+    Ok(())
 }
 
 /// 劈流探测：这条隧道现在有几处在服役。读的是边缘侧的活 connector 列表 ——
@@ -713,13 +799,13 @@ fn probe_inner(app: &AppHandle) -> Result<SplitReport, AppError> {
     let id = tunnel_id(app).ok_or_else(|| AppError::Tunnel("还没有隧道可查".to_string()))?;
     let out = run_cli(&root, &tunnel_service::build_info_args(&root, &id))?;
     let live = tunnel_service::live_connectors(&tunnel_service::parse_connectors(&out)?);
-    let ours = tunnel_service::read_status(&root, child_alive(app)).registered;
+    let ours = status_inner(app)?.run.running;
     Ok(tunnel_service::split_report(ours, live.len()))
 }
 
 // ── 服务表（一条隧道挂 N 条「公网子域 → 本机端口」）────────────
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceDto {
     pub id: String,
@@ -804,6 +890,7 @@ fn add_service_inner(
     port: i64,
     raw_label: &str,
     preset: &str,
+    password: Option<&str>,
 ) -> Result<Vec<ServiceDto>, AppError> {
     let host = valid_hostname(raw_host)?;
     let port = valid_port(port)?;
@@ -811,28 +898,38 @@ fn add_service_inner(
         let l = raw_label.trim();
         if l.is_empty() { host.clone() } else { l.to_string() }
     };
+    let preset = preset.trim().to_ascii_lowercase();
+    let public_password_sha256 = match password.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pw) if preset == PRESET_FILESHARE => {
+            valid_public_password(pw)?;
+            fileshare_core::auth::sha256_hex(pw)
+        }
+        Some(_) => return Err(AppError::Tunnel("第三方服务请自行设置访问权限".into())),
+        None => String::new(),
+    };
     let now = now_ms();
     let row = TunnelService {
         id: uuid::Uuid::new_v4().to_string(),
         hostname: host,
         port: port as i64,
         label,
-        preset: preset.trim().to_ascii_lowercase(),
+        preset,
         routed: false,
-        // 新建即"无口令 + 只读"：口令得显式设，写的一次性放开
-        public_password_sha256: String::new(),
+        public_password_sha256,
         public_read_only: true,
         created_at: now,
         updated_at: now,
     };
+    let state = app.state::<AppState>();
+    let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
     {
-        let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
         require_hostname_free(&db, &row.hostname, "")?;
         db.create_tunnel_service(&row)?;
     }
-    sync_config(app)?;
+    // 新增映射均为待应用状态，不影响正在运行的连接器。
     sync_public(app)?;
+    drop(_guard);
     list_services_inner(app)
 }
 
@@ -845,42 +942,57 @@ fn update_service_inner(
 ) -> Result<Vec<ServiceDto>, AppError> {
     let host = valid_hostname(raw_host)?;
     let port = valid_port(port)?;
-    {
-        let state = app.state::<AppState>();
+    let state = app.state::<AppState>();
+    let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
+    let mut row = {
         let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-        let mut row = db
-            .get_tunnel_service(id)?
-            .ok_or_else(|| AppError::Tunnel("这条服务已经不在了".to_string()))?;
         require_hostname_free(&db, &host, id)?;
-        // 换子域或换端口都得重新指路由，旧的 routed 记录不能留着骗界面
-        if row.hostname != host || row.port != port as i64 {
-            row.routed = false;
-        }
-        row.hostname = host;
-        row.port = port as i64;
-        let label = raw_label.trim();
-        if !label.is_empty() {
-            row.label = label.to_string();
-        }
-        row.updated_at = now_ms();
-        db.update_tunnel_service(&row)?;
-    }
-    sync_config(app)?;
+        db.get_tunnel_service(id)?
+            .ok_or_else(|| AppError::Tunnel("这条服务已经不在了".to_string()))?
+    };
+    let changed = row.hostname != host || row.port != port as i64;
+    let restart = changed && row.routed && live_pid(app)?.is_some();
+    if restart { kill_process(app)?; }
+    row.hostname = host;
+    row.port = port as i64;
+    let label = raw_label.trim();
+    if !label.is_empty() { row.label = label.to_string(); }
+    row.updated_at = now_ms();
+    state.db.lock().map_err(|_| AppError::Database("lock error".into()))?.update_tunnel_service(&row)?;
+    sync_config_locked(app, restart)?;
     sync_public(app)?;
+    drop(_guard);
     list_services_inner(app)
 }
 
 fn remove_service_inner(app: &AppHandle, id: &str) -> Result<Vec<ServiceDto>, AppError> {
-    {
-        let state = app.state::<AppState>();
-        let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-        db.delete_tunnel_service(id)?;
-    }
-    sync_config(app)?;
+    let state = app.state::<AppState>();
+    let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
+    remove_mapping(&state, id, || {
+        let running = live_pid(app)?.is_some();
+        if running { kill_process(app)?; }
+        Ok(running)
+    }, |restart| sync_config_locked(app, restart))?;
     // 删一条要把传输进程的域名白名单一起收窄，否则那个子域虽然不再有人指过来，
     // 进程却还留着"认它"的规矩——第二真相就是这么长出来的
     sync_public(app)?;
+    drop(_guard);
     list_services_inner(app)
+}
+
+fn remove_mapping(
+    state: &AppState, id: &str,
+    stop: impl FnOnce() -> Result<bool, AppError>,
+    sync: impl FnOnce(bool) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let row = state.db.lock().map_err(|_| AppError::Database("lock error".into()))?
+        .get_tunnel_service(id)?;
+    let Some(row) = row else { return Ok(()) };
+    // 待应用的服务未进入 ingress，删除时不要打断其他服务的连接。
+    let restart = row.routed && stop()?;
+    state.db.lock().map_err(|_| AppError::Database("lock error".into()))?.delete_tunnel_service(id)?;
+    if row.routed { sync(restart)?; }
+    Ok(())
 }
 
 // ── 公网策略（服务表 → 传输进程的 public 投影）──────────────
@@ -942,18 +1054,6 @@ fn valid_public_password(pw: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 挂了 desko 自己的服务却没设公网口令的那些子域。apply 用它拒绝一次半吊子的暴露
-fn own_hostnames_without_password(app: &AppHandle) -> Result<Vec<String>, AppError> {
-    let state = app.state::<AppState>();
-    let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-    Ok(db
-        .list_tunnel_services()?
-        .into_iter()
-        .filter(|s| s.preset == PRESET_FILESHARE && s.public_password_sha256.is_empty())
-        .map(|s| s.hostname)
-        .collect())
-}
-
 /// 一条服务一份公网设置。口令留空 = 不改口令、只动只读位——摘要不回前端，
 /// 界面上没有"当前口令"可供原样提交，这是同一个原因
 fn set_service_policy_inner(
@@ -967,8 +1067,9 @@ fn set_service_policy_inner(
         valid_public_password(pw)?;
     }
     let replacement = (!pw.is_empty()).then(|| fileshare_core::auth::sha256_hex(pw));
+    let state = app.state::<AppState>();
+    let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
     {
-        let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
         let row = db
             .get_tunnel_service(id)?
@@ -988,6 +1089,7 @@ fn set_service_policy_inner(
         db.set_tunnel_service_policy(id, &digest, read_only)?;
     }
     sync_public(app)?;
+    drop(_guard);
     list_services_inner(app)
 }
 
@@ -1015,9 +1117,10 @@ fn revoke_inner(app: &AppHandle) -> Result<ProvisionDto, AppError> {
         tunnel_service::kill_child(proc.child);
     }
     // 停隧道并清运行时痕迹；不停就删凭据是最坏的那种"已撤销却还在公网面亮着"
-    kill_process(app);
+    kill_process(app)?;
     let root = root();
-    tunnel_service::clear_runtime_files(&root);
+    #[cfg(windows)]
+    runner::set_background(&root, None, false)?;
 
     clear_credentials(&root, tunnel_id(app).as_deref())?;
     Ok(provision_inner(app))
@@ -1084,8 +1187,8 @@ pub async fn tunnel_ensure_tunnel(
 
 /// 把服务表推到公网：重写配置 + 逐条登记子域。带覆盖语义，重复点不会产生第二份记录。
 #[tauri::command]
-pub async fn tunnel_apply(app: AppHandle) -> Result<ProvisionDto, AppError> {
-    tauri::async_runtime::spawn_blocking(move || apply_inner(&app))
+pub async fn tunnel_apply(approved: ApprovedTunnel, app: AppHandle) -> Result<ProvisionDto, AppError> {
+    tauri::async_runtime::spawn_blocking(move || apply_inner(&app, approved))
         .await
         .map_err(|e| AppError::Tunnel(format!("应用服务失败: {}", e)))?
 }
@@ -1120,12 +1223,12 @@ pub async fn tunnel_fetch_binary() -> Result<BinaryDto, AppError> {
 pub async fn tunnel_status(app: AppHandle) -> Result<StatusDto, AppError> {
     tauri::async_runtime::spawn_blocking(move || status_inner(&app))
         .await
-        .map_err(|e| AppError::Tunnel(format!("读取运行状态失败: {}", e)))
+        .map_err(|e| AppError::Tunnel(format!("读取运行状态失败: {}", e)))?
 }
 
 #[tauri::command]
-pub async fn tunnel_start(app: AppHandle) -> Result<StatusDto, AppError> {
-    tauri::async_runtime::spawn_blocking(move || start_inner(&app))
+pub async fn tunnel_start(approved: ApprovedTunnel, app: AppHandle) -> Result<StatusDto, AppError> {
+    tauri::async_runtime::spawn_blocking(move || start_inner(&app, approved))
         .await
         .map_err(|e| AppError::Tunnel(format!("启动任务失败: {}", e)))?
 }
@@ -1136,9 +1239,7 @@ pub async fn tunnel_stop(app: AppHandle) -> Result<(), AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
-        kill_process(&app);
-        tunnel_service::clear_runtime_files(&root());
-        Ok(())
+        kill_process(&app)
     })
     .await
     .map_err(|e| AppError::Tunnel(format!("停止隧道失败: {}", e)))?
@@ -1166,9 +1267,10 @@ pub async fn tunnel_add_service(
     port: i64,
     label: String,
     preset: String,
+    password: Option<String>,
     app: AppHandle,
 ) -> Result<Vec<ServiceDto>, AppError> {
-    tauri::async_runtime::spawn_blocking(move || add_service_inner(&app, &hostname, port, &label, &preset))
+    tauri::async_runtime::spawn_blocking(move || add_service_inner(&app, &hostname, port, &label, &preset, password.as_deref()))
         .await
         .map_err(|e| AppError::Tunnel(format!("登记服务失败: {}", e)))?
 }
@@ -1208,16 +1310,64 @@ pub async fn tunnel_set_service_policy(
         .map_err(|e| AppError::Tunnel(format!("保存公网设置失败: {}", e)))?
 }
 
-// ── 生命周期钩子（main.rs 调用）─────────────────────────────
+// 仅桌面端有权列出进程或改变隧道退出行为，不经 Web 桥接。
+#[cfg(windows)]
+fn require_local_access(app: &AppHandle) -> Result<(), AppError> {
+    let state = app.state::<AppState>();
+    if state.master_key.lock().map_err(|_| AppError::NotUnlocked)?.is_none() {
+        return Err(AppError::NotUnlocked);
+    }
+    if meta_get(app, "tunnel_enabled").as_deref() != Some("true") {
+        return Err(AppError::Tunnel("请先启用内网穿透".into()));
+    }
+    Ok(())
+}
 
-/// 退出收尾。常态下 desko 一死作业句柄就关，隧道进程本活不过去；这里显式杀一遍，
-/// 让正常退出不依赖句柄回收的时机。授权进程也一样：不该留一个挂着等浏览器回调的子进程。
+#[tauri::command]
+pub async fn tunnel_set_background(app: AppHandle, enabled: bool) -> Result<StatusDto, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            let state = app.state::<AppState>();
+            let _guard = state.tunnel.starting.lock().unwrap_or_else(|p| p.into_inner());
+            require_local_access(&app)?;
+            let mut live = live_process(&state.tunnel)?;
+            runner::set_background(&root(), live.as_mut(), enabled)?;
+            drop(live);
+            status_inner(&app)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (app, enabled);
+            Err(AppError::Tunnel("独立运行仅在 Windows 可用".into()))
+        }
+    }).await.map_err(|e| AppError::Tunnel(format!("设置独立运行失败：{e}")))?
+}
+
+#[tauri::command]
+pub async fn tunnel_discover_ports(app: AppHandle) -> Result<serde_json::Value, AppError> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            require_local_access(&app)?;
+            tunnel_service::ports::list().map(|rows| serde_json::json!(rows))
+        })
+        .await.map_err(|e| AppError::Tunnel(format!("读取本机监听端口失败：{e}")))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Ok(serde_json::json!([]))
+    }
+}
+
 pub fn stop_for_exit(app: &AppHandle) {
-    kill_process(app);
+    if !background() {
+        let _ = kill_process(app);
+    }
     if let Some(proc) = take_login(app) {
         tunnel_service::kill_child(proc.child);
     }
-    tunnel_service::clear_runtime_files(&root());
 }
 
 #[cfg(test)]
@@ -1311,6 +1461,74 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn pending_ports_stay_out_of_the_running_config() {
+        let mut pending = row("", "old.example.com", "", true);
+        pending.routed = false;
+        let rules = applied_rules(vec![row("", "ok.example.com", "", true), pending]).unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].hostname, "ok.example.com");
+    }
+
+    #[test]
+    fn approval_requires_current_routes_and_both_local_credentials() {
+        let root = std::env::temp_dir().join(format!("desko-approval-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(tunnel_service::secret_dir(&root)).unwrap();
+        std::fs::write(tunnel_service::cert_path(&root), "certificate").unwrap();
+        let approved: ApprovedTunnel = serde_json::from_value(serde_json::json!({
+            "tunnelId": "tunnel-a",
+            "services": [{
+                "id": "docs.example.com", "hostname": "docs.example.com", "port": 8421,
+                "label": "docs.example.com", "preset": "", "routed": false,
+                "listening": true, "hasPublicPassword": false, "publicReadOnly": true
+            }]
+        })).unwrap();
+        let mut rows = vec![row("", "docs.example.com", "", true)];
+        rows[0].routed = false;
+        let check = |rows: &[TunnelService]| validate_approval(&root, "tunnel-a", rows, &approved);
+        assert!(check(&rows).unwrap_err().user_message().contains("缺少隧道凭据"));
+        std::fs::write(tunnel_service::creds_path(&root, "tunnel-a"), "credentials").unwrap();
+        check(&rows).unwrap();
+        assert!(validate_approval(&root, "tunnel-b", &rows, &approved).is_err());
+        for changed in [
+            TunnelService { hostname: "new.example.com".into(), ..rows[0].clone() },
+            TunnelService { port: 9000, ..rows[0].clone() },
+            TunnelService { routed: true, ..rows[0].clone() },
+            TunnelService { public_read_only: false, ..rows[0].clone() },
+        ] {
+            assert!(check(&[changed]).unwrap_err().user_message().contains("重新核对"));
+        }
+        rows.push(row("", "new.example.com", "", true));
+        assert!(check(&rows).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_pending_service_leaves_active_connector_untouched() {
+        let state = crate::test_state();
+        let live = row("", "live.example.com", "", true);
+        let mut pending = row("", "pending.example.com", "", true);
+        pending.routed = false;
+        {
+            let db = state.db.lock().unwrap();
+            db.create_tunnel_service(&live).unwrap();
+            db.create_tunnel_service(&pending).unwrap();
+        }
+        remove_mapping(&state, &pending.id,
+            || panic!("待应用映射不应停止连接器"),
+            |_| panic!("待应用映射不应重写运行配置")).unwrap();
+        let rows = state.db.lock().unwrap().list_tunnel_services().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, live.id);
+
+        // 已应用的服务仍须在删除前停进程，停止失败时保留记录。
+        let result = remove_mapping(&state, &live.id,
+            || Err(AppError::Tunnel("停止失败".into())),
+            |_| panic!("停止失败不应继续同步"));
+        assert!(result.is_err());
+        assert!(state.db.lock().unwrap().get_tunnel_service(&live.id).unwrap().is_some());
     }
 
     #[test]

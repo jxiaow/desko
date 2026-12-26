@@ -177,9 +177,10 @@ pub(super) fn invoke(app: &AppHandle, command: &str, args: &Value) -> Result<Val
             )))
         }
         "codex_list_sessions_across_instances" => value(tauri::async_runtime::block_on(Box::pin(
-            codex::codex_list_sessions_across_instances(
+            codex::list_codex_sessions(
                 arg(args, "titleQuery")?,
                 arg(args, "contentQuery")?,
+                None,
             ),
         ))),
         "codex_get_session_token_stats_across_instances" => {

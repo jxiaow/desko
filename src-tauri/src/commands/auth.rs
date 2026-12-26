@@ -1,6 +1,7 @@
 use crate::error::AppError;
-use crate::services::auth_service;
+use crate::services::{auth_service, auto_backup};
 use crate::AppState;
+use super::locked_quota::{ActiveTimers, Jobs};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -76,23 +77,25 @@ fn unlock_with_state(state: &AppState, password: String) -> Result<bool, AppErro
         }
     } else { key };
     *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = IdleLock::Available;
+    state.locked_quota.lock().unwrap_or_else(|e| e.into_inner()).resume(&db, &next);
     *master_key = Some(next);
+    auto_backup::clear_locked_job(state);
     attempts.reset();
     state.lock_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(warning)
 }
 
 #[tauri::command]
-pub fn lock(state: State<AppState>) -> Result<(), AppError> {
-    clear_keys(&state)
+pub fn lock(state: State<AppState>, timers: Option<ActiveTimers>) -> Result<(), AppError> {
+    clear_keys_for_epoch(&state, None, timers.unwrap_or_default()).map(|_| ())
 }
 
 #[tauri::command]
-pub fn lock_for_idle(state: State<AppState>) -> Result<bool, AppError> {
-    suspend_for_idle(&state)
+pub fn lock_for_idle(state: State<AppState>, timers: Option<ActiveTimers>) -> Result<bool, AppError> {
+    suspend_for_idle(&state, timers.unwrap_or_default())
 }
 
-fn suspend_for_idle(state: &AppState) -> Result<bool, AppError> {
+fn suspend_for_idle(state: &AppState, timers: ActiveTimers) -> Result<bool, AppError> {
     let _web_session = crate::web_access::SESSION_GATE.write().map_err(|_| AppError::NotUnlocked)?;
     let mut master_key = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
     let mut idle_lock = state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)?;
@@ -105,6 +108,8 @@ fn suspend_for_idle(state: &AppState) -> Result<bool, AppError> {
         return Ok(false);
     }
     let Some(key) = master_key.take() else { return Ok(false) };
+    auto_backup::retain_for_lock(state, &key);
+    Jobs::start(state, &key, timers);
     *idle_lock = IdleLock::Suspended(key);
     state.lock_epoch.fetch_add(1, Ordering::SeqCst);
     clear_secondary_keys(state);
@@ -121,22 +126,29 @@ fn resume_suspended_session(state: &AppState) -> Result<bool, AppError> {
     let mut master_key = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
     let mut idle_lock = state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)?;
     let IdleLock::Suspended(key) = &mut *idle_lock else { return Ok(false) };
+    let db = state.db.lock().map_err(|_| AppError::NotUnlocked)?;
+    state.locked_quota.lock().unwrap_or_else(|e| e.into_inner()).resume(&db, key);
     *master_key = Some(std::mem::take(key));
+    auto_backup::clear_locked_job(state);
     *idle_lock = IdleLock::Available;
     Ok(true)
 }
 
 pub(crate) fn clear_keys(state: &AppState) -> Result<(), AppError> {
-    clear_keys_for_epoch(state, None).map(|_| ())
+    clear_keys_for_epoch(state, None, ActiveTimers::default()).map(|_| ())
 }
 
-fn clear_keys_for_epoch(state: &AppState, expected: Option<u64>) -> Result<bool, AppError> {
+fn clear_keys_for_epoch(state: &AppState, expected: Option<u64>, timers: ActiveTimers) -> Result<bool, AppError> {
     let _web_session = crate::web_access::SESSION_GATE.write().map_err(|_| AppError::Database("Web 会话状态无法读取".into()))?;
     let mut master_key = state.master_key.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
     if expected.is_some_and(|epoch| state.lock_epoch.load(std::sync::atomic::Ordering::SeqCst) != epoch) {
         return Ok(false);
     }
-    *master_key = None;
+    // 闲置锁定升级为强制锁定时，沿用进入闲置锁定前授权的任务。
+    if let Some(key) = master_key.take() {
+        auto_backup::retain_for_lock(state, &key);
+        Jobs::start(state, &key, timers);
+    }
     *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = IdleLock::Unavailable;
     state.lock_epoch.fetch_add(1, Ordering::SeqCst);
     clear_secondary_keys(state);
@@ -175,7 +187,7 @@ pub(crate) fn request_lock(app: &tauri::AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(2));
         let state = handle.state::<AppState>();
-        if clear_keys_for_epoch(&state, Some(epoch)).unwrap_or(false) {
+        if clear_keys_for_epoch(&state, Some(epoch), ActiveTimers::default()).unwrap_or(false) {
             let _ = handle.emit("tray-lock", serde_json::json!({"forced": true}));
         }
     });
@@ -237,9 +249,9 @@ mod tests {
         let state = crate::test_state();
         *state.master_key.lock().unwrap() = Some(vec![1; 32]);
         state.lock_epoch.store(2, std::sync::atomic::Ordering::SeqCst);
-        assert!(!clear_keys_for_epoch(&state, Some(1)).unwrap());
+        assert!(!clear_keys_for_epoch(&state, Some(1), ActiveTimers::default()).unwrap());
         assert!(state.master_key.lock().unwrap().is_some());
-        assert!(clear_keys_for_epoch(&state, Some(2)).unwrap());
+        assert!(clear_keys_for_epoch(&state, Some(2), ActiveTimers::default()).unwrap());
         assert!(state.master_key.lock().unwrap().is_none());
     }
 
@@ -248,27 +260,53 @@ mod tests {
         let state = crate::test_state();
         assert!(!resume_suspended_session(&state).unwrap());
         setup_master_password_with_state(&state, "test-password".into()).unwrap();
-        assert!(!suspend_for_idle(&state).unwrap());
+        assert!(!suspend_for_idle(&state, ActiveTimers::default()).unwrap());
         state.db.lock().unwrap().set_meta("idle_lock_passwordless", "true").unwrap();
         let key = crate::services::get_master_key(&state).unwrap();
         *state.backup_key.lock().unwrap() = Some(vec![1; 32]);
         *state.note_key.lock().unwrap() = Some(vec![2; 32]);
 
         let previous = state.lock_epoch.load(Ordering::SeqCst);
-        assert!(suspend_for_idle(&state).unwrap());
+        assert!(suspend_for_idle(&state, ActiveTimers::default()).unwrap());
         assert_ne!(state.lock_epoch.load(Ordering::SeqCst), previous);
         assert!(matches!(crate::services::get_master_key(&state), Err(AppError::NotUnlocked)));
         assert!(state.backup_key.lock().unwrap().is_none());
         assert!(state.note_key.lock().unwrap().is_none());
-        assert!(!suspend_for_idle(&state).unwrap());
+        assert!(!suspend_for_idle(&state, ActiveTimers::default()).unwrap());
         assert!(resume_suspended_session(&state).unwrap());
         assert_eq!(crate::services::get_master_key(&state).unwrap(), key);
         assert!(!resume_suspended_session(&state).unwrap());
 
-        assert!(suspend_for_idle(&state).unwrap());
+        assert!(suspend_for_idle(&state, ActiveTimers::default()).unwrap());
         clear_keys(&state).unwrap();
         assert!(!resume_suspended_session(&state).unwrap());
         assert!(matches!(crate::services::get_master_key(&state), Err(AppError::NotUnlocked)));
+    }
+
+    #[test]
+    fn idle_backup_survives_hard_lock_and_is_released_on_resume() {
+        let state = crate::test_state();
+        let master = vec![3; crate::crypto::KEY_LENGTH];
+        {
+            let db = state.db.lock().unwrap();
+            db.set_meta("idle_lock_passwordless", "true").unwrap();
+            crate::services::backup_service::set_backup_password(&db, &master, "test-backup").unwrap();
+            crate::services::cloud_service::save_cfg(&db, &master, &crate::services::cloud_service::CloudCreds {
+                server: "https://example.invalid/dav".into(), account: "fixture".into(), app_password: "fixture".into(),
+            }).unwrap();
+        }
+        *state.master_key.lock().unwrap() = Some(master);
+        *state.idle_lock.lock().unwrap() = IdleLock::Available;
+        assert!(suspend_for_idle(&state, ActiveTimers::default()).unwrap());
+        assert!(state.locked_backup.lock().unwrap().is_some());
+        assert!(resume_suspended_session(&state).unwrap());
+        assert!(state.locked_backup.lock().unwrap().is_none());
+
+        assert!(suspend_for_idle(&state, ActiveTimers::default()).unwrap());
+        clear_keys(&state).unwrap();
+        assert!(state.locked_backup.lock().unwrap().is_some());
+        assert!(!resume_suspended_session(&state).unwrap());
+        assert!(state.master_key.lock().unwrap().is_none());
     }
 
     #[test]
@@ -338,7 +376,7 @@ mod tests {
         let state = crate::test_state();
         state.lock_epoch.store(1, std::sync::atomic::Ordering::SeqCst);
         setup_master_password_with_state(&state, "new-password".into()).unwrap();
-        assert!(!clear_keys_for_epoch(&state, Some(1)).unwrap());
+        assert!(!clear_keys_for_epoch(&state, Some(1), ActiveTimers::default()).unwrap());
         assert!(state.master_key.lock().unwrap().is_some());
     }
 

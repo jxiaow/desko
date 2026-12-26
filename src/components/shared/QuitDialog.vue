@@ -78,7 +78,7 @@ function trapFocus(event: KeyboardEvent) {
           <button class="dialog-close" type="button" aria-label="关闭" :disabled="busy" @click="cancel"><AppIcon name="x" :size="16" /></button>
         </header>
         <div class="dialog-body">
-          <p id="quit-description" class="quit-description">退出将停止 Web 访问、局域网传输和内网穿透。</p>
+          <p id="quit-description" class="quit-description">退出将停止 Web 访问和局域网传输。仅开启独立运行的隧道会保留。</p>
           <p class="quit-hint">关闭窗口可在托盘继续运行。</p>
           <p v-if="error" class="dialog-err" role="alert">{{ error }}</p>
         </div>

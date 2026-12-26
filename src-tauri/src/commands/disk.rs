@@ -111,7 +111,7 @@ pub async fn disk_action(window: WebviewWindow, request: Request) -> Result<Valu
 }
 
 #[cfg(windows)]
-pub(super) use native::invalidate;
+pub(crate) use native::{invalidate, spawn_locked_monitor};
 
 #[cfg(windows)]
 mod native {
@@ -140,8 +140,51 @@ mod native {
 
     static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+    fn check_enabled(state: &AppState) -> Result<(), String> {
+        let db = state.db.lock().map_err(|_| "读取设置失败")?;
+        if db.get_meta("disk_enabled").ok().flatten().as_deref() != Some("true") {
+            return Err("磁盘空间模块已关闭".into());
+        }
+        Ok(())
+    }
+
+    fn needs_locked_monitor(state: &AppState) -> bool {
+        state.master_key.lock().is_ok_and(|key| key.is_none())
+            && state.lock_epoch.load(Ordering::Acquire) > 0
+            && check_enabled(state).is_ok()
+    }
+
+    // 锁屏后前端清除盘符和阈值。后台只检查容量、发通知，不开放 disk_action。
+    pub(crate) fn spawn_locked_monitor(app: tauri::AppHandle) {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(300));
+            let state = app.state::<AppState>();
+            if needs_locked_monitor(&state) {
+                if let Err(error) = monitor(&app, None, || check_enabled(&state)) {
+                    eprintln!("磁盘空间提醒检查失败：{error}");
+                }
+            }
+        });
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn only_an_enabled_monitor_takes_over_after_lock() {
+        let state = crate::test_state();
+        state.db.lock().unwrap().set_meta("disk_enabled", "true").unwrap();
+        assert!(!needs_locked_monitor(&state));
+        *state.master_key.lock().unwrap() = Some(vec![1; 32]);
+        crate::commands::auth::clear_keys(&state).unwrap();
+        assert!(needs_locked_monitor(&state));
+        state.db.lock().unwrap().set_meta("disk_enabled", "false").unwrap();
+        assert!(!needs_locked_monitor(&state));
+        state.db.lock().unwrap().set_meta("disk_enabled", "true").unwrap();
+        *state.master_key.lock().unwrap() = Some(vec![1; 32]);
+        assert!(!needs_locked_monitor(&state));
+    }
+
     fn monitor(
-        window: &WebviewWindow,
+        app: &tauri::AppHandle,
         setting: Option<(String, u32)>,
         check: impl Fn() -> Result<(), String>,
     ) -> Result<Value, String> {
@@ -189,7 +232,7 @@ mod native {
                 low.push(drive);
                 if !warned.contains(drive) {
                     check()?;
-                    match window
+                    match app
                         .notification()
                         .builder()
                         .title("Desko 磁盘空间不足")
@@ -712,19 +755,7 @@ mod native {
             if generation != GENERATION.load(Ordering::Acquire) {
                 return Err("扫描已取消".into());
             }
-            if state
-                .db
-                .lock()
-                .map_err(|_| "读取设置失败")?
-                .get_meta("disk_enabled")
-                .ok()
-                .flatten()
-                .as_deref()
-                != Some("true")
-            {
-                return Err("磁盘空间模块已关闭".into());
-            }
-            Ok(())
+            check_enabled(&state)
         };
         check()?;
 
@@ -863,7 +894,7 @@ mod native {
                 result
             }
             Request::Distros => json!(distributions()),
-            Request::Monitor { setting } => monitor(&window, setting, check)?,
+            Request::Monitor { setting } => monitor(window.app_handle(), setting, check)?,
             Request::Compact {
                 token,
                 distro,

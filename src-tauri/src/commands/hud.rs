@@ -691,7 +691,7 @@ pub enum HudLockedSource {
     Antigravity,
 }
 
-fn authorize_locked_hud<R: Runtime>(
+pub(super) fn authorize_locked_hud<R: Runtime>(
     app: &AppHandle<R>,
     state: &AppState,
     source: HudLockedSource,
@@ -1073,15 +1073,15 @@ mod tests {
 
         let compact_position = clamp_to_monitor(edge, &work_area, compact);
         assert_eq!(compact_position, PhysicalPosition::new(-234, 935));
-        assert_eq!(
-            clamp_to_monitor(compact_position, &work_area, expanded),
-            PhysicalPosition::new(-486, 806)
+        let expanded_position = PhysicalPosition::new(
+            edge.x - expanded.width as i32,
+            edge.y - expanded.height as i32,
         );
+        assert_eq!(clamp_to_monitor(compact_position, &work_area, expanded), expanded_position);
         #[cfg(windows)]
         {
             let (surface, offset) = fixed_hud_geometry(compact_position, &work_area, 1.5);
-            assert_eq!(surface, PhysicalPosition::new(-486, 806));
-            assert_eq!(offset, (252, 129));
+            assert_eq!(surface, expanded_position);
             assert_eq!(offset.0 + compact.width as i32, expanded.width as i32);
             assert_eq!(offset.1 + compact.height as i32, expanded.height as i32);
         }
@@ -1149,7 +1149,7 @@ mod tests {
             ..HudLockedPayload::default()
         };
         let json = serde_json::to_value(payload).expect("serialize HUD readings");
-        assert_eq!(json["agyQuota"], serde_json::json!({"hourly": 0.25, "weekly": 0.7, "model": 0.4}));
+        assert_eq!(json["agyQuota"], serde_json::json!({"hourly": 0.25, "weekly": 0.7, "model": 0.4, "isWsl": false}));
     }
 
     #[test]

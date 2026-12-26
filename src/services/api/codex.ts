@@ -1,3 +1,5 @@
+import { Channel } from '@tauri-apps/api/core'
+import { isTauriRuntime } from '../runtime'
 import { invoke } from '../transport'
 
 /** 主动重置次数里的单条记录；status 后端已小写化，缺省时得自己看 expires_at */
@@ -407,10 +409,13 @@ export const codexApi = {
     invoke('codex_repair_session_visibility_for_launch_target'),
 
   /** 官方目录里的会话列表；标题和正文各走上游已有的本地搜索路径。 */
-  listSessions: (titleQuery?: string, contentQuery?: string): Promise<CodexSessionRecord[]> =>
+  listSessions: (
+    titleQuery?: string, contentQuery?: string, preview?: (sessions: CodexSessionRecord[]) => void,
+  ): Promise<CodexSessionRecord[]> =>
     invoke('codex_list_sessions_across_instances', {
       titleQuery: titleQuery && titleQuery.trim() ? titleQuery.trim() : null,
       contentQuery: contentQuery?.trim() || null,
+      ...(preview && isTauriRuntime() ? { preview: new Channel(preview) } : {}),
     }),
   sessionTokenStats: (sessionIds: string[]): Promise<CodexSessionTokenStats[]> =>
     invoke('codex_get_session_token_stats_across_instances', { sessionIds }),

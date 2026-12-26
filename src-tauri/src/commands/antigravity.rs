@@ -325,6 +325,40 @@ async fn import_json(state: &AppState, epoch: u64, content: String) -> Result<Va
     })
 }
 
+pub(super) async fn query_quota(
+    target: Target, id: String, email: String, previous: &Value,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(Value, Option<Value>), String> {
+    let credential = previous.clone();
+    let query_email = email.clone();
+    let result = worker(move || target.quota_for_credential(&id, &query_email, &credential))
+        .await.and_then(|value| {
+            Ok((agy::quota(&value["usage"])?, Some(value["credential"].clone())))
+        });
+    check()?;
+    match result {
+        Ok(result) => Ok(result),
+        Err(cli_error) => {
+            let (mut quota, renewed) = agy::legacy_quota::refresh(&email, previous)
+                .await.map_err(|fallback| format!("{cli_error}。{fallback}"))?;
+            quota["cliWarning"] = json!(cli_error);
+            Ok((quota, renewed))
+        }
+    }
+}
+
+pub(super) fn apply_quota(account: &mut agy::Account, previous: &Value, (quota, renewed): (Value, Option<Value>)) {
+    if let Some(mut credential) = renewed.filter(|value| {
+        account.credential == *previous
+            && agy::email(value).as_deref() == Some(&account.email)
+            && agy::token(value).is_ok()
+    }) {
+        agy::preserve_project_id(&mut credential, &account.credential);
+        account.credential = credential;
+    }
+    account.quota = Some(quota);
+}
+
 #[tauri::command]
 pub async fn antigravity_action(
     window: WebviewWindow,
@@ -508,39 +542,11 @@ pub async fn antigravity_action(
                 .into_iter()
                 .find(|a| a.id == id && !a.deleted)
                 .ok_or("未找到可查询额度的 AGY 账号")?;
-            let previous = account.credential.clone();
-            let email = account.email.clone();
-            let result = worker(move || target.quota(&account))
-                .await
-                .and_then(|result| {
-                    Ok((
-                        agy::quota(&result["usage"])?,
-                        Some(result["credential"].clone()),
-                    ))
-                });
-            alive(&state, epoch)?;
-            let (quota, renewed) = match result {
-                Ok(result) => result,
-                Err(cli_error) => {
-                    let (mut quota, renewed) = agy::legacy_quota::refresh(&email, &previous)
-                        .await
-                        .map_err(|fallback| format!("{cli_error}。{fallback}"))?;
-                    quota["cliWarning"] = json!(cli_error);
-                    (quota, renewed)
-                }
-            };
+            let result = query_quota(target, id.clone(), account.email, &account.credential,
+                || alive(&state, epoch)).await?;
             alive(&state, epoch)?;
             update(&state, |accounts| {
-                let account = active(accounts, &id)?;
-                if let Some(mut credential) = renewed.filter(|value| {
-                    account.credential == previous
-                        && agy::email(value).as_deref() == Some(&account.email)
-                        && agy::token(value).is_ok()
-                }) {
-                    agy::preserve_project_id(&mut credential, &account.credential);
-                    account.credential = credential;
-                }
-                account.quota = Some(quota);
+                apply_quota(active(accounts, &id)?, &account.credential, result);
                 Ok(())
             })
         }

@@ -10,7 +10,7 @@ for (const theme of ['paper', 'ink']) {
       await page.setViewportSize({ width: 1040, height: 670 })
       await bootUnlocked(page, { settings: { theme }, notes: [{ title: '长小记', content_html: longHtml }] }, '/notes')
       const canvas = variant === 'composer' ? await openNoteDraft(page) : await openNoteEditor(page.locator('.memo'))
-      if (variant === 'full') await canvas.getByRole('button', { name: '全屏', exact: true }).click()
+      if (variant === 'full') await page.locator('.notes-stage-tools').getByRole('button', { name: '全屏', exact: true }).click()
       const scope = variant === 'full' ? page.getByRole('dialog', { name: '全屏编辑笔记' }) : canvas
       const pm = scope.locator('.ProseMirror')
       await pm.evaluate((el, html) => {

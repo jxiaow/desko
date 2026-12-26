@@ -57,71 +57,73 @@ impl Drop for BusyGuard<'_> {
 }
 
 /// 一次备份要用的东西，全部取成 owned：备份本体在后台线程跑，不能借任何锁
+#[derive(Clone)]
 pub struct Job {
     pub db_path: String,
     pub attachments: PathBuf,
     pub backups: PathBuf,
     pub dek: Vec<u8>,
     pub wrap: Wrap,
-    master: Vec<u8>,
+    cloud: Option<cloud_service::CloudCreds>,
+}
+
+/// 在收回主密钥之前，只为已启用的自动备份准备打包密钥和云凭据。
+/// 调用方持有 master_key。准备失败不能阻止锁定，也不能沿用旧任务。
+pub(crate) fn retain_for_lock(state: &AppState, master: &[u8]) {
+    clear_locked_job(state);
+    let Ok(db) = state.db.lock() else { return };
+    if !cloud_service::auto_on(&db) {
+        return;
+    }
+    match Job::from_unlocked(state, &db, master) {
+        Ok(Some(job)) if job.cloud.is_some() => {
+            *state.locked_backup.lock().unwrap_or_else(|e| e.into_inner()) = Some(job);
+        }
+        Ok(None) => {}
+        _ => eprintln!("无法准备锁定期间的自动备份"),
+    }
+}
+
+pub(crate) fn clear_locked_job(state: &AppState) {
+    *state.locked_backup.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 impl Job {
-    /// 取参数。没解锁、没设备份密码都算「这轮不跑」而不是错误 —— 定时器每秒都可能撞上锁屏。
-    pub fn prepare(_app: &AppHandle, state: &AppState) -> Result<Option<Job>, AppError> {
-        let master = {
-            let m = state
-                .master_key
-                .lock()
-                .map_err(|_| AppError::Database("lock error".to_string()))?;
-            match m.as_ref() {
-                Some(k) => k.clone(),
-                None => return Ok(None),
-            }
-        };
-        let wrap = {
-            let db = state
-                .db
-                .lock()
-                .map_err(|_| AppError::Database("lock error".to_string()))?;
-            match backup_service::current_wrap(&db) {
-                Ok(w) => w,
-                Err(_) => return Ok(None), // 还没设备份密码
-            }
-        };
-        let dek = {
-            let mut cached = state
-                .backup_key
-                .lock()
-                .map_err(|_| AppError::Database("lock error".to_string()))?;
-            if let Some(k) = cached.as_ref() {
-                k.clone()
-            } else {
-                let db = state
-                    .db
-                    .lock()
-                    .map_err(|_| AppError::Database("lock error".to_string()))?;
-                let k = backup_service::unwrap_backup_key(&db, &master)?
-                    .ok_or_else(|| AppError::Backup("尚未设置备份密码".to_string()))?;
-                *cached = Some(k.clone());
-                k
-            }
-        };
-        let db_path = {
-            let db = state
-                .db
-                .lock()
-                .map_err(|_| AppError::Database("lock error".to_string()))?;
-            db.get_db_path()
-        };
-        let data_dir = crate::paths::profile_root();
+    /// 手动备份、导出必须有桌面会话，不能借用定时任务的权限。
+    pub fn prepare(state: &AppState) -> Result<Option<Job>, AppError> {
+        let master = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
+        let key = master.as_deref().ok_or(AppError::NotUnlocked)?;
+        let db = state.db.lock().map_err(|_| AppError::Database("lock error".into()))?;
+        Self::from_unlocked(state, &db, key)
+    }
+
+    fn automatic(state: &AppState) -> Result<Option<Job>, AppError> {
+        let master = state.master_key.lock().map_err(|_| AppError::NotUnlocked)?;
+        let db = state.db.lock().map_err(|_| AppError::Database("lock error".into()))?;
+        if !cloud_service::auto_on(&db) {
+            return Ok(None);
+        }
+        if let Some(key) = master.as_deref() {
+            return Self::from_unlocked(state, &db, key);
+        }
+        Ok(state.locked_backup.lock().map_err(|_| AppError::NotUnlocked)?.clone())
+    }
+
+    fn from_unlocked(state: &AppState, db: &Database, master: &[u8]) -> Result<Option<Job>, AppError> {
+        let Ok(wrap) = backup_service::current_wrap(db) else { return Ok(None) };
+        let mut cached = state.backup_key.lock().map_err(|_| AppError::Database("lock error".into()))?;
+        if cached.is_none() {
+            *cached = backup_service::unwrap_backup_key(db, master)?;
+        }
+        let dek = cached.clone().ok_or_else(|| AppError::Backup("尚未设置备份密码".into()))?;
         Ok(Some(Job {
-            db_path,
+            db_path: db.get_db_path(),
             attachments: attachment_service::attachments_dir(),
-            backups: backup::backups_dir(&data_dir),
+            backups: backup::backups_dir(&crate::paths::profile_root()),
             dek,
             wrap,
-            master,
+            // 云配置损坏时仍允许导出本地迁移包。
+            cloud: cloud_service::load_cfg(db, master).ok().flatten(),
         }))
     }
 
@@ -150,29 +152,20 @@ pub enum SyncOutcome {
 /// 备份后的云端捎带。`force` = 用户当面点的「立即备份」：只要配了云端就传，
 /// 不看自动同步开关；定时器那一档 force=false，开关关着等于这轮不上云。
 pub fn sync_cloud(state: &AppState, job: &Job, progress: &dyn Fn(&str, u8), force: bool) -> SyncOutcome {
-    let want = {
+    let Some(cfg) = job.cloud.as_ref() else { return SyncOutcome::Failed("还没连接坚果云".into()) };
+    let keep_remote = {
         let db = match state.db.lock() {
-            Ok(d) => d,
+            Ok(db) => db,
             Err(e) => return SyncOutcome::Failed(format!("锁失败: {}", e)),
         };
-        if force { cloud_service::configured(&db) } else { cloud_service::auto_on(&db) }
+        let enabled = if force { cloud_service::configured(&db) } else { cloud_service::auto_on(&db) };
+        if !enabled {
+            return SyncOutcome::Failed("云备份已关闭".into());
+        }
+        cloud_service::keep_remote(&db)
     };
-    if !want {
-        return SyncOutcome::Failed("还没连接坚果云".to_string());
-    }
-    let (cfg, record, keep_remote) = {
-        let db = match state.db.lock() {
-            Ok(d) => d,
-            Err(_) => return SyncOutcome::Failed("锁失败".to_string()),
-        };
-        (
-            cloud_service::load_cfg(&db, &job.master).ok().flatten(),
-            cloud_service::load_state(&job.backups),
-            cloud_service::keep_remote(&db),
-        )
-    };
-    let Some(cfg) = cfg else { return SyncOutcome::Failed("还没连接坚果云".to_string()) };
-    match cloud_service::sync_core(&cfg, &record, keep_remote, &job.backups, progress) {
+    let record = cloud_service::load_state(&job.backups);
+    match cloud_service::sync_core(cfg, &record, keep_remote, &job.backups, progress) {
         Ok(new_state) => match cloud_service::write_state(&job.backups, &new_state) {
             Ok(()) => SyncOutcome::Done(new_state),
             Err(e) => SyncOutcome::Failed(e.to_string()),
@@ -281,10 +274,9 @@ pub fn spawn(app: AppHandle) {
             if has_debt || last_debt.elapsed() >= DEBT_CHECK {
                 last_debt = Instant::now();
                 let state = app.state::<AppState>();
-                let cfg = crate::services::get_master_key(&state).ok().and_then(|key| {
-                    state.db.lock().ok().and_then(|db| cloud_service::load_cfg(&db, &key).ok().flatten())
-                });
-                has_debt = cloud_service::has_backlog_for(&backups, cfg.as_ref());
+                if let Ok(Some(job)) = Job::automatic(&state) {
+                    has_debt = cloud_service::has_backlog_for(&backups, job.cloud.as_ref());
+                }
             }
             if !dirty && !has_debt {
                 continue;
@@ -358,13 +350,13 @@ fn paths(app: &AppHandle) -> Option<(String, PathBuf, PathBuf)> {
 
 /// 跑一轮：打包 → 上云 → 收拾本地。package=false 时只补上云（欠账重传/清理）。
 /// 调用方已经保证云端在用（`cloud_service::enabled`），所以这里一定会上云。
-/// 返回 true = 真的做了事；false = 这轮跳过（锁屏/没密码/已有任务在跑）
+/// 返回 true = 真的做了事；false = 这轮跳过（未授权/没密码/已有任务在跑）
 fn run_round(app: &AppHandle, package: bool) -> Result<bool, AppError> {
     let state = app.state::<AppState>();
     let Some(_guard) = BusyGuard::try_acquire(&state) else {
         return Ok(false);
     };
-    let Some(job) = Job::prepare(app, &state)? else {
+    let Some(job) = Job::automatic(&state)? else {
         return Ok(false);
     };
     if package {
@@ -379,4 +371,77 @@ fn run_round(app: &AppHandle, package: bool) -> Result<bool, AppError> {
         let _ = app.emit("auto-backup-note", err);
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::auth::clear_keys;
+
+    fn configured_state() -> AppState {
+        let state = crate::test_state();
+        let master = vec![7; crate::crypto::KEY_LENGTH];
+        {
+            let db = state.db.lock().unwrap();
+            backup_service::set_backup_password(&db, &master, "fixture-backup").unwrap();
+            cloud_service::save_cfg(&db, &master, &cloud_service::CloudCreds {
+                server: "https://example.invalid/dav".into(),
+                account: "fixture".into(),
+                app_password: "fixture-secret".into(),
+            }).unwrap();
+        }
+        *state.master_key.lock().unwrap() = Some(master);
+        state
+    }
+
+    #[test]
+    fn locked_scheduler_can_package_but_manual_commands_stay_locked() {
+        let state = configured_state();
+        let before = Job::prepare(&state).unwrap().unwrap();
+        clear_keys(&state).unwrap();
+        clear_keys(&state).unwrap();
+        assert!(state.master_key.lock().unwrap().is_none());
+        assert!(state.backup_key.lock().unwrap().is_none());
+        assert!(matches!(Job::prepare(&state), Err(AppError::NotUnlocked)));
+        let mut job = Job::automatic(&state).unwrap().unwrap();
+        assert_eq!(job.dek, before.dek);
+        assert_eq!(job.cloud.as_ref().unwrap().account, "fixture");
+
+        let root = std::env::temp_dir().join(format!("desko-locked-{}", uuid::Uuid::new_v4()));
+        job.attachments = root.join("attachments");
+        job.backups = root.join("backups");
+        job.db_path = root.join("data.db").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&job.attachments).unwrap();
+        drop(Database::new(&job.db_path).unwrap());
+        let info = job.package(&|_, _| {}).unwrap();
+        let package = job.backups.join(info.name);
+        assert!(backup::container::unpack(&package, &before.dek).is_ok());
+        assert!(cloud_service::has_backlog_for(&job.backups, job.cloud.as_ref()));
+        let mut record = cloud_service::SyncState::default();
+        record.target = cloud_service::target_id(job.cloud.as_ref().unwrap()).unwrap();
+        record.packages.push(package.file_name().unwrap().to_string_lossy().into_owned());
+        cloud_service::write_state(&job.backups, &record).unwrap();
+        assert!(matches!(sync_cloud(&state, &job, &|_, _| {}, false), SyncOutcome::Done(_)));
+        assert!(!cloud_service::has_backlog_for(&job.backups, job.cloud.as_ref()));
+        std::fs::remove_dir_all(root).unwrap();
+
+        clear_locked_job(&state);
+        assert!(Job::automatic(&state).unwrap().is_none());
+    }
+
+    #[test]
+    fn disabled_or_unconfigured_backups_never_keep_credentials() {
+        let state = configured_state();
+        state.db.lock().unwrap().set_meta(META_INTERVAL, "0").unwrap();
+        clear_keys(&state).unwrap();
+        assert!(state.locked_backup.lock().unwrap().is_none());
+        state.db.lock().unwrap().set_meta(META_REALTIME, "true").unwrap();
+        assert!(Job::automatic(&state).unwrap().is_none());
+
+        *state.master_key.lock().unwrap() = Some(vec![7; crate::crypto::KEY_LENGTH]);
+        clear_keys(&state).unwrap();
+        assert!(Job::automatic(&state).unwrap().is_some());
+        state.db.lock().unwrap().set_meta(cloud_service::META_CFG, "").unwrap();
+        assert!(Job::automatic(&state).unwrap().is_none());
+    }
 }

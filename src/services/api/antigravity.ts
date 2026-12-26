@@ -40,6 +40,8 @@ export interface AgyTodayUsage {
   discoveryFailed: boolean
 }
 
+// null 表示账号页没有运行自动刷新，空字符串代表 Windows。
+export const activeAgyQuotaDistro = ref<string | null>(null)
 export const agyAccountsRevision = ref(0)
 export const agyAccountsViewRequest = ref(0)
 const accountChanges = new Set(['login', 'importLocal', 'importFile', 'importJson', 'switch', 'quota', 'updateAccount', 'recycle', 'restore', 'delete'])

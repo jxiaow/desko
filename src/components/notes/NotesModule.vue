@@ -17,6 +17,7 @@ import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import NoteLockDialog from './NoteLockDialog.vue'
 import NoteExportController from './NoteExportController.vue'
 import NoteMoreMenu from './NoteMoreMenu.vue'
+import NoteTasksDialog from './NoteTasksDialog.vue'
 import NoteReminderDialog, { type ReminderRow } from './NoteReminderDialog.vue'
 import EmptyIllustration from '../shared/EmptyIllustration.vue'
 import AppliedFilter from '../shared/AppliedFilter.vue'
@@ -76,7 +77,8 @@ const templateTrigger = ref<HTMLButtonElement | null>(null)
 function createFromTemplate(tpl: NoteTemplate) {
   templateMenuOpen.value = false
   exitNoteBatch()
-  draftHtml.value = tpl.html()
+  if (draftEmpty.value) draftHtml.value = tpl.html()
+  else toastStore.showToast('已打开未发布的草稿。请先保存或放弃草稿，再使用模板。', 'info')
   void showCanvas('new', 'edit')
 }
 const {
@@ -277,6 +279,7 @@ const shownCanvasTarget = canvasTarget
 const firstNote = computed(() => workspaceLayout && !showFilters.value && !notesLoading.value && !notesLoadError.value
   && !canvasTarget.value && !isBatchMode.value && noteView.value === 'all')
 const canvasNote = computed(() => canvasTarget.value ? findNote(canvasTarget.value) : null)
+const tasksOpen = ref(false)
 const remindersEnabled = isTauriRuntime()
 const reminders = ref<NoteReminder[]>([])
 const remindersOpen = ref(false)
@@ -341,6 +344,7 @@ watch([notes, noteSaveState], ([, state]) => {
 })
 function showReminderList() {
   if (!remindersEnabled || remindersOpen.value || reminderBusy.value) return
+  tasksOpen.value = false
   editReminder.value = undefined
   reminderError.value = ''
   remindersOpen.value = true
@@ -511,7 +515,9 @@ async function selectNoteView(note: Note) {
   }
 }
 
-onOpenRecord('notes', async id => {
+onOpenRecord('notes', id => openNoteRecord(id))
+
+async function openNoteRecord(id: string, taskIndex?: number) {
   if (isBatchMode.value) {
     toastStore.showToast('请先退出批量选择，再打开笔记', 'info')
     return
@@ -520,7 +526,13 @@ onOpenRecord('notes', async id => {
   if (fsTarget.value || !pageActive.value) return
   const note = findNote(id)
   if (!note) return
-  await selectNoteView(note)
+  if (taskIndex === undefined) await selectNoteView(note)
+  else {
+    // 任务定位进入阅读态，避免等待延迟加载的编辑器，也不会改动原文。
+    await showCanvas(note.id, 'view')
+    if (canvasTarget.value !== id || !pageActive.value) return
+    tasksOpen.value = false
+  }
   if (!pageActive.value || (canvasTarget.value !== id && fsTarget.value !== id)) return
   if (!filteredNotes.value.some(item => item.id === id)) {
     clearFilters()
@@ -532,7 +544,8 @@ onOpenRecord('notes', async id => {
     card.scrollIntoView({ block: 'nearest' })
     if (workspaceLayout) canvasReturnFocus = card
   }
-})
+  if (taskIndex !== undefined) await canvasRef.value?.focusTask(taskIndex)
+}
 
 function updateCanvas(html: string) {
   if (canvasTarget.value === 'new') draftHtml.value = html
@@ -888,7 +901,7 @@ onMounted(() => {
   })
   observer.observe(root)
 })
-onDeactivated(() => { void flushNoteSave().catch(() => {}) })
+onDeactivated(() => { tasksOpen.value = false; void flushNoteSave().catch(() => {}) })
 onBeforeUnmount(() => {
   active = false
   void flushNoteSave().catch(() => {})
@@ -925,6 +938,10 @@ watchEffect(() => {
           <span :class="{ on: activeTags.size }">{{ activeTags.size ? tagLabel : `标签 (${visibleTagCounts.length})` }}</span><AppIcon name="chevDown" :size="11" />
         </button>
         <button v-if="activeTags.size" type="button" class="bar-btn note-filter-tail" @click="activeTags = new Set()">清除</button>
+        <button v-if="!canvasEditing && !isBatchMode" class="btn-secondary note-tasks-btn" type="button"
+          title="查看所有笔记中的未完成待办" aria-haspopup="dialog" @click="tasksOpen = true">
+          <AppIcon name="checkall" :size="13" />待办
+        </button>
         <button ref="sortTrigger" class="btn-secondary note-sort-btn" type="button" :aria-label="`排序方式：${sortLabel}`" :aria-expanded="sortMenuOpen"
           @click="sortMenuOpen = !sortMenuOpen">
           <span>{{ sortLabel }}</span><AppIcon name="chevDown" :size="11" />
@@ -1401,6 +1418,7 @@ watchEffect(() => {
       @toggle-archive="fsNote && setArchived(fsNote, !fsNote.archived)"
       :copied="!!fsNote && copied === `full:${fsNote.id}`"
       @copy="fsNote && copyNote(fsNote, 'full')"
+      @copy-markdown="fsNote && copyNoteMarkdown(fsNote)"
       @export="fsNote && exportNote(fsNote, $event)"
       @encrypt="fsNote && requestEncrypt(fsNote.id)"
       @relock="fsNote && relockNote(fsNote.id)"
@@ -1410,6 +1428,8 @@ watchEffect(() => {
       @tag-click="filterFullscreenTag"
     />
     </Teleport>
+    <NoteTasksDialog v-if="tasksOpen && pageActive" :reminders="remindersByNote"
+      @close="tasksOpen = false" @locate="openNoteRecord" />
     <NoteReminderDialog
       v-if="remindersOpen || editReminder"
       :edit="editReminder" :rows="reminderRows" :loading="reminderLoading" :busy="reminderBusy" :error="reminderError"
@@ -1808,7 +1828,13 @@ watchEffect(() => {
 .note-list-filters .btn-secondary:has(.on) { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-brand); }
 .note-list-filters .btn-secondary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list-filters .btn-secondary svg, .note-filter-tail { flex: none; }
+.note-list-filters .note-tasks-btn { flex: none; }
 .note-list-filters .note-sort-btn { margin-inline-start: auto; }
+@media (min-width: 761px) and (max-width: 1000px) {
+  .note-list-filters { padding-inline: 8px; gap: 4px; }
+  .note-list-filters .btn-secondary { padding-inline: 6px; gap: 3px; }
+  .note-list-filters .note-tasks-btn svg { display: none; }
+}
 .note-filter-tail { white-space: nowrap; }
 .tag-pop-list { max-height: 190px; display: flex; flex-direction: column; gap: 2px; }
 .tag-pop-list .pop-item { flex: none; }

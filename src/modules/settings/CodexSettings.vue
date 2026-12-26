@@ -108,7 +108,7 @@ const alertOptions = computed(() =>
 const refreshDesc = computed(() =>
   quotaRefreshMinutes.value === 0
     ? '仅手动刷新时更新'
-    : 'Codex 页面打开或挂件显示 Codex 时自动更新'
+    : '打开 Codex 页面或挂件后自动更新，锁定后继续刷新'
 )
 
 const quotaSaving = ref(false)

@@ -8,9 +8,25 @@
 pub async fn codex_list_sessions_across_instances(
     title_query: Option<String>,
     content_query: Option<String>,
+    webview: tauri::Webview,
+    preview: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<Vec<codex_session_manager::CodexSessionRecord>, String> {
+    list_codex_sessions(title_query, content_query, preview.map(|id| id.channel_on(webview))).await
+}
+
+pub async fn list_codex_sessions(
+    title_query: Option<String>,
+    content_query: Option<String>,
+    preview: Option<tauri::ipc::Channel<Vec<codex_session_manager::CodexSessionRecord>>>,
 ) -> Result<Vec<codex_session_manager::CodexSessionRecord>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        codex_session_manager::list_sessions_across_instances(title_query, content_query)
+        if let Some(channel) = preview {
+            codex_session_manager::list_sessions_with_preview(
+                title_query, content_query, Some(&mut |rows| { let _ = channel.send(rows); }),
+            )
+        } else {
+            codex_session_manager::list_sessions_across_instances(title_query, content_query)
+        }
     })
     .await
     .map_err(|error| format!("读取 Codex 会话列表后台任务失败: {}", error))?

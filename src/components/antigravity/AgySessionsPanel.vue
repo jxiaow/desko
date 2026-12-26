@@ -8,6 +8,7 @@ import { formatTokenCount } from '../../utils/codexUsage'
 import { writeClipboardText } from '../../utils/clipboard'
 import CodexLoadingSkeleton from '../codex/CodexLoadingSkeleton.vue'
 import AppIcon from '../shared/AppIcon.vue'
+import AgyMessage from './AgyMessage.vue'
 import ScopePicker, { type ScopeDirectoryOption } from '../shared/ScopePicker.vue'
 import { buildDirectoryShortNames, shortEnvironmentLabel } from '../../utils/scopeDirectory'
 
@@ -221,15 +222,17 @@ async function exportTranscript(row: AgySession) {
           <button v-if="rows.length > maximum" class="action-btn agy-more" type="button" @click="maximum += 100">加载更多会话</button>
         </div>
       </div>
-      <section v-if="selected" class="agy-session-detail" aria-label="会话详情" :aria-busy="reading">
+      <section v-if="selected" :key="selectedKey" class="agy-session-detail" aria-label="会话详情" :aria-busy="reading">
         <header class="agy-session-detail-head">
-          <h2>{{ title(selected) }}</h2>
-          <p>{{ selected.source === 'Windows' ? 'Windows 原生' : `WSL · ${selected.source}` }} · {{ selected.project || '未知目录' }}</p>
+          <div class="agy-session-heading">
+            <h2 :title="title(selected)">{{ title(selected) }}</h2>
+            <button class="ib" type="button" aria-label="关闭会话详情" @click="selectedKey = ''"><AppIcon name="x" :size="15" /></button>
+          </div>
+          <p :title="selected.project">{{ selected.source === 'Windows' ? 'Windows 原生' : `WSL · ${selected.source}` }} · {{ selected.project || '未知目录' }}</p>
           <div class="agy-session-actions">
             <button class="action-btn" type="button" @click="copy(selected.id, '会话 ID')">复制会话 ID</button>
             <button v-if="selected.hasTranscript" class="action-btn" type="button" :disabled="exporting" @click="exportTranscript(selected)">导出 JSONL</button>
             <button class="action-btn" type="button" @click="copy(`agy --conversation ${selected.id}`, '恢复命令')">复制恢复命令</button>
-            <button class="ib" type="button" aria-label="关闭会话详情" @click="selectedKey = ''"><AppIcon name="x" :size="15" /></button>
           </div>
         </header>
         <div class="agy-message-list">
@@ -240,10 +243,8 @@ async function exportTranscript(row: AgySession) {
             <div><dt>请求</dt><dd>{{ selected.tokens.requests }}</dd></div>
           </dl>
           <p v-if="!selected.hasTranscript || (!reading && next === null && !messages.length)" class="agy-session-summary">这条会话没有可读取的本地正文。</p>
-          <article v-for="(message, index) in messages" :key="index" class="agy-message">
-            <h3>{{ message.role === 'user' ? '你' : 'AGY' }} <time v-if="message.at">{{ time(message.at) }}</time></h3>
-            <p>{{ message.content }}</p>
-          </article>
+          <AgyMessage v-for="(message, index) in messages" :key="index" :message="message"
+            :timestamp="message.at ? time(message.at) : ''" @copy="copy" />
           <p v-if="messageError" class="agy-session-summary" role="alert">{{ messageError }}</p>
           <button v-if="selected.hasTranscript && next !== null" class="action-btn agy-more" type="button" :disabled="reading" @click="read">
             {{ reading ? '读取中…' : messageError ? '重试' : '加载更多消息' }}
@@ -261,7 +262,7 @@ async function exportTranscript(row: AgySession) {
 <style scoped src="../shared/session-list-row.css"></style>
 <style scoped>
 .agy-sessions { display: flex; min-height: 0; flex: 1; flex-direction: column; }
-.agy-session-browser { display: grid; grid-template-columns: minmax(236px, 32%) minmax(0, 1fr); min-height: 0; flex: 1; }
+.agy-session-browser { display: grid; grid-template-columns: minmax(236px, 32%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; flex: 1; }
 .agy-list-pane, .agy-session-detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .agy-session-detail, .agy-session-placeholder { border-inline-start: 1px solid var(--border); min-width: 0; }
 .agy-session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
@@ -270,21 +271,21 @@ async function exportTranscript(row: AgySession) {
 .agy-session-summary[role="alert"] { color: var(--warn); }
 .agy-session-list, .agy-message-list { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .agy-session-list { border-top: 1px solid var(--border-subtle); }
-.agy-session-detail-head { padding: 12px 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.agy-session-detail-head h2 { font-size: var(--text-base); margin: 0; }
-.agy-session-detail-head p { margin: 5px 0 8px; color: var(--text-secondary); font-size: var(--text-xs); }
-.agy-session-actions .ib { margin-inline-start: auto; }
+.agy-session-detail-head { flex: none; padding: 12px 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.agy-session-heading { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.agy-session-detail-head h2 { font-size: var(--text-base); margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.agy-session-detail-head p { margin: 3px 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); font-size: var(--text-xs); }
 .agy-session-counts { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .agy-session-counts div { display: flex; gap: 6px; font-size: var(--text-xs); }
-.agy-session-counts dt, .agy-message time { color: var(--text-secondary); }
+.agy-session-counts dt { color: var(--text-secondary); }
 .agy-session-counts dd { margin: 0; font-family: var(--font-mono); }
-.agy-message { padding: 12px 16px; border-bottom: 1px solid var(--border); }
-.agy-message h3 { margin: 0 0 6px; font-size: var(--text-xs); color: var(--text-brand); }
-.agy-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agy-more { display: block; margin: 10px auto; }
 @media (max-width: 760px) {
   .agy-session-browser { grid-template-columns: minmax(0, 1fr); }
   .agy-session-browser.has-detail .agy-list-pane, .agy-session-placeholder { display: none; }
   .agy-session-detail { border: 0; }
+  .agy-session-detail-head { padding: 10px 14px; }
+  .agy-session-actions .action-btn { padding-inline: 7px; }
+  .agy-session-heading .ib { width: 32px; height: 32px; }
 }
 </style>

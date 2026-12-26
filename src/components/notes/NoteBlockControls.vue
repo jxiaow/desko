@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import type { Editor } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import AppIcon from '../shared/AppIcon.vue'
+import { noteDocumentStyle } from '../../services/noteTypography'
 import PopoverMenu from '../shared/PopoverMenu.vue'
 import { duplicateNoteBlock, moveNoteBlock, noteBlockAt, noteBlockDropTarget, noteBlockNeighbor, type NoteBlock } from '../../utils/noteBlocks'
 
@@ -218,7 +219,7 @@ function activateHandle(event: MouseEvent) {
   void openMenu()
 }
 
-watch([active, overlay], layout, { flush: 'post' })
+watch([active, overlay, noteDocumentStyle], layout, { flush: 'post' })
 watch(() => props.suppressed, value => { if (value) closeMenu() })
 const editorRoot = () => overlay.value?.parentElement
 onMounted(() => {

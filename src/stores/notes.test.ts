@@ -301,6 +301,105 @@ describe('Notes Store', () => {
     })
   })
 
+  describe('finishNoteTask', () => {
+    const content_html = '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>交付</p></li></ul>'
+    const row = { index: 0, label: '交付' }
+
+    it('切换编辑面会等待办写入完成，随后编辑不会恢复未勾选的正文', async () => {
+      const store = useNotesStore()
+      const note = mockNote({ content_html })
+      store.notes = [note]
+      vi.mocked(notesApi.listNotes).mockResolvedValueOnce([note])
+      const pending = deferred<void>()
+      vi.mocked(notesApi.updateNote).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined)
+
+      const saving = store.finishNoteTask('1', row)
+      let editorHtml: string | undefined
+      const opening = store.flushNoteSave().then(() => { editorHtml = store.notes[0].content_html })
+      await flushPromises()
+      expect(notesApi.updateNote).toHaveBeenCalledTimes(1)
+      expect(editorHtml).toBeUndefined()
+
+      pending.resolve(undefined)
+      await Promise.all([saving, opening])
+      expect(editorHtml).toContain('data-checked="true"')
+      store.saveNoteContent('1', editorHtml + '<p>新内容</p>')
+      await store.flushNoteSave()
+      expect(vi.mocked(notesApi.updateNote).mock.lastCall?.[1].content_html).toBe(editorHtml + '<p>新内容</p>')
+    })
+
+    it('待办写入失败后释放等待，允许重试', async () => {
+      const store = useNotesStore()
+      const note = mockNote({ content_html })
+      store.notes = [note]
+      vi.mocked(notesApi.listNotes).mockResolvedValueOnce([note]).mockResolvedValueOnce([note])
+      vi.mocked(notesApi.updateNote).mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(undefined)
+      await expect(store.finishNoteTask('1', row)).rejects.toThrow('disk full')
+      await store.finishNoteTask('1', row)
+      await store.flushNoteSave()
+      expect(store.notes[0].content_html).toContain('data-checked="true"')
+    })
+
+    it('同篇正文已有其他端写入时只更新列表，不覆盖新内容或暂存旧稿', async () => {
+      const store = useNotesStore()
+      store.notes = [mockNote({ content_html })]
+      const remote = mockNote({ content_html: content_html + '<p>手机刚写的内容</p>' })
+      vi.mocked(notesApi.listNotes).mockResolvedValueOnce([remote])
+      await store.finishNoteTask('1', row)
+      expect(notesApi.listNotes).toHaveBeenCalledWith('1')
+      expect(store.notes[0].content_html).toBe(remote.content_html)
+      expect(notesApi.updateNote).not.toHaveBeenCalled()
+      expect(notesApi.stageDrafts).not.toHaveBeenCalled()
+      expect(toastMock.showToast).toHaveBeenCalledWith(expect.stringContaining('已刷新待办'), 'info')
+    })
+
+    it('带服务端版本写入，读写间的冲突会重新同步且不盲目重试', async () => {
+      const store = useNotesStore()
+      store.notes = [mockNote({ content_html, updated_at: 1 })]
+      const remote = mockNote({ content_html, updated_at: 5 })
+      const changed = { ...remote, content_html: '<p>新版</p>', updated_at: 6 }
+      vi.mocked(notesApi.listNotes).mockResolvedValueOnce([remote]).mockResolvedValueOnce([changed])
+      vi.mocked(notesApi.updateNote).mockRejectedValueOnce(new Error('笔记已在其他端更新，暂存草稿没有覆盖已保存的内容'))
+      await store.finishNoteTask('1', row)
+      await store.flushNoteSave()
+      expect(notesApi.updateNote).toHaveBeenCalledWith('1', expect.objectContaining({ content_html: expect.stringContaining('data-checked="true"') }), 5)
+      expect(notesApi.updateNote).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(notesApi.listNotes).mock.calls).toEqual([['1'], ['1']])
+      expect(store.notes[0]).toEqual(changed)
+    })
+
+    it('加密待办与最新明文核对，内容变化后更新解锁缓存', async () => {
+      const store = useNotesStore()
+      store.notes = [mockNote({ content_html, encrypted: true })]
+      store.notePlains = { '1': content_html }
+      const html = content_html + '<p>来自另一端</p>'
+      vi.mocked(notesApi.listNotes).mockResolvedValueOnce([mockNote({ content_html: '', encrypted: true })])
+      vi.mocked(notesApi.revealNote).mockResolvedValueOnce(html)
+      await store.finishNoteTask('1', row)
+      expect(notesApi.updateNote).not.toHaveBeenCalled()
+      expect(store.notePlains['1']).toBe(html)
+      expect(store.notes[0].content_html).toBe(html)
+    })
+
+    it('加密条目只用已解锁的最新明文，锁定期间拒绝迟到的响应', async () => {
+      const store = useNotesStore()
+      store.notes = [mockNote({ content_html, encrypted: true })]
+      store.notePlains = { '1': content_html }
+      vi.mocked(notesApi.listNotes).mockResolvedValueOnce([mockNote({ content_html: '', encrypted: true })])
+      const pending = deferred<string>()
+      vi.mocked(notesApi.revealNote).mockReturnValueOnce(pending.promise)
+      const saving = store.finishNoteTask('1', row)
+      await flushPromises()
+      expect(notesApi.revealNote).toHaveBeenCalledWith('1')
+      store.clearUnlockedNotes()
+      pending.resolve(content_html)
+      await saving
+      expect(notesApi.updateNote).not.toHaveBeenCalled()
+      expect(store.notes).toEqual([])
+      expect(store.notePlains).toEqual({})
+    })
+  })
+
   describe('saveNoteContent', () => {
     it('stages an unpublished composer immediately and restores it in a fresh store', async () => {
       const store = useNotesStore()

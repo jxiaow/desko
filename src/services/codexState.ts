@@ -478,6 +478,10 @@ export function checkQuotaAlert(): void {
 
 let ticker: ReturnType<typeof setInterval> | null = null
 const tickerOwners = new Set<string>()
+export function activeCodexQuotaTimer(): 'page' | 'hud' | null {
+  if (ticker === null) return null
+  return tickerOwners.has('codex-page') ? 'page' : 'hud'
+}
 
 /** 定时器按 owner 引用计数：Codex 页与桌面挂件各持一份，谁还需要谁就让它继续跑 */
 function startTickerLoop(): void {
@@ -532,7 +536,7 @@ export function resetsIn(ts: number | null | undefined): string {
 }
 
 /** 会话视图的共享状态：页头与面板共用最近读数，进入页面及可见时定期刷新。 */
-export const sessions = ref<CodexSessionRecord[]>([])
+export const sessions = shallowRef<CodexSessionRecord[]>([])
 /** 未搜索时的总数，搜索结果变少不应收起搜索入口。 */
 export const sessionTotalCount = ref(0)
 export const sessionsLoaded = ref(false)
@@ -542,10 +546,10 @@ export const sessionsError = ref('')
 export const sessionQuery = ref('')
 export const sessionSearchMode = ref<'title' | 'content'>('title')
 /** 会话 ID → 官方 token 累计；进这一档一次全量预取，展开只补缺 */
-export const sessionTokens = ref<Record<string, CodexSessionTokenStats>>({})
+export const sessionTokens = shallowRef<Record<string, CodexSessionTokenStats>>({})
 /** 已读取但没有用量的会话也算完成；与读取失败严格区分。 */
-export const sessionTokensLoaded = ref<Set<string>>(new Set())
-export const sessionTokensPending = ref<Set<string>>(new Set())
+export const sessionTokensLoaded = shallowRef<Set<string>>(new Set())
+export const sessionTokensPending = shallowRef<Set<string>>(new Set())
 export const sessionTokensError = ref('')
 /** 切换页签后恢复选中的会话和筛选条件。 */
 export const sessionOpenId = ref('')
@@ -583,11 +587,18 @@ export async function loadSessions({ background = false }: { background?: boolea
   const sourcesVersion = sessionSourcesVersion
   const query = sessionQuery.value.trim()
   let refreshed = false
+  let acceptingPreview = !sessionsLoaded.value && !query
   try {
-    const list = await codexApi.listSessions(
-      sessionSearchMode.value === 'title' ? query : undefined,
-      sessionSearchMode.value === 'content' ? query : undefined,
-    )
+    const list = acceptingPreview
+      ? await codexApi.listSessions(undefined, undefined, rows => {
+          // 预览只用于首屏。统计、总数、定位和清理必须等待完整的跨来源清单。
+          if (acceptingPreview && epoch === accountEpoch && sourcesVersion === sessionSourcesVersion
+            && !sessionQuery.value.trim() && !rescanQueued) sessions.value = rows
+        })
+      : await codexApi.listSessions(
+          sessionSearchMode.value === 'title' ? query : undefined,
+          sessionSearchMode.value === 'content' ? query : undefined,
+        )
     if (epoch !== accountEpoch) return
     if (sourcesVersion !== sessionSourcesVersion) {
       rescanQueued = true
@@ -619,6 +630,7 @@ export async function loadSessions({ background = false }: { background?: boolea
       sessionsError.value = errText(e)
     }
   } finally {
+    acceptingPreview = false
     if (epoch === accountEpoch) sessionsBusy.value = false
   }
   if (epoch !== accountEpoch) return

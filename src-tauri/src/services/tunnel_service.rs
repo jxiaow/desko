@@ -5,7 +5,7 @@
 //!
 //! cloudflared 是外部二进制，不写我们的状态文件，也不带 `--parent` 那种自杀看门狗，
 //! 所以运行状态由这一侧从 `--pidfile`（它只在首次成功连上边缘后才写）推导，
-//! 不留孤儿则靠 Job Object：desko 被强杀、崩溃、断电时句柄由系统关闭，子进程跟着死。
+//! 默认由 Job Object 收口；仅显式开启独立运行的连接器可脱离主进程。
 //! 判活一律不经 DNS。
 
 use std::io::{Read, Write};
@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::AppError;
+
+#[cfg(windows)]
+pub mod runner;
+#[cfg(windows)]
+pub mod ports;
 
 /// 固定版本：升级只改这两个常量（sha256 取 Windows amd64 产物，本机 2026-10-09 实测）。
 pub const PINNED_VERSION: &str = "2026.10.0";
@@ -147,13 +152,13 @@ pub fn write_config(
 /// 写完才允许重新启动；写入失败也不能让已删除的旧服务继续暴露。
 pub fn apply_config_change(
     root: &Path, tunnel_id: &str, rules: &[IngressRule],
-    stop: impl FnOnce(), restart: impl FnOnce() -> Result<(), AppError>,
+    stop: impl FnOnce() -> Result<(), AppError>, restart: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     let next = build_ingress(tunnel_id, &creds_path(root, tunnel_id), rules)?;
     if std::fs::read_to_string(config_path(root, tunnel_id)).ok().as_deref() == Some(next.as_str()) {
         return Ok(());
     }
-    stop();
+    stop()?;
     write_config(root, tunnel_id, rules)?;
     restart()
 }
@@ -398,28 +403,24 @@ pub fn tail_log(root: &Path, max_bytes: usize) -> Option<String> {
     Some(trimmed[start..].to_string())
 }
 
-/// 注册信号：pidfile 里有可读的 PID 就说明这条 connector 真连上了边缘。
-pub fn is_registered(root: &Path) -> bool {
+/// pidfile 是连接器完成注册的信号，必须与进程句柄对应。
+pub fn registered_pid(root: &Path) -> Option<u32> {
     std::fs::read_to_string(pidfile_path(root))
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
-        .is_some()
 }
 
-/// 运行态：`child_alive` 由命令层从子进程句柄判，`registered` 由 pidfile 判。
-pub fn read_status(root: &Path, child_alive: bool) -> RunStatus {
-    let pid = std::fs::read_to_string(pidfile_path(root))
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok());
-    let registered = pid.is_some();
+pub fn read_status(root: &Path, pid: Option<u32>) -> RunStatus {
+    let registration = registered_pid(root);
+    let registered = pid.is_some() && registration == pid;
     RunStatus {
-        running: child_alive && registered,
-        alive: child_alive,
+        running: registered,
+        alive: pid.is_some(),
         pid,
         registered,
-        note: match (child_alive, registered) {
-            (true, false) => Some("进程在跑，尚未连上 Cloudflare 边缘".to_string()),
-            (false, true) => Some("残留的运行痕迹来自已退出的进程".to_string()),
+        note: match pid {
+            Some(_) if !registered => Some("进程在跑，尚未连上 Cloudflare 边缘".to_string()),
+            None if registration.is_some() => Some("残留的运行痕迹来自已退出的进程".to_string()),
             _ => None,
         },
     }
@@ -427,9 +428,7 @@ pub fn read_status(root: &Path, child_alive: bool) -> RunStatus {
 
 // ── 不留孤儿：Job Object ─────────────────────────────────────
 
-/// Windows 的进程组句柄。desko 无论怎么死（正常退出、强杀、崩溃），句柄由系统关闭，
-/// 组内进程随之终止。这是 cloudflared 没有 `--parent` 看门狗时唯一的可靠兜底 ——
-/// 一个 desko 已经不在了却还亮着的隧道，正是最糟的那种残留。
+/// 默认在最后一个作业句柄关闭时停止整个进程组。
 pub struct ProcessJob {
     #[cfg(windows)]
     raw: isize,
@@ -455,40 +454,42 @@ impl ProcessJob {
         windows::Win32::Foundation::HANDLE(self.raw as *mut std::ffi::c_void)
     }
 
-    /// 把子进程放进作业对象并打开 KILL_ON_JOB_CLOSE。此后即使 desko 被强杀，隧道也活不过句柄。
     pub fn assign(&self, child: &Child) -> Result<(), AppError> {
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
-            use windows::Win32::System::JobObjects::{
-                AssignProcessToJobObject, JobObjectExtendedLimitInformation, SetInformationJobObject,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            };
-            let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
-                BasicLimitInformation: windows::Win32::System::JobObjects::JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            unsafe {
-                AssignProcessToJobObject(self.handle(), windows::Win32::Foundation::HANDLE(child.as_raw_handle()))
-                    .map_err(|e| AppError::Tunnel(format!("隧道进程纳入作业对象失败: {}", e)))?;
-                SetInformationJobObject(
-                    self.handle(),
-                    JobObjectExtendedLimitInformation,
-                    &info as *const _ as *const core::ffi::c_void,
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                )
-                .map_err(|e| AppError::Tunnel(format!("设置作业对象策略失败: {}", e)))?;
-            }
-            Ok(())
+            self.assign_handle(windows::Win32::Foundation::HANDLE(child.as_raw_handle()))
         }
         #[cfg(not(windows))]
         {
             let _ = child;
             Ok(())
         }
+    }
+
+    #[cfg(windows)]
+    fn assign_handle(&self, process: windows::Win32::Foundation::HANDLE) -> Result<(), AppError> {
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+        self.set_kill_on_close(true)?;
+        unsafe { AssignProcessToJobObject(self.handle(), process) }
+            .map_err(|e| AppError::Tunnel(format!("隧道进程纳入作业对象失败: {e}")))
+    }
+
+    #[cfg(windows)]
+    fn set_kill_on_close(&self, kill: bool) -> Result<(), AppError> {
+        use windows::Win32::System::JobObjects::{
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        if kill { info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; }
+        unsafe {
+            SetInformationJobObject(
+                self.handle(), JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of_val(&info) as u32,
+            )
+        }.map_err(|e| AppError::Tunnel(format!("设置作业对象策略失败: {e}")))
     }
 }
 
@@ -521,7 +522,10 @@ pub fn spawn_runner(program: &Path, args: &[String], job: &ProcessJob) -> Result
     let child = command
         .spawn()
         .map_err(|e| AppError::Tunnel(format!("启动穿透进程失败: {}", e)))?;
-    job.assign(&child)?;
+    if let Err(error) = job.assign(&child) {
+        kill_child(child);
+        return Err(error);
+    }
     Ok(child)
 }
 
@@ -1067,21 +1071,25 @@ mod tests {
         let _ = std::fs::create_dir_all(tunnel_root(&root));
         clear_runtime_files(&root);
 
-        let s = read_status(&root, true);
+        let s = read_status(&root, Some(std::process::id()));
         assert!(s.alive && !s.registered && !s.running, "起来了却没连上，不能报 running");
         assert!(s.note.unwrap().contains("尚未连上"));
 
         std::fs::write(pidfile_path(&root), format!("{}", std::process::id())).unwrap();
-        let s = read_status(&root, true);
+        let s = read_status(&root, Some(std::process::id()));
         assert!(s.running && s.registered && s.note.is_none());
 
+        let mismatch = read_status(&root, Some(std::process::id() + 1));
+        assert!(mismatch.alive && !mismatch.registered && !mismatch.running);
+        assert!(mismatch.note.unwrap().contains("尚未连上"));
+
         // 进程早没了，pidfile 还留着：只能算残留痕迹
-        let s = read_status(&root, false);
-        assert!(!s.running && s.registered);
+        let s = read_status(&root, None);
+        assert!(!s.running && !s.registered && s.pid.is_none());
         assert!(s.note.unwrap().contains("残留"));
 
         clear_runtime_files(&root);
-        assert!(!is_registered(&root));
+        assert!(registered_pid(&root).is_none());
     }
 
     #[test]
@@ -1466,10 +1474,10 @@ mod tests {
         let mut child = spawn_runner(&PathBuf::from("powershell.exe"), &args, &job).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(30);
-        while !is_registered(&root) && Instant::now() < deadline {
+        while registered_pid(&root).is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert!(is_registered(&root), "假 cloudflared 没写出 pidfile");
+        assert!(registered_pid(&root).is_some(), "假 cloudflared 没写出 pidfile");
 
         // 只关作业句柄，不显式 kill：desko 被强杀时就是这个情形
         drop(job);
@@ -1492,7 +1500,7 @@ mod tests {
         let stopped = std::cell::Cell::new(false);
         let restarted = std::cell::Cell::new(false);
         let next = [IngressRule { hostname: "new.example.com".into(), port: 9000 }];
-        apply_config_change(&root, "tun-1", &next, || stopped.set(true), || {
+        apply_config_change(&root, "tun-1", &next, || { stopped.set(true); Ok(()) }, || {
             assert!(stopped.get(), "旧 connector 必须先停止");
             let current = std::fs::read_to_string(config_path(&root, "tun-1")).unwrap();
             assert!(current.contains("new.example.com") && current.contains(":9000"));
@@ -1503,7 +1511,7 @@ mod tests {
         assert!(restarted.get());
         apply_config_change(&root, "tun-1", &next,
             || panic!("同一配置不应打断现有连接"), || panic!("同一配置不重启")).unwrap();
-        apply_config_change(&root, "tun-1", &[], || {}, || {
+        apply_config_change(&root, "tun-1", &[], || Ok(()), || {
             let current = std::fs::read_to_string(config_path(&root, "tun-1")).unwrap();
             assert!(!current.contains("hostname:"));
             Ok(())

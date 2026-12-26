@@ -108,7 +108,15 @@ function createTunnel(adopt: boolean) {
   )
 }
 
+const withLogin = computed(() => !binDone.value && props.provision && !props.provision.authorized && !waiting.value)
 function fetchBinary() {
+  if (withLogin.value) {
+    void run(async () => {
+      await tunnelApi.fetchBinary()
+      return tunnelApi.loginStart()
+    }, () => '请在浏览器完成授权，页面将自动更新')
+    return
+  }
   void run(() => tunnelApi.fetchBinary(), (b) => `穿透程序已就位：${b.expectedVersion}`)
 }
 
@@ -146,7 +154,7 @@ function revokeAuth() {
         <span v-else class="sub">下载并校验 cloudflared</span>
       </span>
       <button v-if="reached === 0 || binDone" class="row-btn" :class="binDone ? 'btn-secondary' : 'btn-primary'" type="button" :disabled="disabled" @click="fetchBinary">
-        {{ binDone ? '重验' : binary?.installed ? '重新校验' : '获取程序' }}
+        {{ binDone ? '重验' : withLogin ? '获取并授权' : binary?.installed ? '重新校验' : '获取程序' }}
       </button>
     </div>
 

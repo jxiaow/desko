@@ -7,10 +7,13 @@ use crate::AppState;
 use crate::command_state::CommandState as State;
 
 #[tauri::command]
-pub fn list_notes(state: State<AppState>) -> Result<Vec<Note>, AppError> {
+pub fn list_notes(state: State<AppState>, id: Option<String>) -> Result<Vec<Note>, AppError> {
     let _key = services::get_master_key(&state)?;
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
-    db.list_all_notes()
+    match id {
+        Some(id) => Ok(db.get_note(&id)?.into_iter().collect()),
+        None => db.list_all_notes(),
+    }
 }
 
 #[tauri::command]

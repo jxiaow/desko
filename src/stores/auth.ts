@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { authApi as api } from '../services/api/auth'
+import { authApi as api, type ActiveQuotaTimers } from '../services/api/auth'
 import type { AppState } from '../types'
 import { isWebRuntime } from '../services/runtime'
 import { prepareWebModules } from '../modules/runtime'
@@ -58,8 +58,8 @@ export const useAuthStore = defineStore('auth', () => {
     appState.value = resumed ? 'unlocked' : 'locked'
   }
 
-  const lock = async () => {
-    await api.lock()
+  const lock = async (timers?: ActiveQuotaTimers) => {
+    await api.lock(timers)
     appState.value = 'locked'
   }
 

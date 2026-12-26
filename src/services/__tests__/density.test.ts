@@ -48,8 +48,10 @@ it('ignores an unknown density without changing stored data', () => {
 
 it('keeps the interface usable when storage is unavailable', () => {
   const blocked = () => { throw new DOMException('Blocked', 'SecurityError') }
-  vi.spyOn(localStorage, 'getItem').mockImplementation(blocked)
-  vi.spyOn(localStorage, 'setItem').mockImplementation(blocked)
+  // jsdom 的 Storage 实例使用命名属性，直接 spy 实例方法会变成写入同名键。
+  const storage = localStorage instanceof Storage ? Storage.prototype : localStorage
+  vi.spyOn(storage, 'getItem').mockImplementation(blocked)
+  vi.spyOn(storage, 'setItem').mockImplementation(blocked)
   initializeDensity()
   expect(density.value).toBe('comfortable')
   expect(chooseDensity('compact')).toBe(false)

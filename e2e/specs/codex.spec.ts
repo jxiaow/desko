@@ -490,7 +490,7 @@ test.describe('Codex 账号', () => {
     const dialog = await openSettings(page, 'codex')
     const pane = visiblePane(dialog)
     const auto = pane.locator('.setting-item', { hasText: '配额自动刷新' })
-    await expect(auto.locator('.setting-desc')).toContainText('Codex 页面或挂件开启时自动更新')
+    await expect(auto.locator('.setting-desc')).toContainText('Codex 页面打开或挂件显示 Codex 时自动更新')
     await auto.getByRole('button', { name: '不自动' }).click()
     await expect(auto.locator('.setting-desc')).toContainText('仅手动刷新时更新')
 
@@ -667,52 +667,47 @@ test.describe('Codex 会话档', () => {
     await expect(page.locator('.sess-row')).toHaveCount(4)
   })
 
-  test('环境和目录同排，按环境筛选目录和会话，切回页签保留选择', async ({ page }) => {
+  test('会话筛选按环境切换目录，不重扫且切回页签保留选择', async ({ page }) => {
     await page.setViewportSize({ width: 1040, height: 670 })
     const wsl = { sessionId: 'sess-wsl', title: 'WSL 会话', cwd: '/home/demo/wsl-tools', wsl: true, daysAgo: 0, input: 150, output: 50 }
     await gotoSessions(page, {
       ...SEED_SESSIONS,
       codex: { ...SEED_SESSIONS.codex, sessions: [...SEED_SESSIONS.codex.sessions, wsl] },
     })
-    const environment = page.getByRole('button', { name: '会话环境', exact: true })
-    const directory = page.getByRole('button', { name: '目录筛选', exact: true })
-    const environmentBox = (await environment.boundingBox())!
-    const directoryBox = (await directory.boundingBox())!
-    expect(directoryBox).toMatchObject({ y: environmentBox.y, width: environmentBox.width })
-    expect(directoryBox.x).toBeGreaterThanOrEqual(environmentBox.x + environmentBox.width)
+    const scope = page.getByRole('button', { name: '会话筛选范围', exact: true })
+    const environment = page.getByRole('group', { name: '环境', exact: true })
+    await scope.click()
+    await expect(environment.getByRole('button')).toHaveText(['全部环境', '本机', 'Ubuntu'])
     await page.screenshot({ path: test.info().outputPath('codex-session-environment.png'), animations: 'disabled' })
-    await directory.click()
     await page.getByRole('menuitemradio', { name: /demo-icons/ }).click()
     await expect(page.locator('.sess-row')).toHaveCount(1)
 
-    await environment.click()
-    await expect(page.getByRole('menuitemradio')).toHaveText(['全部环境', '本机', 'WSL · Ubuntu'])
-    await page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', exact: true }).click()
+    await scope.click()
+    await environment.getByRole('button', { name: 'Ubuntu', exact: true }).click()
     await expect(page.locator('.sess-row')).toHaveCount(1)
     await expect(page.locator('.sess-row[data-sid="sess-wsl"]')).toBeVisible()
-    await directory.click()
     await expect(page.getByRole('menuitemradio', { name: /demo-icons|demo-notes/ })).toHaveCount(0)
     await page.getByRole('menuitemradio', { name: /wsl-tools/ }).click()
     await expect(page.getByRole('button', { name: '清空此目录' })).toHaveCount(0)
+    expect(await e2e.count(page, LIST_CMD)).toBe(1)
 
     await page.getByRole('button', { name: '用量', exact: true }).click()
     await page.locator('.cx-tab', { hasText: '会话' }).click()
-    await expect(environment).toHaveText('WSL · Ubuntu')
-    await expect(directory).toContainText('wsl-tools')
+    await expect(scope).toContainText('Ubuntu')
+    await expect(scope).toContainText('wsl-tools')
 
     await filterList(page, '图标')
     await expect(page.locator('.sess-row')).toHaveCount(0)
-    await environment.click()
-    await expect(page.getByRole('menuitemradio', { name: 'WSL · Ubuntu', checked: true })).toBeVisible()
-    await page.getByRole('menuitemradio', { name: '本机', exact: true }).click()
+    await scope.click()
+    await expect(environment.getByRole('button', { name: 'Ubuntu', pressed: true })).toBeVisible()
+    await environment.getByRole('button', { name: '本机', exact: true }).click()
     await expect(page.locator('.sess-row[data-sid="sess-k1l2m3n4o5"]')).toBeVisible()
-    await directory.click()
     await expect(page.getByRole('menuitemradio', { name: '全部目录', checked: true })).toBeVisible()
   })
 
   test('切换页签保留目录筛选', async ({ page }) => {
     await gotoSessions(page)
-    await page.getByRole('button', { name: '目录筛选', exact: true }).click()
+    await page.getByRole('button', { name: '会话筛选范围', exact: true }).click()
     await page.getByRole('menuitemradio', { name: /demo-icons/ }).click()
     await expect(page.locator('.sess-row')).toHaveCount(1)
     await page.locator('.cx-tab', { hasText: '回收站' }).click()

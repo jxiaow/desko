@@ -1,8 +1,12 @@
 use crate::error::AppError;
 use crate::AppState;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub(crate) fn notify_module_change(app: &AppHandle, key: &str, value: &str) {
+    if value != "true" && matches!(key, "codex_enabled" | "antigravity_enabled") {
+        app.state::<AppState>().locked_quota.lock().unwrap_or_else(|e| e.into_inner())
+            .stop(key.trim_end_matches("_enabled"));
+    }
     #[cfg(windows)]
     if key == "disk_enabled" && value != "true" { super::disk::invalidate(); }
     if key == "codex_enabled" && value != "true" { crate::services::codex_bridge::stop(app); }
@@ -66,8 +70,26 @@ pub fn set_setting(state: State<AppState>, app: AppHandle, key: String, value: S
     if !ALLOWED_KEYS.contains(&key.as_str()) {
         return Err(AppError::Database(format!("setting key not allowed: {}", key)));
     }
+    if key == "tunnel_enabled" && value != "true" {
+        super::tunnel::disable(&app)?;
+        notify_module_change(&app, &key, "false");
+        return Ok(());
+    }
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
     db.set_meta(&key, &value)?;
+    let quota_module = match key.as_str() {
+        "codex_quota_auto_refresh_minutes" => Some("codex"),
+        "antigravity_quota_settings" => Some("antigravity"),
+        _ => None,
+    };
+    if let Some(module) = quota_module.filter(|module| super::locked_quota::interval(&db, module).is_none()) {
+        state.locked_quota.lock().unwrap_or_else(|e| e.into_inner()).stop(module);
+    }
+    if matches!(key.as_str(), "auto_backup_interval" | "auto_backup_realtime")
+        && !crate::services::cloud_service::auto_on(&db)
+    {
+        crate::services::auto_backup::clear_locked_job(&state);
+    }
     drop(db);
     notify_module_change(&app, &key, &value);
     Ok(())

@@ -43,6 +43,57 @@ describe('会话分组与重要操作生命周期', () => {
     wrapper.unmount()
   })
 
+  it('首批会话可以查看，完整清单返回后才允许清理并统计所有来源', async () => {
+    sessions.value = []
+    sessionsLoaded.value = false
+    let preview!: (rows: CodexSessionRecord[]) => void
+    let finish!: (rows: CodexSessionRecord[]) => void
+    vi.mocked(codexApi.listSessions).mockImplementationOnce((_, __, send) => new Promise(resolve => {
+      preview = send!
+      finish = resolve
+    }))
+    vi.mocked(codexApi.sessionTokenStats).mockResolvedValue([])
+    const wrapper = mount(CodexSessionsPanel, { global: { stubs: { teleport: true } } })
+    preview([session])
+    await flushPromises()
+    expect(wrapper.find('.codex-skeleton').exists()).toBe(false)
+    expect(wrapper.get('.sess-summary-strip').text()).toContain('正在加载全部会话')
+    await wrapper.get('.sess-row').trigger('click')
+    expect(wrapper.find('.sess-detail').exists()).toBe(true)
+    expect(wrapper.find('.trash-btn').exists()).toBe(false)
+    expect(wrapper.find('.sess-quick-btn.danger').exists()).toBe(false)
+    expect(codexApi.sessionTokenStats).not.toHaveBeenCalled()
+    expect(sessionTotalCount.value).toBe(0)
+    finish([session, { ...session, sessionId: 'another' }])
+    await flushPromises()
+    expect(codexApi.sessionTokenStats).toHaveBeenCalledWith([session.sessionId, 'another'])
+    expect(wrapper.find('.trash-btn').exists()).toBe(true)
+    expect(sessionTotalCount.value).toBe(2)
+    preview([session])
+    await flushPromises()
+    expect(wrapper.findAll('.sess-row')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('锁定后忽略迟到的首屏预览与完整清单', async () => {
+    sessions.value = []
+    sessionsLoaded.value = false
+    let preview!: (rows: CodexSessionRecord[]) => void
+    let finish!: (rows: CodexSessionRecord[]) => void
+    vi.mocked(codexApi.listSessions).mockImplementationOnce((_, __, send) => new Promise(resolve => {
+      preview = send!
+      finish = resolve
+    }))
+    const wrapper = mount(CodexSessionsPanel, { global: { stubs: { teleport: true } } })
+    wrapper.unmount()
+    clearCodexSession()
+    preview([session])
+    finish([session])
+    await flushPromises()
+    expect(sessions.value).toEqual([])
+    expect(codexApi.sessionTokenStats).not.toHaveBeenCalled()
+  })
+
   it('首次加载使用完整列表骨架，不提前显示空目录', async () => {
     sessions.value = []
     sessionsLoaded.value = false

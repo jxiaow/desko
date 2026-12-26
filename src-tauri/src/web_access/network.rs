@@ -60,15 +60,15 @@ pub(super) fn invoke(app: &AppHandle, command: &str, args: &Value) -> Result<Val
         "tunnel_login_cancel" => tunnel_call!(tunnel_login_cancel),
         "tunnel_authorized_domain" => tunnel_call!(tunnel_authorized_domain),
         "tunnel_ensure_tunnel" => tunnel_call!(tunnel_ensure_tunnel, "name", "adopt"),
-        "tunnel_apply" => tunnel_call!(tunnel_apply),
+        "tunnel_apply" => tunnel_call!(tunnel_apply, "approved"),
         "tunnel_probe_connectors" => tunnel_call!(tunnel_probe_connectors),
         "tunnel_status" => tunnel_call!(tunnel_status),
-        "tunnel_start" => tunnel_call!(tunnel_start),
+        "tunnel_start" => tunnel_call!(tunnel_start, "approved"),
         "tunnel_stop" => tunnel_call!(tunnel_stop),
         "tunnel_revoke" => tunnel_call!(tunnel_revoke),
         "tunnel_list_services" => tunnel_call!(tunnel_list_services),
         "tunnel_add_service" => {
-            tunnel_call!(tunnel_add_service, "hostname", "port", "label", "preset")
+            tunnel_call!(tunnel_add_service, "hostname", "port", "label", "preset", "password")
         }
         "tunnel_update_service" => {
             tunnel_call!(tunnel_update_service, "id", "hostname", "port", "label")

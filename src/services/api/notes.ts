@@ -8,8 +8,8 @@ export const notesApi = {
     invoke('note_export_images', { names }),
   writeExport: (path: string, format: NoteExportFormat, files: NoteExportFile[], noteIds: string[]): Promise<void> =>
     invoke('note_export_write', { path, format, files, noteIds }),
-  listNotes: (): Promise<Note[]> =>
-    invoke('list_notes'),
+  listNotes: (id?: string): Promise<Note[]> =>
+    id === undefined ? invoke('list_notes') : invoke('list_notes', { id }),
   createNote: (input: CreateNoteInput, fromComposer?: true): Promise<Note> =>
     invoke('create_note', fromComposer ? { input, fromComposer } : { input }),
   updateNote: (id: string, input: UpdateNoteInput, expectedRevision?: number): Promise<void> =>

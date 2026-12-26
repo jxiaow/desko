@@ -178,10 +178,6 @@ impl Target {
         }
     }
 
-    pub fn quota(&self, account: &super::Account) -> Result<Value, String> {
-        self.quota_for_credential(&account.id, &account.email, &account.credential)
-    }
-
     pub fn quota_for_credential(&self, id: &str, email: &str, credential: &Value) -> Result<Value, String> {
         match self {
             Self::Wsl { .. } => self.wsl(

@@ -127,7 +127,7 @@ test('列表摘要使用标题，旧笔记的普通首段和引用仍是正文',
     ],
   }, '/notes')
   const plain = page.locator('.memo').filter({ hasText: '普通首段' })
-  await expect(plain.locator('.note-row-title')).toHaveText('自动生成的摘要')
+  await expect(plain.locator('.note-row-title strong')).toHaveText('自动生成的摘要')
   const quote = page.locator('.memo').filter({ hasText: '引用首段' })
   await expect(quote.locator('.note-row-excerpt')).toContainText('引用首段')
   await openNoteRead(plain)

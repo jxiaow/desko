@@ -4,6 +4,8 @@ import { isWebRuntime } from '../../services/runtime'
 import { openLinkFromClick } from '../../utils/openExternal'
 import { NoteEditor } from './asyncNoteEditor'
 import NoteToolbar from './NoteToolbar.vue'
+import NoteDocumentTools, { type NoteHeading } from './NoteDocumentTools.vue'
+import { noteDocumentStyle } from '../../services/noteTypography'
 import { useToastStore } from '../../stores/toast'
 import { toggleNoteTask } from '../../utils/toggleNoteTask'
 import NoteAttachments from './NoteAttachments.vue'
@@ -137,15 +139,13 @@ const edited = computed(() => !!props.note && props.note.updated_at - props.note
 
 const text = computed(() => htmlToText(contentHtml.value))
 
-interface TocItem { index: number; level: number; text: string }
-const tocOpen = ref(false)
-const tocItems = computed<TocItem[]>(() => {
+const tocItems = computed<NoteHeading[]>(() => {
   const raw = viewMode.value ? displayHtml.value : html.value
   if (!raw || !/<h[1-3]\b/i.test(raw)) return []
   const doc = new DOMParser().parseFromString(raw, 'text/html')
   const nodes = Array.from(doc.body.querySelectorAll('h1, h2, h3'))
   const skipFirst = viewMode.value && display.value.hideFirstBlock
-  const items: TocItem[] = []
+  const items: NoteHeading[] = []
   nodes.forEach((node, idx) => {
     if (skipFirst && idx === 0) return
     const label = node.textContent?.trim()
@@ -154,15 +154,19 @@ const tocItems = computed<TocItem[]>(() => {
   })
   return items
 })
-watch(() => props.note?.id, () => { tocOpen.value = false })
-function jumpToHeading(item: TocItem) {
+function jumpToHeading(item: NoteHeading) {
   const root = scrollRef.value
   if (!root) return
   const selector = viewMode.value ? '.fs-view h1, .fs-view h2, .fs-view h3' : '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3'
   const target = root.querySelectorAll(selector)[item.index]
-  if (target instanceof HTMLElement) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (!(target instanceof HTMLElement)) return
+  if (viewMode.value) {
+    target.tabIndex = -1
+    target.focus({ preventScroll: true })
+  } else {
+    editorRef.value?.focusHeading(target)
   }
+  target.scrollIntoView({ block: 'start' })
 }
 function onReadClick(event: MouseEvent) {
   const target = event.target
@@ -234,11 +238,20 @@ const canRedo = computed(() => !!editorRef.value?.canRedo)
 
 const focusFullscreen = () => surfaceRef.value?.querySelector<HTMLButtonElement>('.note-make-full')?.focus({ preventScroll: true })
 
-async function focusTask(taskId: string) {
+async function focusTask(taskId: string | number) {
   await nextTick()
   const root = surfaceRef.value
   if (!root) return
-  const task = noteTaskItems(root).find(item => item.dataset.taskId === taskId)
+  const items = noteTaskItems(root)
+  if (typeof taskId === 'number') {
+    const task = items[taskId]
+    if (!task) return
+    task.tabIndex = -1
+    task.focus({ preventScroll: true })
+    task.scrollIntoView({ block: 'center' })
+    return
+  }
+  const task = items.find(item => item.dataset.taskId === taskId)
   task?.scrollIntoView({ block: 'nearest' })
   task?.querySelector<HTMLButtonElement>('.note-task-reminder')?.focus({ preventScroll: true })
 }
@@ -252,6 +265,11 @@ function captureSelection(): NoteEditorSelection | undefined {
   const body = editorRef.value?.captureSelection()
   return body ? { body, titleInHeading } : undefined
 }
+
+const quickStyles = [
+  { id: 'taskList', icon: 'checkall', label: '切换待办列表' },
+  { id: 'codeBlock', icon: 'code', label: '切换代码块' },
+] as const
 
 let styleSelection: NoteEditorSelection['body']
 function rememberStyleSelection() {
@@ -317,7 +335,7 @@ function trapFocus(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section ref="surfaceRef" class="fs" :class="{ 'fs-inline': props.inline, 'fs-mobile': compactWeb, 'note-surface': props.redesign, 'note-immersive': props.redesign && !props.inline, 'note-external-actions': props.redesign && props.inline && props.externalActions, 'note-preview-inline': props.redesign && props.inline && viewMode }" :role="props.inline ? 'region' : 'dialog'" :aria-modal="props.inline ? undefined : 'true'" tabindex="-1" :aria-label="surfaceLabel" @keydown.tab="trapFocus">
+  <section ref="surfaceRef" class="fs" :style="props.redesign ? noteDocumentStyle : undefined" :class="{ 'fs-inline': props.inline, 'fs-mobile': compactWeb, 'note-surface': props.redesign, 'note-immersive': props.redesign && !props.inline, 'note-external-actions': props.redesign && props.inline && props.externalActions, 'note-preview-inline': props.redesign && props.inline && viewMode }" :role="props.inline ? 'region' : 'dialog'" :aria-modal="props.inline ? undefined : 'true'" tabindex="-1" :aria-label="surfaceLabel" @keydown.tab="trapFocus">
     <header v-if="props.redesign" class="fs-head note-surface-head">
       <button class="fs-exit note-mobile-back" type="button" @click="emit('back')">‹ 返回</button>
       <strong class="note-mobile-title">{{ props.note ? viewMode ? '笔记详情' : '编辑笔记' : '新建笔记' }}</strong>
@@ -328,11 +346,11 @@ function trapFocus(event: KeyboardEvent) {
           :aria-label="`按 #${tag} 筛选`" @click="emit('tagClick', tag)">#{{ tag }}</button>
         <span v-if="!viewMode" class="note-mode-mark">{{ props.note ? '编辑中' : '新建草稿' }}</span>
       </div>
+      <NoteDocumentTools v-if="!compactWeb" :headings="tocItems" @jump="jumpToHeading" />
       <button class="bar-btn primary" type="button" :disabled="!props.note && (empty || props.publishing)" @click="viewMode ? emit('edit') : onPrimary()">
         {{ viewMode ? '编辑' : props.note ? '完成' : '保存笔记' }}
       </button>
       <div class="note-desktop-actions" :class="{ 'is-draft': !props.note }">
-        <button v-if="tocItems.length >= 2" class="bar-btn note-toc-btn" :class="{ on: tocOpen }" type="button" title="目录大纲" aria-label="目录大纲" :aria-expanded="tocOpen" @click="tocOpen = !tocOpen">目录</button>
         <button v-if="viewMode" class="bar-btn note-copy" type="button" title="复制正文" aria-label="复制正文"
           :class="{ 'copy-confirmed': props.copied }" @click="emit('copy')">{{ props.copied ? '✓ 已复制' : '复制' }}</button>
         <button v-if="viewMode && props.note" class="bar-btn note-copy-md" type="button" title="复制为 Markdown" aria-label="复制为 Markdown" @click="emit('copyMarkdown')">MD</button>
@@ -431,6 +449,11 @@ function trapFocus(event: KeyboardEvent) {
             <OptionSelect class="note-style-select" aria-label="段落样式" :disabled="!editorRef"
               :model-value="editorRef?.blockStyle ?? 'paragraph'" :options="editorRef?.blockStyleOptions ?? []"
               :menu-width="156" @mousedown.prevent @open="rememberStyleSelection" @update:model-value="changeStyle" />
+            <button v-for="style in quickStyles" :key="style.id" class="eb note-quick-style" type="button"
+              :aria-label="style.label" :title="style.label" :aria-pressed="editorRef?.blockStyle === style.id" :disabled="!editorRef"
+              @mousedown.prevent @click="editorRef?.toggleQuickStyle(style.id)">
+              <AppIcon :name="style.icon" :size="15" />
+            </button>
             <button class="eb" type="button" aria-label="插入或编辑链接" title="插入或编辑链接"
               :disabled="!editorRef || editorRef.blockStyle === 'codeBlock'" @mousedown.prevent @click="editorRef?.startLinkEdit()">
               <AppIcon name="link" :size="14" />
@@ -444,36 +467,22 @@ function trapFocus(event: KeyboardEvent) {
         </NoteToolbar>
       </div>
     </div>
-    <aside v-if="tocOpen && tocItems.length >= 2" class="note-toc-popover" aria-label="笔记目录大纲">
-      <div class="note-toc-head">
-        <span>目录大纲</span>
-        <button type="button" class="note-toc-close" aria-label="关闭目录" @click="tocOpen = false">✕</button>
-      </div>
-      <div class="note-toc-list">
-        <button
-          v-for="item in tocItems"
-          :key="item.index"
-          type="button"
-          class="note-toc-item"
-          :class="`lvl-${item.level}`"
-          :title="item.text"
-          @click="jumpToHeading(item)"
-        >{{ item.text }}</button>
-      </div>
-    </aside>
     <div ref="scrollRef" class="fs-scroll">
       <div class="fs-inner" :class="viewMode ? 'fs-doc' : 'fs-col'">
         <h2 v-if="viewMode && display.title && props.inline && (props.redesign || !compactWeb)" class="inline-doc-title">{{ display.title }}</h2>
         <h1 v-else-if="viewMode && display.title && !props.inline" class="fs-title">{{ display.title }}</h1>
         <!-- 元信息只在阅读态占一行；书写面第一行直接是正文，元信息并进底栏 -->
         <div v-if="viewMode && (compactWeb || (!props.inline && !props.redesign))" class="fs-meta">
-          <span>{{ props.note ? `创建于 ${formatAbsTime(props.note.created_at)}` : '新小记' }}</span>
-          <template v-if="edited && props.note">
+          <div class="fs-meta-info">
+            <span>{{ props.note ? `创建于 ${formatAbsTime(props.note.created_at)}` : '新小记' }}</span>
+            <template v-if="edited && props.note">
+              <span class="dotsep"></span>
+              <span :title="`更新于 ${formatAbsTime(props.note.updated_at)}`">已编辑</span>
+            </template>
             <span class="dotsep"></span>
-            <span :title="`更新于 ${formatAbsTime(props.note.updated_at)}`">已编辑</span>
-          </template>
-          <span class="dotsep"></span>
-          <span>{{ wordCount(text) }} 字</span>
+            <span>{{ wordCount(text) }} 字</span>
+          </div>
+          <NoteDocumentTools v-if="compactWeb && props.redesign" :headings="tocItems" @jump="jumpToHeading" />
           <div v-if="compactWeb && props.note" class="fs-mobile-more">
             <NoteMoreMenu
               variant="bar"
@@ -537,11 +546,12 @@ function trapFocus(event: KeyboardEvent) {
       </div>
     </div>
 
-    <div v-if="!viewMode" class="fs-scroll-actions">
+    <div class="fs-scroll-actions" :class="{ reading: viewMode }">
       <NoteScrollTop :target="scrollRef" />
     </div>
     <footer v-if="!viewMode && props.redesign" class="fs-foot note-editor-status">
       <div class="fs-foot-inner">
+        <NoteDocumentTools v-if="compactWeb" :headings="tocItems" @jump="jumpToHeading" />
         <button v-if="compactWeb && !props.note && !empty" class="eb" type="button" @click="emit('discard')">放弃</button>
         <span class="fs-save-status" :class="props.saveState">
           {{ props.saveState === 'saved' ? '已自动保存' : saveText[props.saveState] || (props.note ? '自动保存' : '草稿') }} · {{ wordCount(text) }} 字
@@ -586,6 +596,12 @@ function trapFocus(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+.fs-view :deep(li[data-type="taskItem"]:focus) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
 .fs.fs-inline { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .fs-inline:not(.note-surface) .fs-head { min-height: 44px; padding: 14px 28px 0; gap: 5px; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-exit { order: 6; margin: 0; min-width: 25px; justify-content: center; }
@@ -601,47 +617,9 @@ function trapFocus(event: KeyboardEvent) {
 .inline-note-words { padding: 1px 6px; border-radius: 99px; background: var(--fill); color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .inline-note-tag { padding: 2px 6px; border: 0; border-radius: 5px; background: var(--accent-soft); color: var(--text-brand); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: background-color 140ms ease; }
 .inline-note-tag:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.note-toc-btn.on { border-color: var(--accent-border) !important; background: var(--accent-soft) !important; color: var(--text-brand) !important; }
-.note-toc-popover {
-  position: absolute; top: 52px; right: 20px; z-index: 30;
-  width: 224px; max-height: min(340px, calc(100% - 76px));
-  display: flex; flex-direction: column;
-  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--border-hi, var(--border));
-  border-radius: 11px;
-  box-shadow: var(--shadow-pop);
-  overflow: hidden;
-}
-.note-toc-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 10px 7px 12px;
-  border-bottom: 1px solid var(--border-subtle, var(--border));
-  font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
-}
-.note-toc-close {
-  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px;
-  background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer;
-}
-.note-toc-close:hover { background: var(--hover-bg); color: var(--text); }
-.note-toc-list {
-  display: flex; flex-direction: column; gap: 2px; padding: 6px;
-  overflow-y: auto; scrollbar-width: thin;
-}
-.note-toc-item {
-  width: 100%; border: 0; border-radius: 6px; padding: 5px 8px;
-  background: transparent; color: var(--text-secondary);
-  font: inherit; font-size: 12px; text-align: left;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.note-toc-item:hover { background: var(--hover-bg); color: var(--text); }
-.note-toc-item.lvl-1 { font-weight: 600; color: var(--text); }
-.note-toc-item.lvl-2 { padding-left: 16px; }
-.note-toc-item.lvl-3 { padding-left: 26px; font-size: 11.5px; color: var(--text-muted); }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-scroll { padding-inline: 21px; }
 .fs-inline:not(.fs-mobile, .note-surface) .fs-inner { padding-block-start: 16px; }
-.fs-inline .fs-doc .fs-view { font-size: 14.5px; line-height: 1.78; }
+.fs-inline:not(.note-surface) .fs-doc .fs-view { font-size: 14.5px; line-height: 1.78; }
 .fs-inline:not(.note-surface) .inline-doc-title { margin-bottom: 14px; font-size: 20px; }
 .fs-inline .fs-head button { white-space: nowrap; }
 .fs-inline:not(.note-surface) .fs-head .bar-btn.primary {
@@ -661,7 +639,7 @@ function trapFocus(event: KeyboardEvent) {
 .fs-inline .fs-foot { min-height: 36px; height: 36px; padding: 0 16px; border: 0; }
 .fs-head .copy-confirmed { width: auto; padding-inline: 5px; white-space: nowrap; }
 .note-doc-attachments { margin-block: 8px; }
-.fs-inline .fs-foot-inner { max-width: none; }
+.fs-inline:not(.note-surface) .fs-foot-inner { max-width: none; }
 .fs-inline .fs-scroll-actions { bottom: 44px; }
 .fs-command { white-space: nowrap; }
 .fs-mobile .fs-head {
@@ -757,6 +735,7 @@ function trapFocus(event: KeyboardEvent) {
   margin-bottom: 20px;
   border-bottom: 1px solid var(--border-subtle, var(--border));
 }
+.fs-meta-info { display: flex; align-items: center; gap: 0 8px; flex-wrap: wrap; }
 .fs-meta .dotsep { width: 2px; height: 2px; border-radius: 50%; background: currentColor; opacity: 0.38; }
 
 /* 水平留白两态一致：阅读与书写之间只换内容，不换列位，否则切一次眼就得重找行首。
@@ -904,7 +883,14 @@ function trapFocus(event: KeyboardEvent) {
   padding: 0 var(--space-1);
 }
 
-.note-surface { --notes-gutter: 28px; --note-measure: 780px; --note-mono: var(--font-mono); }
+.note-surface {
+  --notes-gutter: 28px;
+  --note-measure: 780px;
+  --note-text-size: 15px;
+  --note-leading: 1.85;
+  --note-code-wrap: pre-wrap;
+  --note-mono: var(--font-mono);
+}
 .note-surface.note-immersive { --notes-gutter: 56px; }
 .note-surface .note-surface-head {
   min-height: 42px;
@@ -959,9 +945,17 @@ function trapFocus(event: KeyboardEvent) {
 .note-surface .fs-scroll { padding-inline: var(--notes-gutter); scrollbar-gutter: auto; }
 .note-surface .fs-inner { max-width: var(--note-measure); padding-block: 8px 18px; }
 .note-surface .fs-doc { min-height: 100%; display: flex; flex-direction: column; }
-.note-surface .fs-doc .fs-view { flex: 1; font-size: 15px; line-height: 1.85; }
+.note-surface .fs-doc .fs-view { flex: 1; }
+.note-surface .fs-inner :deep(.note-doc) {
+  font-size: var(--note-text-size);
+  line-height: var(--note-leading);
+  letter-spacing: .01em;
+  overflow-wrap: anywhere;
+}
+.note-surface .fs-inner :deep(:is(h1, h2, h3)) { scroll-margin-top: 16px; }
+.note-surface .fs-view :deep(:is(h1, h2, h3)[tabindex="-1"]:focus) { color: var(--text-brand); outline: none; }
 .note-surface .fs-doc :is(.fs-title, .inline-doc-title), .note-title-input {
-  font-size: clamp(21px, 2vw, 25px); line-height: 1.45; font-weight: 650; letter-spacing: -.02em;
+  font-size: calc(clamp(21px, 2vw, 25px) + var(--note-text-size) - 15px); line-height: 1.45; font-weight: 650; letter-spacing: -.02em;
 }
 .note-surface .fs-doc :is(.fs-title, .inline-doc-title) { margin: 0 0 16px; }
 .note-title-input {
@@ -976,7 +970,7 @@ function trapFocus(event: KeyboardEvent) {
 .note-surface .fs-col :deep(.note-editor) { flex: 1; display: flex; flex-direction: column; }
 .note-surface .fs-col :deep(.note-editor > div:has(> .ProseMirror)) { flex: 1; display: flex; flex-direction: column; }
 .note-surface .fs-col :deep(.ProseMirror) {
-  flex: 1; min-height: 120px; padding: 0; font-size: 15px; line-height: 1.85;
+  flex: 1; min-height: 120px; padding: 0;
 }
 .note-surface .note-editor-bar {
   flex: none;
@@ -987,13 +981,17 @@ function trapFocus(event: KeyboardEvent) {
   container-type: inline-size;
 }
 .note-surface .note-editor-bar :deep(.note-toolbar) { flex-wrap: wrap; }
-.note-style-select { height: 26px; font-size: var(--text-xs); }
+.note-surface .note-editor-bar :deep(.toolbar-flex) { display: none; }
+.note-surface .note-editor-bar :deep(.note-style-select) { height: 26px; font-size: var(--text-xs); }
 .note-surface .note-editor-status {
   box-sizing: border-box; flex: 0 0 36px; height: 36px; min-height: 36px;
   padding: 0 var(--notes-gutter); border: 0; scrollbar-gutter: auto;
 }
 .note-editor-status .fs-save-status { margin-inline-start: auto; }
-@container (max-width: 420px) {
+@container (max-width: 365px) {
+  .note-surface .note-editor-bar .note-quick-style { display: none; }
+}
+@container (max-width: 520px) {
   .note-surface .note-editor-bar :deep(.eb:has(svg) > span) { display: none; }
 }
 .note-surface .note-editor-bar :deep(.note-toolbar) { gap: 2px; }
@@ -1002,7 +1000,9 @@ function trapFocus(event: KeyboardEvent) {
   background: transparent; box-shadow: none; font-size: var(--text-xs); white-space: nowrap;
 }
 .note-surface .note-editor-bar :deep(.eb:hover:not(:disabled)) { background: var(--hover-bg); color: var(--text-1); }
+.note-surface .note-editor-bar .note-quick-style[aria-pressed="true"] { color: var(--text-brand); background: var(--accent-soft); }
 .note-surface .fs-scroll-actions { bottom: 42px; }
+.fs .fs-scroll-actions.reading { bottom: 0; }
 @media (max-width: 760px) {
   .note-surface, .note-surface.note-immersive { --notes-gutter: 24px; }
   .note-surface .note-surface-head {
@@ -1018,7 +1018,13 @@ function trapFocus(event: KeyboardEvent) {
     justify-self: end; min-height: 32px; padding: 0; color: var(--accent); background: transparent;
   }
   .note-surface .fs-inner { padding-top: 14px; }
-  .note-surface .fs-meta { margin-bottom: 8px; }
+  .note-surface .fs-meta { margin-bottom: 8px; gap: 4px; padding-bottom: 6px; }
+  .note-surface .fs-meta-info { gap: 0 4px; font-size: 11px; }
+  .note-surface .fs-meta .note-doc-tools { margin-inline-start: auto; }
+  .note-surface .fs-meta .fs-mobile-more { margin-inline-start: 0; }
+  .note-surface .note-surface-head .note-doc-tools { display: none; }
+  .note-surface .fs-inner:is(.fs-col, .fs-doc) { padding-inline: 0; }
+  .note-surface .fs-scroll { padding-inline: 18px; }
   .note-surface .note-editor-bar :deep(.eb) { padding-inline: 4px; }
   .note-surface .note-editor-bar :deep(.eb:has(svg) > span) { display: none; }
 }

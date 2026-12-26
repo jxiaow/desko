@@ -86,7 +86,7 @@ pub async fn backup_run(app: AppHandle, state: State<'_, AppState>) -> Result<Ru
     // 已有任务在跑就直接回错，不排队：用户点第二下是想看进度，不是想要第二个包
     let _guard = auto_backup::BusyGuard::try_acquire(&state)
         .ok_or_else(|| AppError::Backup("已有备份任务在进行中".to_string()))?;
-    let job = auto_backup::Job::prepare(&app, &state)?
+    let job = auto_backup::Job::prepare(&state)?
         .ok_or_else(|| AppError::Backup("尚未设置备份密码".to_string()))?;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -229,9 +229,12 @@ pub(crate) async fn restore_package_while_busy(
     emit_progress(&app, "restore", "替换数据库", 92);
     app.state::<crate::services::codex_bridge::BridgeState>().stop_during(|| -> Result<(), AppError> {
         let _web_session = crate::web_access::SESSION_GATE.write().map_err(|_| AppError::Database("Web 会话状态无法读取".into()))?;
+        let _tunnel = super::tunnel::stop_for_change(&app, &state)?;
         let mut master = state.master_key.lock().map_err(|_| AppError::Database("lock error".into()))?;
         let mut db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
         state.data_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        auto_backup::clear_locked_job(&state);
+        *state.locked_quota.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         db.swap_into_restored_with_accounts(&data_dir, &attachments, &staging, accounts.as_deref())?;
         *master = None;
         *state.idle_lock.lock().map_err(|_| AppError::NotUnlocked)? = crate::commands::auth::IdleLock::Unavailable;
@@ -272,7 +275,7 @@ pub async fn backup_export(
 ) -> Result<PackageInfo, AppError> {
     let _guard = auto_backup::BusyGuard::try_acquire(&state)
         .ok_or_else(|| AppError::Backup("已有备份任务在进行中".to_string()))?;
-    let job = auto_backup::Job::prepare(&app, &state)?
+    let job = auto_backup::Job::prepare(&state)?
         .ok_or_else(|| AppError::Backup("尚未设置备份密码".to_string()))?;
     let dest = std::path::PathBuf::from(&path);
     let handle = app.clone();

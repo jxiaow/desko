@@ -90,6 +90,7 @@ pub fn cloud_disconnect(state: State<AppState>, app: AppHandle) -> Result<(), Ap
         .ok_or_else(|| AppError::Backup("备份或同步正在进行，请稍后断开云服务".into()))?;
     let backups = crate::backup::backups_dir(&app_data_dir(&app)?);
     let db = state.db.lock().map_err(|_| AppError::Database("lock error".to_string()))?;
+    crate::services::auto_backup::clear_locked_job(&state);
     cloud_service::disconnect(&db, &backups)
 }
 

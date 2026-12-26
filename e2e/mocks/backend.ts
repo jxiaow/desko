@@ -2,6 +2,7 @@ import { switchUxState, assignment, wslPreview, switchPreview, applyWsl, relaunc
 // E2E 内存版 fake backend —— 镜像 src-tauri/src/commands/*.rs 的行为契约。
 // 仅通过 vite alias 在 E2E 模式下注入，不进入生产构建。
 import type { CodexQuota } from '../../src/services/api/codex'
+import type { ApprovedTunnel } from '../../src/services/api/tunnel'
 import codexSessionPrices from '../../src-tauri/codex-core/resources/codex_session_pricing.json'
 import type { PlannedRow, RouteOption, RouteOverride } from '../../src/services/api/bypass'
 
@@ -85,6 +86,7 @@ export interface E2EConfig {
   }
   /** 内网穿透：绑定态、进程态、二进制态各自独立，页面三格要能分别演 */
   tunnel?: {
+    background?: boolean
     bound?: boolean
     alive?: boolean
     registered?: boolean
@@ -451,6 +453,7 @@ interface BackendState {
   cloud: { configured: boolean; server: string; account: string; lastSyncAt: number; packages: BackupPackageRecord[]; attachments: string[] }
   fileshare: { running: boolean; port: number; boundPort: number | null; shareDirs: string[]; localOnly: boolean; hasPassword: boolean; imported: string[]; messages: { id: string; dir: string; kind: string; text: string; name: string; size: number; share: number; createdMs: number; time: string; sizeText: string }[] }
   tunnel: {
+    background?: boolean
     bound: boolean
     alive: boolean
     registered: boolean
@@ -896,6 +899,7 @@ class MockBackend {
       tn.tunnelId = t.tunnelId ?? (t.bound ? 'e2e-tunnel-0001' : null)
       tn.tunnelName = tn.tunnelId ? t.tunnelName ?? 'e2e-desko' : null
       tn.bound = t.bound ?? Boolean(tn.tunnelId)
+      tn.background = t.background ?? false
       tn.alive = t.alive ?? false
       tn.registered = t.registered ?? false
       tn.pid = t.pid ?? (t.alive ? 424242 : null)
@@ -1320,6 +1324,18 @@ class MockBackend {
       hasPublicPassword: s.hasPassword,
       publicReadOnly: s.readOnly,
     }
+  }
+
+  private validateTunnelApproval(approved: ApprovedTunnel) {
+    const t = this.state.tunnel
+    if (!approved || approved.tunnelId !== t.tunnelId || approved.services.length !== t.services.length ||
+      t.services.some((s, index) => {
+        const seen = approved.services[index]
+        return seen.id !== s.id || seen.hostname !== s.hostname || seen.port !== s.port ||
+          seen.label !== s.label || seen.preset !== s.preset || seen.routed !== s.routed ||
+          seen.hasPublicPassword !== s.hasPassword || seen.publicReadOnly !== s.readOnly
+      })) throw '隧道或映射已变化，请重新核对域名和端口后再应用'
+    if (!t.creds) throw '本机缺少隧道凭据，请在接入配置中找回'
   }
 
   private tunnelLoginDto() {
@@ -2128,11 +2144,11 @@ class MockBackend {
     },
 
     // ===== notes.rs =====
-    list_notes: () => {
+    list_notes: ({ id }: { id?: string } = {}) => {
       this.requireUnlocked()
       // 加密行只出密文：正文与分类不外泄，标题按 Rust 的规则单独留明文（无真标题则为空）
       return this.state.notes
-        .slice()
+        .filter(note => id === undefined || note.id === id)
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.created_at - a.created_at)
         .map((n) => (n.encrypted ? { ...n, content_html: '', category: null } : { ...n }))
     },
@@ -2986,7 +3002,7 @@ class MockBackend {
     tunnel_list_services: () => this.state.tunnel.services.map((s) => this.tunnelServiceDto(s)),
 
     /** 登记一条服务：与命令层同一套拒法（子域形态、端口范围、同名子域） */
-    tunnel_add_service: ({ hostname, port, label, preset }: { hostname: string; port: number; label?: string; preset?: string }) => {
+    tunnel_add_service: ({ hostname, port, label, preset, password }: { hostname: string; port: number; label?: string; preset?: string; password?: string }) => {
       const t = this.state.tunnel
       const host = String(hostname ?? '').trim().toLowerCase()
       if (!host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
@@ -3004,8 +3020,7 @@ class MockBackend {
         preset: preset ?? '',
         routed: false,
         listening: true,
-        // 与后端同：新建即「无口令 + 只读」，口令得显式设
-        hasPassword: false,
+        hasPassword: preset === 'fileshare' && !!password,
         readOnly: true,
       })
       return this.commands!.tunnel_list_services()
@@ -3055,8 +3070,9 @@ class MockBackend {
     },
 
     /** 应用：逐条指过来，撞到失败就停在那条上，已成的保留 */
-    tunnel_apply: () => {
+    tunnel_apply: ({ approved }: { approved: ApprovedTunnel }) => {
       const t = this.state.tunnel
+      this.validateTunnelApproval(approved)
       if (!t.authorized) throw '还没有完成 Cloudflare 授权：本机没有可用的账号凭据'
       if (!t.tunnelId) throw '还没有隧道：先建一条，再挂服务'
       if (!t.services.length) throw '还没有登记要挂出去的本地服务：先添加一项'
@@ -3075,11 +3091,18 @@ class MockBackend {
       return this.tunnelSplitDto()
     },
 
+    tunnel_discover_ports: () => [{ port: 3000, process: 'node' }, { port: 8080, process: 'java' }],
+    tunnel_set_background: ({ enabled }: { enabled: boolean }) => {
+      this.state.tunnel.background = enabled
+      return this.commands!.tunnel_status()
+    },
     tunnel_status: () => {
       const t = this.state.tunnel
       if (t.pollFail) throw t.pollFail
       return {
         bound: t.bound,
+        background: t.background ?? false,
+        supportsBackground: true,
         alive: t.alive,
         registered: t.registered,
         running: t.alive && t.registered,
@@ -3092,12 +3115,14 @@ class MockBackend {
       }
     },
 
-    tunnel_start: () => {
+    tunnel_start: ({ approved }: { approved: ApprovedTunnel }) => {
       const t = this.state.tunnel
+      this.validateTunnelApproval(approved)
       if (!t.bound) throw '还没有可启动的隧道：需要先完成授权与创建'
       if (!t.authorized) throw '本机还没有授权凭据，无法启动隧道'
       if (!t.installed) throw '穿透程序未获取：先点「获取程序」'
       if (!t.services.length) throw '这条隧道还没有挂任何本地服务：先登记一项，再启动'
+      if (approved.services.some(s => !s.routed)) this.commands!.tunnel_apply({ approved })
       t.alive = true
       t.registered = true
       t.pid = 424242
@@ -3112,6 +3137,7 @@ class MockBackend {
 
     tunnel_revoke: () => {
       const t = this.state.tunnel
+      t.background = false
       t.authorized = false
       t.creds = false
       t.alive = false

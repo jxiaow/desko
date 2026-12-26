@@ -346,8 +346,13 @@ test.describe('内网穿透', () => {
       await expect(dlg.locator('.service-note')).toHaveText('访问权限由原服务管理。')
       await expect(dlg.locator('.port-line .port-btn')).toBeHidden()
       await dlg.locator('.seg button', { hasText: '局域网传输' }).click()
-      await expect(dlg.locator('.service-note')).toHaveText('保存后需在「公网设置」中设置口令。')
+      await expect(dlg.locator('.service-note')).toContainText('设置口令后才能应用到公网')
       await expect(dlg.locator('.port-line .port-btn')).toBeVisible()
+      await dlg.locator('#tn-svc-pw').fill('tr0ubador-9')
+      await dlg.locator('#tn-svc-host').fill('files')
+      await dlg.locator('#tn-svc-port').fill('8421')
+      await dlg.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(svcRow(page, 'files.example.com')).toContainText('口令保护 · 只读')
     })
 
     test('应用失败：透出程序原话，已成的那条保留', async ({ page }) => {
@@ -392,6 +397,16 @@ test.describe('内网穿透', () => {
   test.describe('接入准备', () => {
     const row = (page: Page, name: 'bin' | 'auth' | 'tunnel') =>
       page.locator(`.tn-card.setup .row-${name}`)
+
+    test('首次接入：校验程序后直接发起浏览器授权，等用户确认才创建', async ({ page }) => {
+      await gotoTunnel(page, { ...ROOT, tunnel: { installed: false, authorized: false } })
+      await openConfiguration(page)
+      await row(page, 'bin').getByRole('button', { name: '获取并授权' }).click()
+      await expect(row(page, 'auth')).toContainText('等待浏览器')
+      expect(await e2e.count(page, 'tunnel_fetch_binary')).toBe(1)
+      expect(await e2e.count(page, 'tunnel_login_start')).toBe(1)
+      expect(await e2e.count(page, 'tunnel_ensure_tunnel')).toBe(0)
+    })
 
     test('未授权：新建隧道按不住，原因写在按钮上而不是丢一句失败', async ({ page }) => {
       await gotoTunnel(page, { ...ROOT, tunnel: { installed: true, authorized: false } })
@@ -646,8 +661,120 @@ for (const theme of ['paper', 'ink']) for (const viewport of [
     await configuration(page).getByRole('button', { name: '关闭', exact: true }).click()
     await expect(stage.getByRole('button', { name: '接入配置' })).toBeFocused()
     await stage.locator('.toggle-btn').click()
-    await expect(stage.locator('.toggle-btn')).toHaveText('启动隧道')
+    await expect(stage.locator('.toggle-btn')).toHaveText('应用全部并启动')
     await expect(stage.locator('.tunnel-status.off')).toHaveText('未启动')
     await expect(stage.locator('.tunnel-pending.warn')).toHaveText('待应用')
   })
 }
+
+test('解锁时识别仍在运行的隧道，无需启动第二个进程', async ({ page }) => {
+  await bootUnlocked(page, state(true, true, true, { ...READY, background: true, services: [LIVE] }))
+  const nav = page.locator('a.nav-item[href="/tunnel"]')
+  await expect(nav.locator('.nav-live')).toBeVisible()
+  await nav.click()
+  await page.getByRole('button', { name: '停止隧道', exact: true }).click()
+  await expect(nav.locator('.nav-live')).toHaveCount(0)
+  expect(await e2e.count(page, 'tunnel_stop')).toBe(1)
+  expect(await e2e.count(page, 'tunnel_start')).toBe(0)
+})
+
+test('应用失败时不启动隧道', async ({ page }) => {
+  await gotoTunnel(page, state(true, false, false, {
+    ...READY, services: [{ hostname: 'docs.example.com', port: 3000 }], applyFail: 'zone not found',
+  }))
+  await page.getByRole('button', { name: '应用全部并启动' }).click()
+  await expectToast(page, 'docs.example.com 没能指到这条隧道')
+  const { tunnel } = await e2e.snapshot(page)
+  expect(tunnel.alive).toBe(false)
+  expect(tunnel.services[0].routed).toBe(false)
+})
+
+for (const web of [false, true]) {
+  test(`${web ? 'Web 立即应用' : '桌面应用并启动'}拒绝另一端刚改过的映射，核对后可重试`, async ({ page }) => {
+    const config = {
+      ...ROOT,
+      tunnel: { ...READY, services: [{ hostname: 'docs.example.com', port: 3000 }] },
+    }
+    if (web) {
+      const app = await webApp(page, config, '/tunnel')
+      await app.login('.tunnel-page')
+    } else {
+      await gotoTunnel(page, config)
+    }
+    const row = svcRow(page, 'docs.example.com')
+    await expect(row).toContainText('127.0.0.1:3000')
+    const apply = page.getByRole('button', { name: web ? '立即应用' : '应用全部并启动', exact: true })
+    await expect(apply).toBeEnabled()
+    // 在同一轮事件循环里模拟另一端改端口和当前用户点击，避免与三秒轮询竞争。
+    await apply.evaluate(async button => {
+      const { getBackend } = await import('/e2e/mocks/backend.ts' as string)
+      await getBackend().invoke('tunnel_update_service', {
+        id: 'e2e-svc-1', hostname: 'docs.example.com', port: 9000, label: 'docs.example.com',
+      })
+      ;(button as HTMLButtonElement).click()
+    })
+    await expectToast(page, '重新核对域名和端口')
+    await expect(row).toContainText('127.0.0.1:9000')
+    const { tunnel } = await e2e.snapshot(page)
+    expect(tunnel.alive).toBe(false)
+    expect(tunnel.services[0].routed).toBe(false)
+    await apply.click()
+    await expect(row).toContainText('已登记')
+    expect((await e2e.snapshot(page)).tunnel.alive).toBe(!web)
+  })
+}
+
+test('只有授权证书时，应用并启动和立即应用均保留待应用状态', async ({ page }) => {
+  await gotoTunnel(page, state(true, false, false, {
+    ...READY, credsMissing: true, services: [{ hostname: 'docs.example.com', port: 3000 }],
+  }))
+  await page.getByRole('button', { name: '应用全部并启动' }).click()
+  await expectToast(page, '缺少隧道凭据')
+  await page.getByRole('button', { name: '立即应用', exact: true }).click()
+  await expect(page.locator('.service-error')).toContainText('缺少隧道凭据')
+  const { tunnel } = await e2e.snapshot(page)
+  expect(tunnel.alive).toBe(false)
+  expect(tunnel.services[0].routed).toBe(false)
+})
+
+test('独立运行可以在运行中启停，停止隧道保持偏好', async ({ page }) => {
+  await gotoTunnel(page, state(true, true, true, { ...READY, services: [LIVE] }))
+  const mode = page.getByRole('switch', { name: '退出 Desko 后继续运行' })
+  await expect(mode).not.toBeChecked()
+  await mode.press('Space')
+  await expect(mode).toBeChecked()
+  await expect(page.locator('.background-hint')).toContainText('目标服务需保持运行')
+  await page.getByRole('button', { name: '停止隧道', exact: true }).click()
+  await expect(page.locator('.tunnel-status').first()).toHaveText('未启动')
+  await expect(mode).toBeChecked()
+  await page.locator('.background-mode').click()
+  await expect(mode).not.toBeChecked()
+  expect(await e2e.count(page, 'tunnel_start')).toBe(0)
+})
+
+test('本机端口候选填充映射，保留手动输入，确认后才应用并启动', async ({ page }, info) => {
+  await gotoTunnel(page, state(true, false, false, READY))
+  await addServiceButton(page).click()
+  const dlg = page.locator('.tunnel-service-dialog')
+  const selector = dlg.getByLabel('本机监听端口')
+  await selector.selectOption('3000')
+  await expect(dlg.locator('#tn-svc-port')).toHaveValue('3000')
+  await expect(dlg.locator('#tn-svc-name')).toHaveValue('node · 3000')
+  await expect(dlg.locator('.host-preview')).toContainText('https://web-3000.example.com')
+  await dlg.locator('#tn-svc-name').fill('文档站')
+  await dlg.locator('#tn-svc-host').fill('docs')
+  await selector.selectOption('8080')
+  await expect(dlg.locator('#tn-svc-port')).toHaveValue('8080')
+  await expect(dlg.locator('#tn-svc-name')).toHaveValue('文档站')
+  await expect(dlg.locator('#tn-svc-host')).toHaveValue('docs')
+  await dlg.screenshot({ path: info.outputPath('discovery.png') })
+  await dlg.getByRole('button', { name: '保存', exact: true }).click()
+  const apply = page.getByRole('button', { name: '应用全部并启动' })
+  await expect(apply).toBeEnabled()
+  expect(await e2e.count(page, 'tunnel_apply')).toBe(0)
+  expect(await e2e.count(page, 'tunnel_start')).toBe(0)
+  await apply.click()
+  await expect(page.locator('.tunnel-status').first()).toHaveText('运行中')
+  expect((await e2e.snapshot(page)).tunnel.services[0].routed).toBe(true)
+  expect(await e2e.count(page, 'tunnel_start')).toBe(1)
+})

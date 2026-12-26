@@ -33,7 +33,25 @@ import { useWorkspaceLayout, workspaceToolbarTarget } from '../layout/workspaceL
 const toastStore = useToastStore()
 const pageActive = usePageActive()
 
+const web = isWebRuntime()
 const busy = ref(false)
+const savingBackground = ref(false)
+async function setBackground(event: Event) {
+  const input = event.target as HTMLInputElement
+  input.checked = Boolean(status.value?.background)
+  if (!status.value || savingBackground.value || busy.value) return
+  savingBackground.value = true
+  try {
+    status.value = await tunnelApi.setBackground(!status.value.background)
+    toastStore.showToast(status.value.background ? '退出 Desko 后隧道将继续运行' : '隧道将随 Desko 退出')
+    await refreshNow()
+  } catch (error) {
+    toastStore.showToast(errText(error), 'error')
+    await refreshNow()
+  } finally {
+    savingBackground.value = false
+  }
+}
 const utilityDialog = ref<'diag' | 'setup' | null>(null)
 const report = ref<TunnelSplitReport | null>(null)
 const probing = ref(false)
@@ -76,7 +94,7 @@ const state = computed(() => {
 const stateTone = computed(() => state.value === '运行中' ? 'ok'
   : state.value === '未启动' ? 'off' : 'warn')
 const running = computed(() => status.value?.running ?? false)
-const bound = computed(() => (status.value?.bound ?? false) && services.value.length > 0)
+const bound = computed(() => Boolean(status.value?.bound && provision.value?.tunnelId && services.value.length))
 const canToggle = computed(() => Boolean(status.value?.alive) || bound.value)
 const showConnection = computed(() => setupComplete.value || canToggle.value)
 const setupProps = computed(() => ({
@@ -102,7 +120,8 @@ async function toggle() {
       await tunnelApi.stop()
       toastStore.showToast('隧道已停止')
     } else {
-      const s = await tunnelApi.start()
+      if (!provision.value?.tunnelId) return
+      const s = await tunnelApi.start(provision.value.tunnelId, services.value)
       toastStore.showToast(s.registered ? '隧道已连接' : '隧道正在连接…')
     }
     await refresh()
@@ -198,7 +217,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
       <div class="tunnel-toolbar">
         <button v-if="canToggle || services.length" class="btn-secondary toggle-btn" :class="{ 'ghost-danger': status?.alive }"
           type="button" :disabled="busy || !canToggle || servicesCard?.acting" :aria-busy="busy" @click="toggle">
-          {{ busy ? '处理中…' : status?.alive ? '停止隧道' : '启动隧道' }}
+          {{ busy ? '处理中…' : status?.alive ? '停止隧道' : pending ? '应用全部并启动' : '启动隧道' }}
         </button>
         <button class="btn-secondary diag-btn" :class="{ 'has-dot': hasDiagAttention }" type="button" @click="utilityDialog = 'diag'">连接诊断</button>
         <button ref="configureButton" class="btn-secondary" type="button" @click="utilityDialog = 'setup'">接入配置</button>
@@ -242,6 +261,17 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
           <template v-else-if="domainLoading">正在读取主域名… · </template>
           <span :class="{ mono: status?.pid }">{{ status?.pid ? `PID ${status.pid}` : '无进程' }}</span>
         </span>
+        <label v-if="!web && status?.supportsBackground" class="background-mode">
+          退出 Desko 后继续运行
+          <span class="switch">
+            <input type="checkbox" role="switch" :checked="status.background"
+              :disabled="savingBackground || busy || servicesCard?.acting" @change="setBackground" />
+            <span class="switch-slider"></span>
+          </span>
+        </label>
+        <p v-if="status?.background" class="background-hint">
+          隧道可独立运行，重新打开 Desko 即可停止。目标服务需保持运行，Desko Web 和局域网传输仍随应用退出。
+        </p>
       </section>
 
       <TunnelSetupCard v-if="!setupComplete" v-bind="setupProps" @configure="utilityDialog = 'setup'" />
@@ -249,7 +279,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
       <TunnelServicesCard
         ref="servicesCard"
         :services="services"
-        :has-tunnel="Boolean(provision?.tunnelId)"
+        :tunnel-id="provision?.tunnelId"
         :tunnel-alive="Boolean(status?.alive)"
         :busy="busy"
         @refresh="refreshNow"
@@ -290,7 +320,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
               </span>
             </div>
           </div>
-          <p class="diag-foot-note">保持 Desko 运行，公网服务才可访问。</p>
+          <p class="diag-foot-note">{{ status?.background ? '已开启独立运行。请保持目标服务运行。' : '退出 Desko 时隧道会停止。' }}</p>
         </template>
         <TunnelSetupCard v-else ref="setupCard" embedded v-bind="setupProps"
           @refresh="refreshNow" @retry-domain="loadDomain(true)" />
@@ -304,6 +334,7 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
       <TunnelServiceDialog
         v-if="dialogRow !== undefined"
         :row="dialogRow"
+        :discover="!web && Boolean(status?.supportsBackground)"
         :busy="busy"
         :domain="domain"
         :domain-loading="domainLoading"
@@ -369,6 +400,9 @@ watchEffect(() => { if (pageActive.value) pageHead.setHead('内网穿透') })
 .banner-btn { height: 28px; padding: 0 10px; font-size: var(--text-xs); flex-shrink: 0; }
 
 .tunnel-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 13px 16px; }
+.background-mode { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; cursor: pointer; font-size: var(--text-label); }
+.background-mode .switch { flex-shrink: 0; }
+.background-hint { margin: 2px 0 0; flex-basis: 100%; color: var(--text-secondary); line-height: 1.6; font-size: var(--text-xs); }
 .strip-name { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .strip-meta { min-width: 0; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 

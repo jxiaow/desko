@@ -16,7 +16,14 @@ export interface TunnelDomain {
   status: string
 }
 
+export interface TunnelListener {
+  port: number
+  process: string
+}
+
 export interface TunnelStatus {
+  background?: boolean
+  supportsBackground?: boolean
   /** 本机有没有可启动的隧道（授权与创建完成后的事实） */
   bound: boolean
   /** 子进程句柄还在 */
@@ -76,7 +83,18 @@ export interface TunnelSplitReport {
   message: string
 }
 
+export interface ApprovedTunnel {
+  tunnelId: string
+  services: TunnelServiceRow[]
+}
+
+function approval(tunnelId: string, services: TunnelServiceRow[]) {
+  return { approved: { tunnelId, services: services.map(row => ({ ...row })) } }
+}
+
 export const tunnelApi = {
+  discoverPorts: (): Promise<TunnelListener[]> => invoke('tunnel_discover_ports'),
+  setBackground: (enabled: boolean): Promise<TunnelStatus> => invoke('tunnel_set_background', { enabled }),
   authorizedDomain: (): Promise<TunnelDomain> => invoke('tunnel_authorized_domain'),
   binaryStatus: (): Promise<TunnelBinary> =>
     invoke('tunnel_binary_status'),
@@ -92,11 +110,11 @@ export const tunnelApi = {
     invoke('tunnel_login_cancel'),
   ensureTunnel: (name: string, adopt = false): Promise<TunnelProvision> =>
     invoke('tunnel_ensure_tunnel', { name, adopt }),
-  apply: (): Promise<TunnelProvision> =>
-    invoke('tunnel_apply'),
+  apply: (tunnelId: string, services: TunnelServiceRow[]): Promise<TunnelProvision> =>
+    invoke('tunnel_apply', approval(tunnelId, services)),
   listServices: (): Promise<TunnelServiceRow[]> =>
     invoke('tunnel_list_services'),
-  addService: (input: { hostname: string; port: number; label: string; preset: string }): Promise<TunnelServiceRow[]> =>
+  addService: (input: { hostname: string; port: number; label: string; preset: string; password?: string }): Promise<TunnelServiceRow[]> =>
     invoke('tunnel_add_service', input),
   updateService: (input: { id: string; hostname: string; port: number; label: string }): Promise<TunnelServiceRow[]> =>
     invoke('tunnel_update_service', input),
@@ -109,8 +127,8 @@ export const tunnelApi = {
     invoke('tunnel_probe_connectors'),
   status: (): Promise<TunnelStatus> =>
     invoke('tunnel_status'),
-  start: (): Promise<TunnelStatus> =>
-    invoke('tunnel_start'),
+  start: (tunnelId: string, services: TunnelServiceRow[]): Promise<TunnelStatus> =>
+    invoke('tunnel_start', approval(tunnelId, services)),
   stop: (): Promise<void> =>
     invoke('tunnel_stop'),
   revoke: (): Promise<TunnelProvision> =>

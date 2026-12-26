@@ -1,4 +1,4 @@
-import { validTaskId } from './noteTasks'
+import { ensureTemplateTaskControl, validTaskId } from './noteTasks'
 
 /** Only the HTML produced by the note editor may reach a read-only v-html surface. */
 const ALLOWED = new Set([
@@ -85,6 +85,7 @@ function clean(node: Node): void {
       if (get('data-checked') === 'true' || get('data-checked') === 'false') {
         element.setAttribute('data-checked', get('data-checked')!)
       }
+      ensureTemplateTaskControl(element)
     } else if (tag === 'code') {
       const className = get('class')
       if (className && /^language-[a-z\d_-]+$/i.test(className)) element.setAttribute('class', className)

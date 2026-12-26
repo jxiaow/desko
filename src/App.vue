@@ -19,7 +19,7 @@ import { installHoverGuard } from './utils/hoverGuard'
 import { isPageShortcutBlocked } from './utils/pageShortcuts'
 import { enabledModules, bootEnabledModules, flushModulesBeforeLock, lockEnabledModules } from './modules/state'
 import { stopModuleSync } from './modules/runtime'
-import { requestCodexAccountsView } from './services/codexState'
+import { activeCodexQuotaTimer, requestCodexAccountsView } from './services/codexState'
 import {
   activateCodexHudBridge,
   deactivateCodexHudBridge,
@@ -27,7 +27,7 @@ import {
   setCodexHudOpenHandler,
 } from './services/codexHud'
 import { resetAiOverview } from './services/aiOverview'
-import { agyAccountsViewRequest } from './services/api/antigravity'
+import { activeAgyQuotaDistro, agyAccountsViewRequest } from './services/api/antigravity'
 import { REMINDERS_OPEN, showRemindersRequest } from './services/noteReminders'
 import type { HudSource } from './utils/codexHud'
 import type { SettingsTabId } from './modules/registry'
@@ -124,6 +124,8 @@ let lockIsForced = false
 let lockResetsDrafts = false
 let lockAllowsResume = false
 const finishLock = async (allowResume: boolean, generation: number) => {
+  // 在挂件释放定时器、工作区卸载之前记录运行中的任务。账号与密钥不经过此参数。
+  const timers = { codex: activeCodexQuotaTimer(), agyDistro: activeAgyQuotaDistro.value }
   // 主窗口清除账号与会话，挂件切换到专用的实时聚合读取。
   suspendCodexHudData()
   resetAiOverview()
@@ -138,16 +140,17 @@ const finishLock = async (allowResume: boolean, generation: number) => {
   if (webLogout) stopModuleSync()
   if (webLogout) appState.value = 'locked'
   else if (allowResume) {
-    const suspended = await authApi.lockForIdle()
+    const suspended = await authApi.lockForIdle(timers)
     if (generation !== lockGeneration) return
     if (suspended) appState.value = 'idle-locked'
-    else await lock()
-  } else await lock()
+    else await lock(timers)
+  } else await lock(timers)
   if (generation !== lockGeneration) return
   clearSensitiveState()
   useEntriesStore().clearSession()
   useFileShortcutsStore().clearSession()
-  if (webLogout) toastStore.toast = { show: false, message: '', type: 'info' }
+  // 撤销操作的提示可能包含加密笔记正文。
+  if (webLogout || toast.value.action) toastStore.toast = { show: false, message: '', type: 'info' }
   // 会话明文随密钥一起收回，禁用过的模块也清理。
   lockEnabledModules()
   // 撤销旧密码清除定时器，避免解锁后的新剪贴板被误删。
@@ -219,7 +222,9 @@ const openRemindersFromHud = () => {
 }
 
 const bootModules = async () => {
+  const generation = lockGeneration
   await bootEnabledModules()
+  if (generation !== lockGeneration || appState.value !== 'unlocked') return
   if (openRemindersAfterUnlock) openRemindersFromHud()
   setCodexHudOpenHandler(openAccountFromHud)
   await activateCodexHudBridge()

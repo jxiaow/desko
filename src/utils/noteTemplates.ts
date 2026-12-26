@@ -21,8 +21,8 @@ export const NOTE_TEMPLATES: NoteTemplate[] = [
     html: () => `<h1>${todayLabel()} 计划</h1>
 <h2>今日重点</h2>
 <ul data-type="taskList">
-  <li data-type="taskItem" data-checked="false"><p>优先完成的核心任务</p></li>
-  <li data-type="taskItem" data-checked="false"><p>待跟进事项</p></li>
+  <li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>优先完成的核心任务</p></div></li>
+  <li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>待跟进事项</p></div></li>
 </ul>
 <h2>备忘与复盘</h2>
 <p></p>`,
@@ -39,7 +39,7 @@ export const NOTE_TEMPLATES: NoteTemplate[] = [
 </ul>
 <h2>行动项</h2>
 <ul data-type="taskList">
-  <li data-type="taskItem" data-checked="false"><p></p></li>
+  <li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p></p></div></li>
 </ul>`,
   },
   {

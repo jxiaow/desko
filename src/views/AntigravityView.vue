@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { agyAction, agyAccountsRevision, agyAccountsViewRequest, agyTarget, agyQuotaRemaining, agyQuotaSettings, agyQuotaWindows, loadAgyQuotaSettings, type AgyAccount, type AgyHistory, type AgyImportResult, type AgyInventory, type AgyStatus, type AgyView } from '../services/api/antigravity'
+import { activeAgyQuotaDistro, agyAction, agyAccountsRevision, agyAccountsViewRequest, agyTarget, agyQuotaRemaining, agyQuotaSettings, agyQuotaWindows, loadAgyQuotaSettings, type AgyAccount, type AgyHistory, type AgyImportResult, type AgyInventory, type AgyStatus, type AgyView } from '../services/api/antigravity'
 import { errText } from '../services/api/backup'
 import { useToastStore } from '../stores/toast'
 import { usePageHeadStore } from '../stores/pageHead'
@@ -19,7 +19,7 @@ import OptionSelect from '../components/shared/OptionSelect.vue'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import CreateAction from '../components/shared/CreateAction.vue'
 import PopoverMenu from '../components/shared/PopoverMenu.vue'
-import CodexAccountConfirm from '../components/codex/CodexAccountConfirm.vue'
+import AgySwitchDialog from '../components/antigravity/AgySwitchDialog.vue'
 import AgyQuotaPanel from '../components/antigravity/AgyQuotaPanel.vue'
 import AgySessionsPanel from '../components/antigravity/AgySessionsPanel.vue'
 import AgyUsagePanel from '../components/antigravity/AgyUsagePanel.vue'
@@ -88,7 +88,6 @@ const method = ref<Method>('local')
 let authorization: AbortController | undefined
 const jsonInput = ref('')
 const switchRow = ref<AgyAccount>()
-const switchTarget = ref('')
 const switchWsl = ref(false)
 const now = ref(Date.now())
 const timestamp = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -103,12 +102,10 @@ useEscapeClose(closeModal, () => showAdd.value)
 
 const targets = computed(() => [{ value: '', label: 'Windows 原生' },
   ...distros.value.map(value => ({ value, label: `WSL · ${value}` }))])
-const switchOptions = computed(() => distros.value.map(value => ({ value, label: value })))
 const localStatus = computed(() => statuses.value[localTarget.value])
 const localLabel = computed(() => targets.value.find(item => item.value === localTarget.value)?.label ?? '当前环境')
 const quotaTarget = computed(() => status.value ? '' : distros.value.find(distro => statuses.value[distro]) ?? '')
 const wslUsing = (row: AgyAccount) => distros.value.filter(distro => statuses.value[distro]?.email === row.email)
-const switchTitle = computed(() => switchWsl.value ? '在 WSL 中使用' : '切换账号')
 const saved = computed(() => accounts.value.filter(row => !row.deleted))
 const recycled = computed(() => accounts.value.filter(row => row.deleted))
 const current = computed(() => saved.value.find(row => row.email === status.value?.email))
@@ -236,7 +233,8 @@ async function load() {
     cleanupPending.value = !!inventory.cleanupPending
     accounts.value = inventory.accounts
     inventoryRevision = revision
-    distros.value = inventory.targets.distros
+    // WSL 下全部发行版和运行中发行版分开查询，其中一项失败时保留另一项的结果。
+    distros.value = [...new Set([...inventory.targets.distros, ...inventory.targets.runningDistros])]
     discoveryError.value = inventory.targets.wslError ?? ''
     if (localTarget.value && !distros.value.includes(localTarget.value)) localTarget.value = ''
     await readStatus()
@@ -356,7 +354,6 @@ function openSwitch(row: AgyAccount, inWsl = false) {
   menu.value = undefined
   switchRow.value = row
   switchWsl.value = inWsl
-  switchTarget.value = inWsl ? wslUsing(row)[0] ?? distros.value[0] ?? '' : ''
   modal.value = 'switch'
 }
 
@@ -432,20 +429,10 @@ async function openAgyLogin() {
   }
 }
 
-async function applySwitch() {
-  if (!switchRow.value) return
-  const row = switchRow.value
-  const next = switchTarget.value
-  await run('正在退出目标环境的 AGY 并切换账号…', async () => {
-    const result = await agyAction<{ email: string }>('switch', {
-      id: row.id, target: agyTarget(next),
-    })
-    modal.value = undefined
-    previewId.value = row.id
-    statuses.value[next] = { ...statuses.value[next], email: result.email, signedIn: true, version: statuses.value[next]?.version ?? '' }
-    if (!next) targetError.value = ''
-    toast.showToast(next ? `已在 WSL · ${next} 应用账号` : '已切换 Windows AGY 账号')
-  })
+function recordSwitch(distro: string, email: string) {
+  if (switchRow.value) previewId.value = switchRow.value.id
+  statuses.value[distro] = { email, signedIn: true, version: statuses.value[distro]?.version ?? '' }
+  if (!distro) targetError.value = ''
 }
 
 async function copyEmail(row: AgyAccount) {
@@ -531,6 +518,10 @@ async function refresh(source: QuotaRefreshSource | 'automatic' | 'import', ids:
   })
 }
 
+watchEffect(() => {
+  activeAgyQuotaDistro.value = pageActive.value && view.value === 'accounts'
+    && agyQuotaSettings.interval > 0 && saved.value.length ? quotaTarget.value : null
+})
 function refreshTimer() {
   if (!(pageActive.value && view.value === 'accounts' && !checking.value && !modal.value && document.visibilityState === 'visible')) return
   void refresh('automatic', saved.value.map(row => row.id))
@@ -550,6 +541,7 @@ watch([pageActive, () => agyQuotaSettings.interval], ([visible, interval]) => {
   if (interval > 0) auto = setInterval(refreshTimer, interval * 60_000)
 }, { immediate: true })
 onUnmounted(() => {
+  activeAgyQuotaDistro.value = null
   authorization?.abort()
   stopTimers()
 })
@@ -792,19 +784,9 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
       </div>
     </template>
 
-    <CodexAccountConfirm v-if="pageActive && modal === 'switch' && switchRow" :title="switchTitle" :action="switchWsl ? '应用到 WSL' : '切换'"
-      :busy="!!checking" :disabled="switchWsl && !switchTarget" :stage="checking" :error="error" @close="closeModal" @confirm="applySwitch">
-      <p class="confirm-copy">{{ switchWsl ? '将此账号应用到 WSL' : '将 Windows 账号切换为' }} <b>{{ switchRow.email }}</b>。</p>
-      <div v-if="switchWsl" class="switch-scopes">
-        <div class="switch-scope">
-          <span>发行版</span>
-          <OptionSelect :model-value="switchTarget" :options="switchOptions" aria-label="WSL 发行版"
-            :disabled="!!checking" match-width @update:model-value="switchTarget = String($event)" />
-        </div>
-        <p v-if="statuses[switchTarget]?.email" class="switch-scope"><span>当前账号</span><span>{{ statuses[switchTarget].email }}</span></p>
-      </div>
-      <p class="switch-note warn"><AppIcon name="alert" :size="12" /><span>确认后将自动{{ switchWsl ? '退出所选发行版当前用户的' : '结束当前 Windows 登录会话中的' }} AGY 进程。正在执行的任务会中断，请先保存工作。</span></p>
-    </CodexAccountConfirm>
+    <AgySwitchDialog v-if="modal === 'switch' && switchRow" :account="switchRow" :wsl-only="switchWsl"
+      :distros="distros" :statuses="statuses" :discovery-error="discoveryError" :windows-error="targetError"
+      :loading="!!checking" :load-error="error" @refresh="load" @switched="recordSwitch" @close="closeModal" />
 
     <Teleport to="body">
       <ConfirmDialog :dialog="confirmDialog" @confirm="applyConfirmation" @cancel="confirm = undefined" />
@@ -881,7 +863,6 @@ onMounted(() => { void loadAgyQuotaSettings().catch(() => {}); void load() })
 .agy-quota-groups h3 { margin: 0 0 5px; font-size: var(--text-xs); font-weight: var(--weight-semibold); }
 .thr-tabs .thr-tab { cursor: default; }
 .auth-dialog .dialog-footer { flex-wrap: wrap; }
-.switch-scope :deep(.select) { min-width: 0; max-width: 100%; }
 #agy-local-runtime { margin-bottom: 8px; }
 @media (max-width: 760px) {
   .agy-page .batch-dock { flex-wrap: wrap; gap: 4px; }

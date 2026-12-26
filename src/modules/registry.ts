@@ -8,7 +8,7 @@ import { useToastStore } from '../stores/toast'
 import { fileshareApi } from '../services/api/fileshare'
 import { tunnelApi } from '../services/api/tunnel'
 import { clearFileshareSession, fsRefresh, fsRunning } from '../services/fileshareSettings'
-import { clearTunnelSession } from '../services/tunnelState'
+import { clearTunnelSession, tnRestoreStatus, tnStatus } from '../services/tunnelState'
 import { isWebRuntime } from '../services/runtime'
 import { loadStoragePaths, clearCodexSession } from '../services/codexState'
 import { loadAgyQuotaSettings } from '../services/api/antigravity'
@@ -172,13 +172,18 @@ export const MODULES: ModuleDef[] = [
   {
     id: 'tunnel',
     group: 'system',
-    onLock: () => { if (isWebRuntime()) clearTunnelSession() },
+    onLock: clearTunnelSession,
     settingKey: 'tunnel_enabled',
     title: '内网穿透',
     desc: '通过 Cloudflare 隧道提供公网访问',
     brief: '通过公网访问本机服务',
     icon: 'sidebarTunnel',
-    onDisable: () => tunnelApi.stop(),
+    live: () => tnStatus.value?.running === true,
+    boot: async () => { if (!isWebRuntime()) await tnRestoreStatus() },
+    onDisable: async () => {
+      await tunnelApi.stop()
+      clearTunnelSession()
+    },
     view: async () => (await import('../views/TunnelView.vue')).default,
   },
   {

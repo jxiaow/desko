@@ -71,7 +71,8 @@ impl Database {
     /// 公网策略不走这条路——改个子域不该把口令顺带清了
     pub fn update_tunnel_service(&self, s: &TunnelService) -> Result<(), AppError> {
         self.conn.execute(
-            "UPDATE tunnel_services SET hostname=?2, port=?3, label=?4, preset=?5, updated_at=?6 WHERE id=?1",
+            "UPDATE tunnel_services SET routed=CASE WHEN hostname<>?2 OR port<>?3 THEN 0 ELSE routed END,
+             hostname=?2, port=?3, label=?4, preset=?5, updated_at=?6 WHERE id=?1",
             params![s.id, s.hostname, s.port, s.label, s.preset, s.updated_at],
         )?;
         Ok(())
@@ -184,7 +185,11 @@ mod tests {
     fn update_can_move_a_service_to_another_port() {
         let (db, path) = setup_test_db();
         db.create_tunnel_service(&service("s1", "files.example.com", 8421)).unwrap();
+        db.set_tunnel_service_routed("s1", true).unwrap();
         let mut s = db.get_tunnel_service("s1").unwrap().unwrap();
+        s.label = "仅改标签".into();
+        db.update_tunnel_service(&s).unwrap();
+        assert!(db.get_tunnel_service("s1").unwrap().unwrap().routed);
         s.port = 8500;
         s.hostname = "share.example.com".to_string();
         s.label = "传输改端口".to_string();
@@ -192,6 +197,7 @@ mod tests {
 
         let got = db.get_tunnel_service("s1").unwrap().unwrap();
         assert_eq!((got.hostname.as_str(), got.port), ("share.example.com", 8500));
+        assert!(!got.routed);
         assert_eq!(got.created_at, 100, "改端口不该动建档时间");
         // 旧子域腾空，可以再登记
         assert!(db.get_tunnel_service_by_hostname("files.example.com").unwrap().is_none());

@@ -12,7 +12,7 @@ import { openExternal } from '../../utils/openExternal'
 const props = defineProps<{
   services: TunnelServiceRow[]
   /** 本机有隧道才谈得上挂服务：没有就只读着空表，不给「应用」出口 */
-  hasTunnel: boolean
+  tunnelId?: string | null
   tunnelAlive?: boolean
   busy: boolean
 }>()
@@ -60,9 +60,10 @@ async function run<T>(fn: () => Promise<T>, done: (value: T) => string) {
 }
 
 function apply() {
-  if (acting.value || props.busy || !props.hasTunnel) return
+  const id = props.tunnelId
+  if (acting.value || props.busy || !id) return
   applying.value = true
-  void run(tunnelApi.apply, (p) => p.message).finally(() => { applying.value = false })
+  void run(() => tunnelApi.apply(id, props.services), (p) => p.message).finally(() => { applying.value = false })
 }
 
 const { copied, showCopied } = useCopyFeedback()
@@ -89,13 +90,13 @@ function remove(row: TunnelServiceRow) {
       <h2>本地服务映射（{{ services.length }}）</h2>
       <span v-if="unrouted.length" class="unrouted-count">{{ unrouted.length }} 条未应用</span>
       <button v-if="services.length && !unrouted.length" class="btn-secondary row-btn reapply" type="button"
-        :disabled="busy || acting || !hasTunnel" @click="apply">{{ applying ? '同步中…' : '重新同步配置' }}</button>
+        :disabled="busy || acting || !tunnelId" @click="apply">{{ applying ? '同步中…' : '重新同步配置' }}</button>
       <button v-else-if="unrouted.length > 1" class="btn-secondary row-btn reapply" type="button"
-        :disabled="busy || acting || !hasTunnel" @click="apply">{{ applying ? '应用中…' : '立即应用全部' }}</button>
+        :disabled="busy || acting || !tunnelId" @click="apply">{{ applying ? '应用中…' : '立即应用全部' }}</button>
     </header>
 
     <p v-if="!services.length" class="services-empty">
-      {{ hasTunnel ? '添加映射，为本机端口分配公网地址。' : '可以先保存映射，完成接入配置后再应用。' }}
+      {{ tunnelId ? '添加映射，为本机端口分配公网地址。' : '可以先保存映射，完成接入配置后再应用。' }}
     </p>
 
     <div v-for="s in services" :key="s.id" class="tunnel-flow">
@@ -118,7 +119,7 @@ function remove(row: TunnelServiceRow) {
       </button>
       <div class="acts">
         <button v-if="!s.routed" class="btn-secondary row-btn apply-btn" type="button"
-          :disabled="busy || acting || !hasTunnel" :title="hasTunnel ? '同步所有待应用映射到 Cloudflare' : '请先完成隧道接入'"
+          :disabled="busy || acting || !tunnelId" :title="tunnelId ? '同步所有待应用映射到 Cloudflare' : '请先完成隧道接入'"
           @click="apply">{{ applying ? '应用中…' : unrouted.length > 1 ? '应用全部' : '立即应用' }}</button>
         <button class="ib" type="button" title="打开公网地址" :aria-label="`打开 ${s.label} 的公网地址`" @click="openHost(s)">
           <span class="open-arrow" aria-hidden="true">↗</span>
@@ -186,7 +187,7 @@ function remove(row: TunnelServiceRow) {
   position: relative;
   flex: 1;
   min-width: 40px;
-  height: 1.5px;
+  height: 2px;
   border-radius: 99px;
   background: linear-gradient(90deg, var(--border-hi), color-mix(in srgb, var(--wire-color) 65%, var(--border-hi)));
 }

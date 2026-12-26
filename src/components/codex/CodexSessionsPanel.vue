@@ -297,7 +297,7 @@ watch([sessionEnvironmentFilter, sessionDirectoryFilter], () => {
 function selectSession(session: CodexSessionRecord) {
   if (selected.value?.sessionId === session.sessionId) { void closeDetail(); return }
   sessionOpenId.value = session.sessionId
-  void loadSessionTokens([session.sessionId])
+  if (sessionsLoaded.value) void loadSessionTokens([session.sessionId])
 }
 async function closeDetail() {
   const id = selected.value?.sessionId
@@ -338,7 +338,8 @@ function whenText(sec: number | null | undefined): string {
 }
 
 const statsOf = (id: string) => sessionTokens.value[id]
-const tokensBusy = computed(() => sessionTokensPending.value.size > 0)
+const previewing = computed(() => sessionsBusy.value && !sessionsLoaded.value)
+const tokensBusy = computed(() => previewing.value || sessionTokensPending.value.size > 0)
 const tokensRead = (id: string) => !!statsOf(id) || sessionTokensLoaded.value.has(id)
 
 /** 官方把每轮重发的上下文全记进 inputTokens；减掉缓存命中得到未命中缓存的输入，并不等同于用户新写的内容 */
@@ -484,7 +485,7 @@ function onListKeydown(e: KeyboardEvent) {
   const target = list[nextIdx]
   if (!target) return
   sessionOpenId.value = target.sessionId
-  void loadSessionTokens([target.sessionId])
+  if (sessionsLoaded.value) void loadSessionTokens([target.sessionId])
   void nextTick(() => {
     const row = Array.from(document.querySelectorAll<HTMLButtonElement>('.sess-row')).find(r => r.dataset.sid === target.sessionId)
     row?.focus({ preventScroll: true })
@@ -539,7 +540,8 @@ function onListKeydown(e: KeyboardEvent) {
             <div class="sess-summary-strip">
               <div class="sess-summary-values">
                 <span class="sess-summary-group">
-                  <span>{{ visibleSessions.length }} 条会话</span>
+                  <span v-if="previewing" role="status">正在加载全部会话…</span>
+                  <span v-else>{{ visibleSessions.length }} 条会话</span>
                   <span aria-hidden="true">·</span>
                   <span v-if="sumReady" class="hero-num" :title="`${num(allSum.total)} Token`">{{ compact(allSum.total) }} Token</span>
                   <span v-else class="hero-placeholder" aria-hidden="true"></span>
@@ -549,9 +551,9 @@ function onListKeydown(e: KeyboardEvent) {
                   <span aria-hidden="true">·</span>
                   <span>{{ num(allSum.requests) }} 次请求</span>
                 </span>
-                <span v-if="tokensBusy" class="hero-pending" role="status">{{ sumReady ? '更新中…' : '读取中…' }}</span>
+                <span v-if="tokensBusy && !previewing" class="hero-pending" role="status">{{ sumReady ? '更新中…' : '读取中…' }}</span>
               </div>
-              <button v-if="canTrashCurrentDirectory" class="btn-secondary directory-menu-button danger" type="button" :disabled="!!busyId" @click="trashCurrentDirectory">清空此目录</button>
+              <button v-if="!previewing && canTrashCurrentDirectory" class="btn-secondary directory-menu-button danger" type="button" :disabled="!!busyId" @click="trashCurrentDirectory">清空此目录</button>
               <button class="sess-info-btn" type="button" aria-label="统计说明" title="统计说明" :aria-expanded="!!notesAnchor" @click="notesAnchor = notesAnchor ? null : $event.currentTarget as HTMLElement">
                 <AppIcon name="info" :size="14" />
               </button>
@@ -586,7 +588,7 @@ function onListKeydown(e: KeyboardEvent) {
                   <template v-if="copied === `list:${s.sessionId}`">✓ 已复制</template>
                   <AppIcon v-else name="copy" :size="13" />
                 </button>
-                <button v-if="!isWsl(s)" class="sess-quick-btn danger" type="button" title="移到回收站" aria-label="移到回收站" :disabled="!!busyId" @click.stop="askTrash(s)">
+                <button v-if="!previewing && !isWsl(s)" class="sess-quick-btn danger" type="button" title="移到回收站" aria-label="移到回收站" :disabled="!!busyId" @click.stop="askTrash(s)">
                   <AppIcon name="trash" :size="13" />
                 </button>
               </div>
@@ -609,7 +611,7 @@ function onListKeydown(e: KeyboardEvent) {
         <aside class="sess-detail-pane" :class="{ 'is-empty': !selected }">
           <CodexSessionDetail v-if="selected" :id="`session-detail-${selected.sessionId}`" :session="selected" :title="titleText(selected)" :updated-label="whenText(selected.updatedAt)"
             :stats="statsOf(selected.sessionId)" :facts="tokenFacts(selected.sessionId)" :ready="tokensRead(selected.sessionId)" :loading="tokensBusy"
-            :busy="!!busyId" :web-runtime="webRuntime" :can-trash="!isWsl(selected)" :copied="copied" @copy="copySessionValue"
+            :busy="!!busyId" :web-runtime="webRuntime" :can-trash="!previewing && !isWsl(selected)" :copied="copied" @copy="copySessionValue"
             @location="openVia(codexApi.openSessionLocation, selected.sessionId, '打开位置失败')"
             @file="webRuntime ? readSessionFile(selected) : openVia(codexApi.openSessionRollout, selected.sessionId, '打开会话文件失败')"
             @trash="askTrash(selected)" @close="closeDetail()" />

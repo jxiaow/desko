@@ -96,7 +96,13 @@ pub fn profiles_rename(app: AppHandle, id: String, name: String) -> Result<(), A
 #[tauri::command]
 pub fn profiles_delete(app: AppHandle, id: String) -> Result<(), AppError> {
     let root = app_root(&app)?;
-    profile_service::delete(&root, &id, crate::services::antigravity::runtime::clean_quota_homes)
+    profile_service::delete(&root, &id, |dir| {
+        #[cfg(windows)]
+        if crate::services::tunnel_service::runner::recover(dir).map_err(|e| e.user_message())?.is_some() {
+            return Err("此档案的独立隧道仍在运行，请切回该档案停止隧道后再删除".into());
+        }
+        crate::services::antigravity::runtime::clean_quota_homes(dir)
+    })
         .map_err(AppError::Profile)
 }
 
@@ -107,6 +113,8 @@ pub async fn profiles_switch(app: AppHandle, id: String) -> Result<(), AppError>
     // Let a quota query remove its plaintext temporary home before the process exits.
     let _agy_operation = super::antigravity::OPERATION.lock().await;
     let root = app_root(&app)?;
+    let state = app.state::<crate::AppState>();
+    let _tunnel = super::tunnel::stop_for_change(&app, &state)?;
     profile_service::switch(&root, &id).map_err(AppError::Profile)?;
     super::fileshare::stop_for_exit(&app);
     super::tunnel::stop_for_exit(&app);

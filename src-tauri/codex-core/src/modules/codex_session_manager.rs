@@ -39,7 +39,7 @@ const ROLLOUT_ACTIVITY_MAX_SCAN_BYTES: u64 = 4 * 1024 * 1024;
 
 const CONTENT_SEARCH_READ_CHUNK_BYTES: usize = 64 * 1024;
 
-const CONTENT_SEARCH_CACHE_MAX_ENTRIES: usize = 512;
+const SESSION_PREVIEW_SIZE: usize = 80;
 
 // 用量图要顺序读满整份 rollout（真机 73 份合计 965 MB），缓冲给到 256 KB 而不是别处的 64 KB。
 const USAGE_READ_CHUNK_BYTES: usize = 256 * 1024;
@@ -53,9 +53,6 @@ const UNKNOWN_MODEL_LABEL: &str = "未标注模型";
 static SESSION_TRASH_MUTATION_LOCK: Mutex<()> = Mutex::new(());
 
 static USAGE_SCAN_CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<UsageFileEntry>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-static CONTENT_SEARCH_CACHE: LazyLock<Mutex<HashMap<ContentSearchCacheKey, bool>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 const ROLLOUT_DETAILS_CACHE_LIMIT: usize = 16_384;
@@ -79,6 +76,7 @@ impl SessionReadScope {
     }
 }
 
+#[derive(Debug)]
 struct RolloutDetails {
     len: u64,
     modified_at: Option<SystemTime>,
@@ -86,6 +84,8 @@ struct RolloutDetails {
     cwd: Option<String>,
     activity: OnceLock<Option<i64>>,
     fallback_title: OnceLock<Option<String>>,
+    // 每个文件仅保留最近一次正文命中，随长度或修改时间变化自动失效。
+    content_match: Mutex<Option<(Arc<str>, bool)>>,
 }
 
 
@@ -207,29 +207,16 @@ struct ThreadSnapshot {
     fallback_title: Option<String>,
     updated_at: Option<i64>,
     rollout_path: PathBuf,
+    details: Option<Arc<RolloutDetails>>,
     session_index_entry: JsonValue,
     source_root: PathBuf,
 }
 
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct ContentSearchCacheKey {
-    rollout_path: PathBuf,
-    query: String,
-    file_len: u64,
-    modified_at_nanos: Option<u128>,
-}
-
-
-fn byte_before_is_newline(file: &mut File, offset: u64) -> std::io::Result<bool> {
-    if offset == 0 {
-        return Ok(true);
-    }
-
-    file.seek(SeekFrom::Start(offset - 1))?;
-    let mut byte = [0u8; 1];
-    file.read_exact(&mut byte)?;
-    Ok(byte[0] == b'\n')
+struct RolloutFile {
+    path: PathBuf,
+    len: u64,
+    modified_at: Option<SystemTime>,
 }
 
 
@@ -238,82 +225,133 @@ fn u64_at(obj: &JsonValue, key: &str) -> u64 {
 }
 
 
+pub type SessionPreview<'a> = &'a mut dyn FnMut(Vec<CodexSessionRecord>);
+
 pub fn list_sessions_across_instances(
     title_query: Option<String>,
     content_query: Option<String>,
+) -> Result<Vec<CodexSessionRecord>, String> {
+    list_sessions_with_preview(title_query, content_query, None)
+}
+
+pub fn list_sessions_with_preview(
+    title_query: Option<String>,
+    content_query: Option<String>,
+    on_preview: Option<SessionPreview<'_>>,
+) -> Result<Vec<CodexSessionRecord>, String> {
+    list_sessions_from_scope(&SessionReadScope::current(), title_query, content_query, on_preview)
+}
+
+fn list_sessions_from_scope(
+    scope: &SessionReadScope,
+    title_query: Option<String>,
+    content_query: Option<String>,
+    on_preview: Option<SessionPreview<'_>>,
 ) -> Result<Vec<CodexSessionRecord>, String> {
     let filter = CodexSessionSearchFilter {
         title_query: normalize_search_query(title_query),
         content_query: normalize_content_search_query(content_query),
     };
-    let scope = SessionReadScope::current();
-    let instances = collect_read_instances(&scope)?;
     let process_entries = modules::process::collect_codex_process_entries();
     let mut session_map = HashMap::<String, CodexSessionRecord>::new();
     let has_search_filter = filter.title_query.is_some() || filter.content_query.is_some();
     let mut matched_session_ids = HashSet::<String>::new();
+    let mut preview = on_preview.filter(|_| !has_search_filter);
+    let matcher = filter.content_query.as_deref().map(ContentMatcher::new);
 
-    for instance in &instances {
-        let running = is_instance_running(instance, &process_entries);
-        let environment = modules::codex_session_wsl::usage_environment(&instance.data_dir);
-        let wsl = modules::codex_session_wsl::is_wsl_path(&instance.data_dir);
-        let snapshots = reading_optional_instance(instance, load_session_snapshots(instance, true))?;
-        for mut snapshot in snapshots {
-            let session_kind = classify_session_kind(&snapshot.title, &snapshot.cwd);
-            if let Some(title) = snapshot.fallback_title.take() {
-                snapshot.title = title;
+    // 先读取默认目录，WSL 唤起、发现及慢速共享目录不会阻塞已有本机会话的预览。
+    for instance in read_instances(scope) {
+        let location = CodexSessionLocation {
+            instance_id: instance.id.clone(),
+            instance_name: instance.name.clone(),
+            environment: modules::codex_session_wsl::usage_environment(&instance.data_dir),
+            running: is_instance_running(&instance, &process_entries),
+            wsl: modules::codex_session_wsl::is_wsl_path(&instance.data_dir),
+        };
+        let preview_requested = preview.is_some();
+        let mut publish = |batch: &[ThreadSnapshot]| {
+            if let Some(send) = preview.take() {
+                let mut recent = HashMap::new();
+                for snapshot in batch {
+                    merge_session(&mut recent, snapshot, &location);
+                }
+                send(sorted_sessions(recent.into_values().collect()));
             }
-            if !has_search_filter
-                || matched_session_ids.contains(&snapshot.id)
-                || reading_optional_instance(instance, matches_session_search_filter(&snapshot, &filter))?
-            {
-                matched_session_ids.insert(snapshot.id.clone());
-            }
+        };
+        let snapshots = reading_optional_instance(&instance, load_session_snapshots(
+            &instance, true, preview_requested.then_some(&mut publish),
+        ))?;
 
-            let entry =
-                session_map
-                    .entry(snapshot.id.clone())
-                    .or_insert_with(|| CodexSessionRecord {
-                        session_id: snapshot.id.clone(),
-                        title: snapshot.title.clone(),
-                        cwd: snapshot.cwd.clone(),
-                        project_name: snapshot.project_name.clone(),
-                        updated_at: snapshot.updated_at,
-                        location_count: 0,
-                        locations: Vec::new(),
-                        session_kind,
-                    });
-
-            if entry.updated_at.is_none() {
-                entry.updated_at = snapshot.updated_at;
+        if has_search_filter {
+            let check = |snapshot: &ThreadSnapshot| {
+                if matched_session_ids.contains(&snapshot.id) {
+                    Ok(true)
+                } else {
+                    matches_session_search_filter(snapshot, &filter, matcher.as_ref())
+                }
+            };
+            let matches = if matcher.is_some() {
+                map_rollout_files(&snapshots, check)?
+            } else {
+                snapshots.iter().map(check).collect()
+            };
+            for (snapshot, result) in snapshots.iter().zip(matches) {
+                if !matched_session_ids.contains(&snapshot.id) && reading_optional_instance(&instance, result)? {
+                    matched_session_ids.insert(snapshot.id.clone());
+                }
             }
-            if (entry.title.trim().is_empty() || entry.title == entry.session_id)
-                && snapshot.title != snapshot.id
-            {
-                entry.title = snapshot.title.clone();
-            }
-            if entry.cwd.trim().is_empty() {
-                entry.cwd = snapshot.cwd.clone();
-            }
-            if entry.project_name.is_none() {
-                entry.project_name = snapshot.project_name.clone();
-            }
-
-            entry.locations.push(CodexSessionLocation {
-                instance_id: instance.id.clone(),
-                instance_name: instance.name.clone(),
-                environment: environment.clone(),
-                running,
-                wsl,
-            });
-            entry.location_count = entry.locations.len();
+        }
+        for snapshot in &snapshots {
+            merge_session(&mut session_map, snapshot, &location);
         }
     }
 
-    let mut sessions = session_map
-        .into_values()
+    Ok(sorted_sessions(session_map.into_values()
         .filter(|session| !has_search_filter || matched_session_ids.contains(&session.session_id))
-        .collect::<Vec<_>>();
+        .collect()))
+}
+
+fn merge_session(
+    session_map: &mut HashMap<String, CodexSessionRecord>,
+    snapshot: &ThreadSnapshot,
+    location: &CodexSessionLocation,
+) {
+    let session_kind = classify_session_kind(&snapshot.title, &snapshot.cwd);
+    let title = snapshot.fallback_title.as_ref().unwrap_or(&snapshot.title);
+    let entry =
+        session_map
+            .entry(snapshot.id.clone())
+            .or_insert_with(|| CodexSessionRecord {
+                session_id: snapshot.id.clone(),
+                title: title.clone(),
+                cwd: snapshot.cwd.clone(),
+                project_name: snapshot.project_name.clone(),
+                updated_at: snapshot.updated_at,
+                location_count: 0,
+                locations: Vec::new(),
+                session_kind,
+            });
+
+    if entry.updated_at.is_none() {
+        entry.updated_at = snapshot.updated_at;
+    }
+    if (entry.title.trim().is_empty() || entry.title == entry.session_id)
+        && title != &snapshot.id
+    {
+        entry.title = title.clone();
+    }
+    if entry.cwd.trim().is_empty() {
+        entry.cwd = snapshot.cwd.clone();
+    }
+    if entry.project_name.is_none() {
+        entry.project_name = snapshot.project_name.clone();
+    }
+
+    entry.locations.push(location.clone());
+    entry.location_count = entry.locations.len();
+}
+
+fn sorted_sessions(mut sessions: Vec<CodexSessionRecord>) -> Vec<CodexSessionRecord> {
     sessions.sort_by(|left, right| {
         right
             .updated_at
@@ -321,8 +359,9 @@ pub fn list_sessions_across_instances(
             .cmp(&left.updated_at.unwrap_or_default())
             .then_with(|| left.cwd.cmp(&right.cwd))
             .then_with(|| left.title.cmp(&right.title))
+            .then_with(|| left.session_id.cmp(&right.session_id))
     });
-    Ok(sessions)
+    sessions
 }
 
 
@@ -343,20 +382,30 @@ fn normalize_content_search_query(value: Option<String>) -> Option<String> {
 fn matches_session_search_filter(
     snapshot: &ThreadSnapshot,
     filter: &CodexSessionSearchFilter,
+    matcher: Option<&ContentMatcher>,
 ) -> Result<bool, String> {
     if let Some(query) = filter.title_query.as_deref() {
-        if !text_contains_query(&snapshot.title, query) && !text_contains_query(&snapshot.id, query) {
+        let title = snapshot.fallback_title.as_ref().unwrap_or(&snapshot.title);
+        if !text_contains_query(title, query) && !text_contains_query(&snapshot.id, query) {
             return Ok(false);
         }
     }
 
-    if let Some(query) = filter.content_query.as_deref() {
-        if !rollout_conversation_contains_query(&snapshot.rollout_path, query)? {
-            return Ok(false);
+    let Some(matcher) = matcher else { return Ok(true) };
+    if let Some(details) = snapshot.details.as_ref() {
+        let cached = details.content_match.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((query, matched)) = cached.as_ref() {
+            if query == &matcher.query {
+                return Ok(*matched);
+            }
         }
     }
-
-    Ok(true)
+    let matched = matcher.search(&snapshot.rollout_path)?;
+    if let Some(details) = snapshot.details.as_ref() {
+        let mut cached = details.content_match.lock().unwrap_or_else(|e| e.into_inner());
+        *cached = Some((matcher.query.clone(), matched));
+    }
+    Ok(matched)
 }
 
 
@@ -364,87 +413,44 @@ fn text_contains_query(value: &str, query: &str) -> bool {
     value.to_lowercase().contains(query)
 }
 
-
-fn rollout_conversation_contains_query(path: &Path, query: &str) -> Result<bool, String> {
-    let cache_key = content_search_cache_key(path, query);
-    if let Some(key) = cache_key.as_ref() {
-        let cache = CONTENT_SEARCH_CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.get(key) {
-            return Ok(*cached);
-        }
-    }
-
-    let matched = rollout_conversation_contains_query_uncached(path, query)?;
-    if let Some(key) = cache_key {
-        let mut cache = CONTENT_SEARCH_CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cache.len() >= CONTENT_SEARCH_CACHE_MAX_ENTRIES {
-            cache.clear();
-        }
-        cache.insert(key, matched);
-    }
-
-    Ok(matched)
+struct ContentMatcher {
+    query: Arc<str>,
+    pattern: Option<regex::bytes::Regex>,
 }
 
-
-fn content_search_cache_key(path: &Path, query: &str) -> Option<ContentSearchCacheKey> {
-    let metadata = fs::metadata(path).ok()?;
-    let modified_at_nanos = metadata
-        .modified()
-        .ok()
-        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|value| value.as_nanos());
-
-    Some(ContentSearchCacheKey {
-        rollout_path: path.to_path_buf(),
-        query: query.to_string(),
-        file_len: metadata.len(),
-        modified_at_nanos,
-    })
-}
-
-
-fn rollout_conversation_contains_query_uncached(path: &Path, query: &str) -> Result<bool, String> {
-    let mut file = fs::File::open(path)
-        .map_err(|error| format!("打开 rollout 文件失败 ({}): {}", path.display(), error))?;
-    let query_bytes = query.as_bytes();
-    if query_bytes.is_empty() {
-        return Ok(true);
+impl ContentMatcher {
+    fn new(query: &str) -> Self {
+        // 正文按原始字节匹配。仅纯 ASCII 关键词忽略大小写，不把用户输入解释成正则。
+        let pattern = regex::bytes::RegexBuilder::new(&regex::escape(query))
+            .unicode(!query.is_ascii())
+            .case_insensitive(query.is_ascii())
+            .build().ok();
+        Self { query: Arc::from(query), pattern }
     }
 
-    let mut chunk = vec![0u8; CONTENT_SEARCH_READ_CHUNK_BYTES];
-    let mut carry = Vec::<u8>::new();
-    let keep_len = query_bytes.len().saturating_sub(1);
-
-    loop {
-        let bytes_read = file
-            .read(&mut chunk)
-            .map_err(|error| format!("读取 rollout 文件失败 ({}): {}", path.display(), error))?;
-        if bytes_read == 0 {
-            break;
-        }
-
-        let mut haystack = Vec::with_capacity(carry.len() + bytes_read);
-        haystack.extend_from_slice(&carry);
-        haystack.extend_from_slice(&chunk[..bytes_read]);
-        if raw_bytes_contains_normalized_query(&haystack, query_bytes, query.is_ascii()) {
-            return Ok(true);
-        }
-
-        if keep_len == 0 {
-            carry.clear();
-        } else {
-            let next_carry_len = keep_len.min(haystack.len());
-            carry.clear();
-            carry.extend_from_slice(&haystack[haystack.len() - next_carry_len..]);
+    fn search(&self, path: &Path) -> Result<bool, String> {
+        let mut file = File::open(path)
+            .map_err(|error| format!("打开 rollout 文件失败 ({}): {}", path.display(), error))?;
+        let query = self.query.as_bytes();
+        if query.is_empty() { return Ok(true) }
+        // 每轮只搬运可能跨块的尾部。过长关键词超出正则编译限制时仍保留字节搜索。
+        let mut chunk = vec![0u8; CONTENT_SEARCH_READ_CHUNK_BYTES + query.len() - 1];
+        let mut carried = 0;
+        loop {
+            let n = file.read(&mut chunk[carried..carried + CONTENT_SEARCH_READ_CHUNK_BYTES])
+                .map_err(|error| format!("读取 rollout 文件失败 ({}): {}", path.display(), error))?;
+            if n == 0 { return Ok(false) }
+            let data = &chunk[..carried + n];
+            let matched = match &self.pattern {
+                Some(pattern) => pattern.is_match(data),
+                None => raw_bytes_contains_normalized_query(data, query, query.is_ascii()),
+            };
+            if matched { return Ok(true) }
+            let end = data.len();
+            carried = end.min(query.len() - 1);
+            chunk.copy_within(end - carried..end, 0);
         }
     }
-
-    Ok(false)
 }
 
 
@@ -483,6 +489,13 @@ fn ascii_case_insensitive_contains(value: &[u8], query: &[u8]) -> bool {
 pub fn get_session_token_stats_across_instances(
     session_ids: Vec<String>,
 ) -> Result<Vec<CodexSessionTokenStats>, String> {
+    session_token_stats_in_scope(&SessionReadScope::current(), session_ids)
+}
+
+fn session_token_stats_in_scope(
+    scope: &SessionReadScope,
+    session_ids: Vec<String>,
+) -> Result<Vec<CodexSessionTokenStats>, String> {
     let requested_ids = session_ids
         .into_iter()
         .map(|item| item.trim().to_string())
@@ -492,7 +505,7 @@ pub fn get_session_token_stats_across_instances(
         return Ok(Vec::new());
     }
 
-    let instances = collect_read_instances(&SessionReadScope::current())?;
+    let instances = collect_read_instances(scope)?;
     let pricing = usage_pricing::snapshot();
     let mut stats_by_session_id = HashMap::<String, CodexSessionTokenStats>::new();
     let mut seen_events = HashMap::new();
@@ -501,14 +514,14 @@ pub fn get_session_token_stats_across_instances(
     for instance in &instances {
         let paths = reading_optional_instance(
             instance,
-            usage_rollout_files_in_dirs(std::slice::from_ref(&instance.data_dir)),
+            usage_rollout_entries(std::slice::from_ref(&instance.data_dir)),
         )?;
-        let entries = map_rollout_files(&paths, |path| -> Result<_, String> {
-            let details = load_rollout_details(path)?;
+        let entries = map_rollout_files(&paths, |file| -> Result<_, String> {
+            let details = cached_rollout_details(file, None)?;
             let Some(id) = details.id.as_ref().filter(|id| requested_ids.contains(*id)) else {
                 return Ok(None);
             };
-            let entry = load_usage_events(path)?;
+            let entry = load_usage_events_with_metadata(&file.path, file.len, file.modified_at)?;
             Ok((entry.session_id.as_ref() == Some(id)).then(|| (id.clone(), entry)))
         })?;
         for entry in entries {
@@ -718,6 +731,10 @@ fn usage_rollout_files(config: &modules::config::UserConfig) -> Result<Vec<PathB
 }
 
 fn usage_rollout_files_in_dirs(data_dirs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    Ok(usage_rollout_entries(data_dirs)?.into_iter().map(|file| file.path).collect())
+}
+
+fn usage_rollout_entries(data_dirs: &[PathBuf]) -> Result<Vec<RolloutFile>, String> {
     let mut files = Vec::new();
     let mut seen_roots = HashSet::new();
     let mut seen_files = HashSet::new();
@@ -734,14 +751,14 @@ fn usage_rollout_files_in_dirs(data_dirs: &[PathBuf]) -> Result<Vec<PathBuf>, St
             }
             // 根目录只规范化一次。遍历不跟随符号链接，子路径已经位于真实根下，
             // 无需为每份日志再次跨 WSL 查询 canonicalize。
-            for path in list_rollout_files(&canonical_root)? {
-                if seen_files.insert(modules::codex_session_wsl::path_key(&path)) {
-                    files.push(path);
+            for file in list_rollout_files(&canonical_root)? {
+                if seen_files.insert(modules::codex_session_wsl::path_key(&file.path)) {
+                    files.push(file);
                 }
             }
         }
     }
-    files.sort();
+    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
 
@@ -749,8 +766,12 @@ fn usage_rollout_files_in_dirs(data_dirs: &[PathBuf]) -> Result<Vec<PathBuf>, St
 fn load_usage_events(rollout_path: &Path) -> Result<Arc<UsageFileEntry>, String> {
     let metadata = fs::metadata(rollout_path)
         .map_err(|error| format!("读取会话文件信息失败 ({}): {}", rollout_path.display(), error))?;
-    let file_len = metadata.len();
-    let modified_at = metadata.modified().ok();
+    load_usage_events_with_metadata(rollout_path, metadata.len(), metadata.modified().ok())
+}
+
+fn load_usage_events_with_metadata(
+    rollout_path: &Path, file_len: u64, modified_at: Option<SystemTime>,
+) -> Result<Arc<UsageFileEntry>, String> {
     {
         let cache = USAGE_SCAN_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(entry) = cache.get(rollout_path) {
@@ -774,15 +795,23 @@ fn load_usage_events(rollout_path: &Path) -> Result<Arc<UsageFileEntry>, String>
 
 /// 最多四个读取线程；输出仍按路径原序排列，聚合与副本去重不受完成顺序影响。
 fn load_usage_entries(paths: &[PathBuf]) -> Result<Vec<Arc<UsageFileEntry>>, String> {
-    map_rollout_files(paths, load_usage_events)?.into_iter().collect()
+    map_rollout_files(paths, |path| load_usage_events(path))?.into_iter().collect()
 }
 
 /// Bound concurrent I/O and preserve the original path order for deduplication and ties.
-fn map_rollout_files<T: Send>(
-    paths: &[PathBuf],
-    read: impl Fn(&Path) -> T + Sync,
+fn map_rollout_files<P: Sync, T: Send>(
+    paths: &[P],
+    read: impl Fn(&P) -> T + Sync,
 ) -> Result<Vec<T>, String> {
-    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(4).min(paths.len());
+    map_rollout_files_with_limit(paths, 4, read)
+}
+
+fn map_rollout_files_with_limit<P: Sync, T: Send>(
+    paths: &[P],
+    limit: usize,
+    read: impl Fn(&P) -> T + Sync,
+) -> Result<Vec<T>, String> {
+    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(limit).min(paths.len());
     if workers <= 1 {
         return Ok(paths.iter().map(|path| read(path)).collect());
     }
@@ -1439,12 +1468,24 @@ fn collect_instances() -> Result<Vec<CodexSyncInstance>, String> {
 
 
 fn collect_read_instances(scope: &SessionReadScope) -> Result<Vec<CodexSyncInstance>, String> {
+    Ok(read_instances(scope).collect())
+}
+
+fn read_instances(scope: &SessionReadScope) -> impl Iterator<Item = CodexSyncInstance> + '_ {
+    std::iter::once(CodexSyncInstance {
+        id: DEFAULT_INSTANCE_ID.to_string(),
+        name: DEFAULT_INSTANCE_NAME.to_string(),
+        data_dir: scope.home.clone(),
+        last_pid: None,
+    }).chain(std::iter::once_with(|| optional_instances(scope)).flatten())
+}
+
+fn optional_instances(scope: &SessionReadScope) -> Vec<CodexSyncInstance> {
     use modules::codex_session_wsl::{discover_usage_dirs, is_wsl_path, path_key};
 
-    let mut instances = collect_instances()?;
-    instances[0].data_dir = scope.home.clone();
+    let mut instances = Vec::new();
     if !cfg!(windows) {
-        return Ok(instances);
+        return instances;
     }
     let mut dirs: Vec<_> = scope.wsl_dirs.iter()
         .map(PathBuf::from)
@@ -1453,7 +1494,7 @@ fn collect_read_instances(scope: &SessionReadScope) -> Result<Vec<CodexSyncInsta
     if scope.auto_wsl {
         dirs.extend(discover_usage_dirs());
     }
-    let mut seen = HashSet::from([path_key(&instances[0].data_dir)]);
+    let mut seen = HashSet::from([path_key(&scope.home)]);
     for data_dir in dirs {
         let key = path_key(&data_dir);
         if seen.insert(key.clone()) {
@@ -1465,7 +1506,7 @@ fn collect_read_instances(scope: &SessionReadScope) -> Result<Vec<CodexSyncInsta
             });
         }
     }
-    Ok(instances)
+    instances
 }
 
 fn reading_optional_instance<T: Default>(
@@ -1501,12 +1542,13 @@ fn is_instance_running(
 
 
 fn load_thread_snapshots(instance: &CodexSyncInstance) -> Result<Vec<ThreadSnapshot>, String> {
-    load_session_snapshots(instance, false)
+    load_session_snapshots(instance, false, None)
 }
 
 fn load_session_snapshots(
     instance: &CodexSyncInstance,
     include_fallback_titles: bool,
+    mut preview: Option<&mut dyn FnMut(&[ThreadSnapshot])>,
 ) -> Result<Vec<ThreadSnapshot>, String> {
     let session_index_map = read_session_index_map(&instance.data_dir)?;
     let display_context = modules::codex_session_display::SessionDisplayContext::load(&instance.data_dir);
@@ -1516,22 +1558,25 @@ fn load_session_snapshots(
         if !root_dir.exists() {
             continue;
         }
-        let paths = list_rollout_files(&root_dir)?;
-        let rows = map_rollout_files(&paths, |path| -> Result<Option<ThreadSnapshot>, String> {
+        let mut files = list_rollout_files(&root_dir)?;
+        let read = |file: &RolloutFile| -> Result<Option<ThreadSnapshot>, String> {
+            let path = &file.path;
+            let title_for_id = |id: &str| {
+                let index_title = session_index_map.get(id).and_then(session_index_title);
+                display_context.resolve_title(id, index_title.as_deref())
+            };
             let details = if include_fallback_titles {
-                load_rollout_details(path)?
+                cached_rollout_details(file, Some(&title_for_id))?
             } else {
-                Arc::new(read_rollout_details(path, fs::metadata(path)
-                    .map_err(|error| format!("读取会话文件信息失败 ({}): {}", path.display(), error))?)?)
+                // 回收站写操作仍按当前文件实际内容确认来源，不使用读侧缓存。
+                Arc::new(read_rollout_details(file, None)?)
             };
             let Some(id) = details.id.as_ref() else {
                 return Ok(None);
             };
             let cwd = details.cwd.as_deref().unwrap_or("未知工作目录");
             let index_entry = session_index_map.get(id);
-            let index_title = index_entry.and_then(session_index_title);
-            let title = display_context.resolve_title(id, index_title.as_deref())
-                .unwrap_or_else(|| id.clone());
+            let title = title_for_id(id).unwrap_or_else(|| id.clone());
             let fallback_title = if include_fallback_titles && title == *id {
                 details.fallback_title.get_or_init(|| first_rollout_user_title(path)).clone()
             } else {
@@ -1545,37 +1590,70 @@ fn load_session_snapshots(
                 fallback_title,
                 updated_at: resolve_thread_snapshot_updated_at_seconds(index_entry, path, &details),
                 rollout_path: path.to_path_buf(),
+                details: Some(Arc::clone(&details)),
                 session_index_entry: index_entry.cloned()
                     .unwrap_or_else(|| json!({ "id": id, "thread_name": title })),
                 title,
                 source_root: instance.data_dir.clone(),
             }))
-        })?;
-        for row in rows {
-            if let Some(snapshot) = row? {
-                snapshots.push(snapshot);
+        };
+        // 初次加载先展示最近写入的一批。完整结果恢复原来的路径顺序，
+        // 保持同一会话多份日志时的标题、时间与来源优先级。
+        let begin = snapshots.len();
+        let split = if preview.is_some() {
+            files.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified_at));
+            SESSION_PREVIEW_SIZE.min(files.len())
+        } else { 0 };
+        // WSL 文件由网络重定向器转发，短读时并行覆盖往返延迟。整文件统计仍限制四路。
+        let limit = if modules::codex_session_wsl::is_wsl_path(&root_dir) { 8 } else { 4 };
+        for batch in [&files[..split], &files[split..]] {
+            if batch.is_empty() { continue; }
+            for row in map_rollout_files_with_limit(batch, limit, read)? {
+                if let Some(snapshot) = row? {
+                    snapshots.push(snapshot);
+                }
             }
+            if snapshots.len() > begin {
+                if let Some(send) = preview.take() {
+                    send(&snapshots[begin..snapshots.len().min(begin + SESSION_PREVIEW_SIZE)]);
+                }
+            }
+        }
+        if split != 0 {
+            snapshots[begin..].sort_unstable_by(|a, b| a.rollout_path.cmp(&b.rollout_path));
         }
     }
     Ok(snapshots)
 }
 
+#[cfg(test)]
 fn load_rollout_details(path: &Path) -> Result<Arc<RolloutDetails>, String> {
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("读取会话文件信息失败 ({}): {}", path.display(), error))?;
-    let len = metadata.len();
-    let modified_at = metadata.modified().ok();
+    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
+    cached_rollout_details(&RolloutFile {
+        path: path.to_path_buf(), len: metadata.len(), modified_at: metadata.modified().ok(),
+    }, None)
+}
+
+type TitleLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn cached_rollout_details(file: &RolloutFile, title: Option<TitleLookup<'_>>) -> Result<Arc<RolloutDetails>, String> {
+    let RolloutFile { path, len, modified_at } = file;
     let key = modules::codex_session_wsl::path_key(path);
+    // Windows 统计路径经 canonicalize 带扩展前缀。统一本地盘缓存键，不改变实际打开的路径。
+    #[cfg(windows)]
+    let key = key.to_str().and_then(|path| path.strip_prefix(r"\\?\"))
+        .filter(|path| path.as_bytes().get(1) == Some(&b':'))
+        .map(PathBuf::from).unwrap_or(key);
     if modified_at.is_some() {
         let cache = ROLLOUT_DETAILS_CACHE.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(details) = cache.get(&key) {
-            if details.len == len && details.modified_at == modified_at {
+            if details.len == *len && details.modified_at == *modified_at {
                 return Ok(Arc::clone(details));
             }
         }
     }
 
-    let details = Arc::new(read_rollout_details(path, metadata)?);
+    let details = Arc::new(read_rollout_details(file, title)?);
     if modified_at.is_some() {
         let mut cache = ROLLOUT_DETAILS_CACHE.lock().unwrap_or_else(|error| error.into_inner());
         if cache.len() < ROLLOUT_DETAILS_CACHE_LIMIT || cache.contains_key(&key) {
@@ -1586,20 +1664,37 @@ fn load_rollout_details(path: &Path) -> Result<Arc<RolloutDetails>, String> {
 }
 
 
-fn read_rollout_details(path: &Path, metadata: fs::Metadata) -> Result<RolloutDetails, String> {
-    let meta = read_rollout_session_meta(path)?;
-    Ok(RolloutDetails {
-        len: metadata.len(),
-        modified_at: metadata.modified().ok(),
+fn read_rollout_details(file: &RolloutFile, title: Option<TitleLookup<'_>>) -> Result<RolloutDetails, String> {
+    let path = &file.path;
+    let handle = File::open(path)
+        .map_err(|error| format!("打开 rollout 文件失败 ({}): {}", path.display(), error))?;
+    let mut reader = BufReader::new(handle);
+    let (meta, offset) = read_session_header(path, &mut reader)?;
+    let details = RolloutDetails {
+        len: file.len,
+        modified_at: file.modified_at,
         id: meta.as_ref().and_then(session_meta_id),
         cwd: meta.as_ref().and_then(session_meta_cwd),
         activity: OnceLock::new(),
         fallback_title: OnceLock::new(),
-    })
+        content_match: Mutex::new(None),
+    };
+    // 同一个句柄接着读首条用户消息和尾部时间，避免跨 WSL 多次重新打开文件。
+    if let (Some(title), Some(id)) = (title, details.id.as_deref()) {
+        if title(id).is_none_or(|name| name == id) {
+            let limit = TITLE_SCAN_BYTES.saturating_sub(offset);
+            details.fallback_title.get_or_init(|| user_title_from_reader((&mut reader).take(limit)));
+        }
+        details.activity.get_or_init(|| read_activity_from_file(reader.get_mut(), file.len));
+    }
+    Ok(details)
 }
 
-fn list_rollout_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
+fn list_rollout_files(root_dir: &Path) -> Result<Vec<RolloutFile>, String> {
     let mut result = Vec::new();
+    // NTFS 目录项在写句柄关闭前可能一直保留旧长度和时间，导致追加的消息和用量命中旧缓存。
+    // WSL 共享目录仍复用枚举结果，避免逐个文件跨系统查询属性。
+    let use_entry_metadata = !cfg!(windows) || modules::codex_session_wsl::is_wsl_path(root_dir);
     let entries = fs::read_dir(root_dir)
         .map_err(|error| format!("读取目录失败 ({}): {}", root_dir.display(), error))?;
 
@@ -1622,11 +1717,15 @@ fn list_rollout_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
             .and_then(|item| item.to_str())
             .unwrap_or_default();
         if file_name.starts_with("rollout-") && file_name.ends_with(".jsonl") {
-            result.push(path);
+            let metadata = if use_entry_metadata { entry.metadata() } else { fs::metadata(&path) }
+                .map_err(|error| format!("读取会话文件信息失败 ({}): {}", path.display(), error))?;
+            result.push(RolloutFile {
+                path, len: metadata.len(), modified_at: metadata.modified().ok(),
+            });
         }
     }
 
-    result.sort();
+    result.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Ok(result)
 }
 
@@ -1634,30 +1733,37 @@ fn list_rollout_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
 fn read_rollout_session_meta(path: &Path) -> Result<Option<JsonValue>, String> {
     let file = fs::File::open(path)
         .map_err(|error| format!("打开 rollout 文件失败 ({}): {}", path.display(), error))?;
-    let reader = BufReader::new(file);
-    for line in reader.lines() {
-        let line =
-            line.map_err(|error| format!("读取 rollout 文件失败 ({}): {}", path.display(), error))?;
+    read_session_header(path, BufReader::new(file)).map(|(meta, _)| meta)
+}
+
+fn read_session_header(path: &Path, mut reader: impl BufRead) -> Result<(Option<JsonValue>, u64), String> {
+    let mut line = String::new();
+    let mut offset = 0;
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)
+            .map_err(|error| format!("读取 rollout 文件失败 ({}): {}", path.display(), error))?;
+        if n == 0 {
+            return Ok((None, offset));
+        }
+        offset += n as u64;
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+        if !trimmed.is_empty() {
+            let meta = serde_json::from_str::<JsonValue>(trimmed).ok()
+                .filter(|row| row.get("type").and_then(JsonValue::as_str) == Some("session_meta"));
+            return Ok((meta, offset));
         }
-        let Ok(parsed) = serde_json::from_str::<JsonValue>(trimmed) else {
-            return Ok(None);
-        };
-        if parsed.get("type").and_then(JsonValue::as_str) == Some("session_meta") {
-            return Ok(Some(parsed));
-        }
-        return Ok(None);
     }
-    Ok(None)
 }
 
 
 // Read a bounded prefix only when the client's databases and index have no title.
+const TITLE_SCAN_BYTES: u64 = 256 * 1024;
 fn first_rollout_user_title(path: &Path) -> Option<String> {
-    const TITLE_SCAN_BYTES: u64 = 256 * 1024;
-    let reader = BufReader::new(File::open(path).ok()?.take(TITLE_SCAN_BYTES));
+    user_title_from_reader(BufReader::new(File::open(path).ok()?.take(TITLE_SCAN_BYTES)))
+}
+
+fn user_title_from_reader(reader: impl BufRead) -> Option<String> {
     for line in reader.lines().map_while(Result::ok) {
         if !line.contains(r#""user_message""#) && !line.contains(r#""user""#) {
             continue;
@@ -1801,7 +1907,10 @@ fn rollout_file_activity_seconds(path: &Path) -> Option<i64> {
 }
 
 fn read_rollout_activity_seconds(path: &Path, file_len: u64) -> Option<i64> {
-    let mut file = File::open(path).ok()?;
+    read_activity_from_file(&mut File::open(path).ok()?, file_len)
+}
+
+fn read_activity_from_file(file: &mut File, file_len: u64) -> Option<i64> {
     let mut offset = file_len;
     let mut scanned_bytes = 0u64;
     let mut pending_prefix = Vec::new();
@@ -1818,12 +1927,13 @@ fn read_rollout_activity_seconds(path: &Path, file_len: u64) -> Option<i64> {
         offset -= chunk_len as u64;
         scanned_bytes += chunk_len as u64;
 
-        file.seek(SeekFrom::Start(offset)).ok()?;
-        let mut chunk = vec![0u8; chunk_len];
+        // 顺便读取前一个字节判断是否换行，省掉一次跨文件系统的 seek/read。
+        let extra = usize::from(offset != 0);
+        file.seek(SeekFrom::Start(offset - extra as u64)).ok()?;
+        let mut chunk = vec![0u8; chunk_len + extra];
         file.read_exact(&mut chunk).ok()?;
-
-        let starts_on_line_boundary =
-            offset == 0 || byte_before_is_newline(&mut file, offset).ok()?;
+        let starts_on_line_boundary = extra == 0 || chunk[0] == b'\n';
+        if extra != 0 { chunk.remove(0); }
         chunk.extend_from_slice(&pending_prefix);
 
         let parse_from_index = if starts_on_line_boundary {
@@ -2286,11 +2396,11 @@ fn find_session_rollouts(instance: &CodexSyncInstance, session_id: &str) -> Resu
             continue;
         }
         let paths = list_rollout_files(&root)?;
-        let details = map_rollout_files(&paths, load_rollout_details)?;
-        for (path, details) in paths.into_iter().zip(details) {
+        let details = map_rollout_files(&paths, |file| cached_rollout_details(file, None))?;
+        for (file, details) in paths.into_iter().zip(details) {
             let details = details?;
             if details.id.as_deref() == Some(session_id) {
-                matches.push((path, details));
+                matches.push((file.path, details));
             }
         }
     }
@@ -2962,6 +3072,140 @@ mod tests {
     }
 
     #[test]
+    fn preview_keeps_complete_list_order_and_search_checks_every_copy_after_append() {
+        let root = make_temp_dir("codex-list-preview");
+        let scope = SessionReadScope { home: root.clone(), auto_wsl: false, wsl_dirs: Vec::new() };
+        let list = |title: Option<&str>, body: Option<&str>, preview: Option<SessionPreview<'_>>| {
+            list_sessions_from_scope(&scope, title.map(str::to_owned), body.map(str::to_owned), preview).unwrap()
+        };
+        for i in 0..SESSION_PREVIEW_SIZE + 4 {
+            write_rollout(&root.join(format!("sessions/rollout-{i:04}.jsonl")), &format!("id-{i}"), "unchanged");
+        }
+        let archive = root.join("archived_sessions/rollout-copy.jsonl");
+        write_rollout(&archive, "id-1", "copy");
+        fs::write(root.join(SESSION_INDEX_FILE), r#"{"id":"id-1","thread_name":"Archive Example"}"#).unwrap();
+        let mut previews = Vec::new();
+        let complete = list(None, None, Some(&mut |rows| previews.push(rows)));
+        assert_eq!(previews.len(), 1);
+        assert_eq!(previews[0].len(), SESSION_PREVIEW_SIZE);
+        assert_eq!(complete.len(), SESSION_PREVIEW_SIZE + 4);
+        let ordinary = list(None, None, None);
+        assert_eq!(serde_json::to_value(complete).unwrap(), serde_json::to_value(ordinary).unwrap());
+
+        let by_title = list(Some("EXAMPLE"), None, Some(&mut |_| panic!("no search previews")));
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].location_count, 2);
+        assert!(list(None, Some("hello.+world"), None).is_empty());
+        assert!(list(None, Some("hello.+world"), None).is_empty());
+        let mut writer = fs::OpenOptions::new().append(true).open(&archive).unwrap();
+        writeln!(writer, "{}", json!({"message": "HELLO.+world"})).unwrap();
+        drop(writer);
+        let matches = list(None, Some("hello.+world"), Some(&mut |_| panic!("no search previews")));
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].session_id, "id-1");
+        assert_eq!(matches[0].location_count, 2);
+        assert!(list(None, Some("hello.+worldZ"), None).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn live_rollout_refreshes_search_activity_and_tokens_before_writer_closes() {
+        let root = make_temp_dir("codex-live-rollout");
+        let scope = SessionReadScope { home: root.clone(), auto_wsl: false, wsl_dirs: Vec::new() };
+        let path = root.join("sessions/rollout-live.jsonl");
+        write_rollout(&path, "live", "initial");
+        let search = || list_sessions_from_scope(&scope, None, Some("new prompt".into()), None).unwrap();
+        let stats = || session_token_stats_in_scope(&scope, vec!["live".into()]).unwrap();
+        assert!(search().is_empty());
+        assert!(stats().is_empty());
+
+        // 模拟 Codex 保持写句柄打开。每次追加后先检查对应的缓存，避免其他读取刷新目录项。
+        let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let timestamp = "2026-06-02T02:02:03Z";
+        writeln!(writer, "{}", json!({
+            "type":"event_msg", "timestamp":timestamp,
+            "payload":{"type":"user_message","message":"new prompt"}
+        })).unwrap();
+        writer.flush().unwrap();
+        let matches = search();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "new prompt");
+        assert_eq!(matches[0].updated_at, Some(DateTime::parse_from_rfc3339(timestamp).unwrap().timestamp()));
+
+        writeln!(writer, "{}", usage_snapshot_line("2026-06-02T03:02:03Z", 100, 80, 10)).unwrap();
+        writer.flush().unwrap();
+        let totals = stats();
+        assert_eq!(totals.len(), 1);
+        assert_eq!(totals[0].total_tokens, 110);
+        drop(writer);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preview_title_uses_bounded_prefix_and_respects_index_updates() {
+        let root = make_temp_dir("codex-list-title");
+        let scope = SessionReadScope { home: root.clone(), auto_wsl: false, wsl_dirs: Vec::new() };
+        let path = root.join("sessions/rollout-original.jsonl");
+        write_rollout(&path, "fixture", "ignored");
+        let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(writer, "{}", json!({"type":"event_msg","payload":{"type":"user_message","message":"first   prompt"}})).unwrap();
+        drop(writer);
+        let list = |query: &str| list_sessions_from_scope(&scope, Some(query.into()), None, None).unwrap();
+        assert_eq!(list("first prompt")[0].title, "first prompt");
+        fs::write(root.join(SESSION_INDEX_FILE), r#"{"id":"fixture","thread_name":"新标题"}"#).unwrap();
+        assert!(list("first prompt").is_empty());
+        assert_eq!(list("新标题")[0].title, "新标题");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Synthetic local/WSL timing test. Set DESKO_SESSION_BENCH_TEMP to test a different filesystem."]
+    fn session_list_and_search_timing() {
+        let root = std::env::var_os("DESKO_SESSION_BENCH_TEMP")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("desko-session-bench-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let padding = "x".repeat(64 * 1024);
+        for i in 0..1600 {
+            let id = format!("session-{i}");
+            let body = format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/projects/demo\"}}}}\n\
+                 {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"demo {i}\"}}}}\n\
+                 {{\"type\":\"event_msg\",\"payload\":{{\"message\":\"{padding}\"}}}}\n\
+                 {{\"type\":\"event_msg\",\"timestamp\":\"2026-06-02T01:02:03Z\"}}\n");
+            fs::write(dir.join(format!("rollout-{id}.jsonl")), body).unwrap();
+        }
+        let instance = CodexSyncInstance {
+            id: DEFAULT_INSTANCE_ID.into(), name: "test".into(),
+            data_dir: root.clone(), last_pid: None,
+        };
+        let start = Instant::now();
+        let mut preview = Duration::ZERO;
+        let cold = load_session_snapshots(&instance, true, Some(&mut |rows| {
+            assert_eq!(rows.len(), SESSION_PREVIEW_SIZE);
+            preview = start.elapsed();
+        })).unwrap();
+        assert_eq!(cold.len(), 1600);
+        assert!(cold.iter().all(|s| s.fallback_title.as_deref().is_some_and(|v| v.starts_with("demo "))));
+        let first = start.elapsed();
+        let start = Instant::now();
+        let warm = load_session_snapshots(&instance, true, None).unwrap();
+        assert_eq!(warm.len(), 1600);
+        let second = start.elapsed();
+        let filter = CodexSessionSearchFilter { title_query: None, content_query: Some("Missing-Query".into()) };
+        let search = || {
+            let start = Instant::now();
+            let matcher = ContentMatcher::new(filter.content_query.as_deref().unwrap());
+            let results = map_rollout_files(&warm, |snapshot| matches_session_search_filter(snapshot, &filter, Some(&matcher))).unwrap();
+            assert!(results.into_iter().all(|result| !result.unwrap()));
+            start.elapsed()
+        };
+        println!("1600 rollouts, 100 MiB: preview={preview:?} first={first:?} warm={second:?} search={:?} repeat={:?}", search(), search());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn rollout_details_reuse_title_and_activity_until_file_changes() {
         let root = make_temp_dir("codex-rollout-read-cache");
         let path = root.join("rollout-test.jsonl");
@@ -2972,6 +3216,11 @@ mod tests {
         let updated = resolve_thread_snapshot_updated_at_seconds(None, &path, &first).unwrap();
         assert!(first.activity.get().is_some());
         assert!(Arc::ptr_eq(&first, &load_rollout_details(&path).unwrap()));
+        #[cfg(windows)]
+        {
+            let canonical = fs::canonicalize(&path).unwrap();
+            assert!(Arc::ptr_eq(&first, &load_rollout_details(&canonical).unwrap()));
+        }
 
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(file, "{}", json!({
@@ -3135,15 +3384,15 @@ mod tests {
         .expect("write rollout");
 
         assert!(
-            rollout_conversation_contains_query_uncached(&rollout_path, "NEEDLE ONLY")
+            ContentMatcher::new("NEEDLE ONLY").search(&rollout_path)
                 .expect("search ascii keyword")
         );
         assert!(
-            rollout_conversation_contains_query_uncached(&rollout_path, "中文关键字")
+            ContentMatcher::new("中文关键字").search(&rollout_path)
                 .expect("search unicode keyword")
         );
         assert!(
-            !rollout_conversation_contains_query_uncached(&rollout_path, "missing")
+            !ContentMatcher::new("missing").search(&rollout_path)
                 .expect("search missing keyword")
         );
 
@@ -3160,7 +3409,7 @@ mod tests {
         fs::write(&rollout_path, content).expect("write rollout");
 
         assert!(
-            rollout_conversation_contains_query_uncached(&rollout_path, "searchable")
+            ContentMatcher::new("searchable").search(&rollout_path)
                 .expect("search chunked keyword")
         );
 
@@ -3199,6 +3448,7 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             project_name: None,
             fallback_title: None,
+            details: None,
             updated_at: None,
             rollout_path: rollout_path.clone(),
             session_index_entry: json!({ "id": "session-1", "thread_name": "第一条" }),
@@ -3261,6 +3511,7 @@ mod tests {
             cwd: String::new(),
             project_name: None,
             fallback_title: None,
+            details: None,
             updated_at: None,
             rollout_path: base_dir.join("missing.jsonl"),
             session_index_entry: JsonValue::Null,
@@ -3339,7 +3590,8 @@ mod tests {
         fs::write(&path, lines.join("\n")).unwrap();
         fs::write(root.join(SESSION_INDEX_FILE), json!({"id":"billing","thread_name":"Billing session"}).to_string()).unwrap();
         std::env::set_var("CODEX_HOME", &root);
-        let stats = get_session_token_stats_across_instances(vec!["billing".into()]).unwrap();
+        let scope = SessionReadScope { home: root.clone(), auto_wsl: false, wsl_dirs: Vec::new() };
+        let stats = session_token_stats_in_scope(&scope, vec!["billing".into()]).unwrap();
         let report = query_session_usage_with_config(None, None, &config).unwrap();
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].request_count, 2);
@@ -3432,7 +3684,7 @@ mod tests {
             continued.to_string(),
             usage_snapshot_line("2026-10-11T04:00:00Z", 10_600_000, 8_480_000, 1_060_000),
         ].join("\n")).unwrap();
-        let combined = get_session_token_stats_across_instances(vec!["billing".into()]).unwrap();
+        let combined = session_token_stats_in_scope(&scope, vec!["billing".into()]).unwrap();
         let report = query_session_usage_with_config(None, None, &config).unwrap();
         assert_eq!(combined.len(), 1);
         assert_eq!(combined[0].request_count, 3);

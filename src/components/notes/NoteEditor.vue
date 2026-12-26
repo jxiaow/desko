@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { usePageActive } from '../../composables/usePageActive'
+import { noteDocumentStyle } from '../../services/noteTypography'
 import { normalizeAssetHtml, resolveAssetHtml } from '../../services/attachmentSrc'
 import { sanitizeNoteHtml, safeLink, safeImage } from '../../utils/sanitizeNoteHtml'
 import { normalizeNotePaste } from '../../utils/notePaste'
@@ -216,6 +217,11 @@ const blockStyleOptions = blockStyles.map(({ id, label }) => ({ value: id, label
 const blockStyle = ref('paragraph')
 
 function refreshBlockStyle(e: Editor) {
+  // 代码块可以嵌在引用里，工具栏应显示光标所在的内层块。
+  if (e.isActive('codeBlock')) {
+    blockStyle.value = 'codeBlock'
+    return
+  }
   if (e.isActive('heading')) {
     blockStyle.value = 'heading' + e.getAttributes('heading').level
     return
@@ -237,6 +243,18 @@ function setBlockStyle(id: string, bookmark?: Record<string, unknown>) {
     while (e.isActive(currentList) && e.commands.liftListItem(currentList)) {}
   }
   command.action(e)
+}
+
+function toggleQuickStyle(id: 'taskList' | 'codeBlock') {
+  const e = editor.value
+  if (!e) return
+  if (id === 'codeBlock' && e.isActive('codeBlock')) {
+    closeFormatBar()
+    // 只撤掉代码块，保留外层引用。
+    e.chain().focus().toggleCodeBlock().run()
+    return
+  }
+  setBlockStyle(blockStyle.value === id ? 'paragraph' : id)
 }
 
 function moveSelectedBlock(e: Editor, direction: -1 | 1): boolean {
@@ -776,11 +794,11 @@ function positionSlashMenu(editor: Editor, query: string, anchor?: HTMLElement |
 
   // 高度交给内容，只被那一侧的剩余空间截断；下方不够就贴着光标向上翻，
   // 而不是钉在视口顶部——那样菜单会离光标很远，还盖住页面标题栏
-  const below = window.innerHeight - coords.bottom - GAP - MARGIN
-  const top = anchor?.closest('.note-editor-bar')?.getBoundingClientRect().top ?? coords.top
+  const { top, bottom } = anchor?.closest('.note-editor-bar')?.getBoundingClientRect() ?? coords
+  const below = window.innerHeight - bottom - GAP - MARGIN
   const above = top - GAP - MARGIN
   if (below >= MENU_MIN_H || below >= above) {
-    slashMenuPos.value = { top: coords.bottom + GAP, left }
+    slashMenuPos.value = { top: bottom + GAP, left }
     slashMenuMaxH.value = below
   } else {
     slashMenuPos.value = { bottom: window.innerHeight - top + GAP, left }
@@ -860,6 +878,10 @@ const updateCodeBlockState = (ed: any) => {
     }
   }
 }
+
+watch(noteDocumentStyle, () => {
+  if (showLangSelector.value) updateCodeBlockState(editor.value)
+}, { flush: 'post' })
 
 const onLangChange = (lang: string) => {
   if (!editor.value) return
@@ -1149,6 +1171,14 @@ function repositionFormatBar() {
   if (pastedText.value && editor.value) positionPastedText(editor.value.view)
 }
 
+function focusHeading(heading: HTMLElement) {
+  const ed = editor.value
+  if (!ed || !ed.view.dom.contains(heading)) return
+  const pos = ed.view.posAtDOM(heading, 0)
+  ed.commands.setTextSelection(pos)
+  ed.view.focus()
+}
+
 const focusEnd = () => {
   editor.value?.chain().focus('end').run()
 }
@@ -1225,8 +1255,8 @@ function restoreSelection(e: Editor, bookmark: Record<string, unknown>): boolean
   }
 }
 
-defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, startLinkEdit, blockStyleOptions, blockStyle,
-  setBlockStyle, captureSelection, undo, redo, canUndo, canRedo })
+defineExpose({ focusEnd, focusHeading, insertText, insertImage, insertFile, openCommands, startLinkEdit, blockStyleOptions, blockStyle,
+  setBlockStyle, toggleQuickStyle, captureSelection, undo, redo, canUndo, canRedo })
 </script>
 
 <template>
@@ -1426,10 +1456,10 @@ defineExpose({ focusEnd, insertText, insertImage, insertFile, openCommands, star
   min-height: 40vh;
   caret-color: var(--accent);
 }
-/* 首块是标题时按阅读标题的尺度排：点「编辑」标题不缩水 */
-.note-editor.v-full :deep(.ProseMirror > h1:first-child),
-.note-editor.v-full :deep(.ProseMirror > h2:first-child),
-.note-editor.v-full :deep(.ProseMirror > h3:first-child) {
+/* 分离标题输入框后，正文起始的各级标题保留自己的原有层级。 */
+.note-editor.v-full:not(.note-surface *) :deep(.ProseMirror > h1:first-child),
+.note-editor.v-full:not(.note-surface *) :deep(.ProseMirror > h2:first-child),
+.note-editor.v-full:not(.note-surface *) :deep(.ProseMirror > h3:first-child) {
   font-size: 24px;
   line-height: 34px;
   font-weight: 600;
