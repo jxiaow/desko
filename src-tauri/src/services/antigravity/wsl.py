@@ -5,6 +5,7 @@ import pathlib
 import re
 import select
 import signal
+import stat
 import shutil
 import subprocess
 import sys
@@ -82,6 +83,30 @@ def store(tool, value):
         raise ValueError("无法更新 WSL 的 Antigravity Secret Service 凭据")
 
 
+def matches_installation(proc, exe):
+    target = pathlib.Path(exe).resolve(strict=True)
+    running = proc / "exe"
+    if running.samefile(target):
+        return True
+    # The updater renames the live binary to agy.<Unix nanoseconds>.old.
+    # Read the kernel path directly, never follow an alias from another install.
+    old = pathlib.Path(os.readlink(running))
+    if (target.name != "agy" or old.parent != target.parent
+            or not re.fullmatch(r"agy\.[0-9]{19}\.old", old.name)):
+        return False
+    current = target.stat()
+    previous = running.stat()
+    if any(info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022
+           for info in (target.parent.stat(), current, previous)):
+        return False
+    if current.st_uid != previous.st_uid or not stat.S_ISREG(previous.st_mode):
+        return False
+    try:
+        return os.path.samestat(previous, old.lstat())
+    except FileNotFoundError:
+        return False
+
+
 def sessions(exe):
     for proc in pathlib.Path("/proc").iterdir():
         if not proc.name.isdigit() or int(proc.name) == os.getpid():
@@ -89,7 +114,7 @@ def sessions(exe):
         try:
             if proc.stat().st_uid != os.getuid() or (proc / "comm").read_text(errors="replace").strip() != "agy":
                 continue
-            if not (proc / "exe").samefile(exe):
+            if not matches_installation(proc, exe):
                 raise ValueError("检测到不同安装路径的 AGY，未自动结束该进程，账号未切换")
             yield proc
         except (FileNotFoundError, ProcessLookupError):
@@ -114,7 +139,9 @@ def stop_sessions(exe):
             try:
                 fd = os.pidfd_open(int(proc.name))
                 stack.callback(os.close, fd)
-                if proc.stat().st_uid != os.getuid() or not (proc / "exe").samefile(exe):
+                if (proc.stat().st_uid != os.getuid()
+                        or (proc / "comm").read_text(errors="replace").strip() != "agy"
+                        or not matches_installation(proc, exe)):
                     raise ValueError("AGY 进程已变化，请重试")
                 handles.add(fd)
                 poll.register(fd, select.POLLIN)

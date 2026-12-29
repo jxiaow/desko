@@ -48,10 +48,33 @@ fn directory(path: &Path) -> io::Result<bool> {
     Ok(metadata.is_dir() && !metadata.is_symlink())
 }
 
+// Windows may deny directory listing on its Content.IE5 compatibility
+// junction. Unlink only the junction, never enumerate its target or change ACLs.
+#[cfg(windows)]
+fn unlink_cache_alias(home: &Path) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let mut parent = home.to_owned();
+    for part in ["AppData", "Local", "Microsoft", "Windows", "INetCache"] {
+        parent.push(part);
+        if !directory(&parent)? {
+            return Ok(());
+        }
+    }
+    let alias = parent.join("Content.IE5");
+    if let Ok(meta) = fs::symlink_metadata(&alias) {
+        if meta.file_attributes() & 0x400 != 0 && meta.file_attributes() & 0x10 != 0 {
+            fs::remove_dir(alias)?;
+        }
+    }
+    Ok(())
+}
+
 fn remove(path: &Path) -> io::Result<()> {
     if !directory(path)? {
         return Ok(());
     }
+    #[cfg(windows)]
+    unlink_cache_alias(path)?;
     match fs::remove_dir_all(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
@@ -252,6 +275,37 @@ mod tests {
         startup(&root.join("profiles"), Some(root.join("local")));
         assert!(!legacy.exists() && !local.exists() && !fallback.exists());
         assert!(keep.join("keep").is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cache_alias_is_unlinked_without_touching_target() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let home = root.join("home");
+        let cache = home.join("AppData/Local/Microsoft/Windows/INetCache");
+        let keep = root.join("keep");
+        fs::create_dir_all(&cache).unwrap();
+        fs::create_dir(&keep).unwrap();
+        fs::write(keep.join("marker"), "fixture").unwrap();
+        let alias = cache.join("Content.IE5");
+        assert!(std::process::Command::new("cmd.exe")
+            .current_dir(&root)
+            .args([
+                "/d",
+                "/c",
+                "mklink",
+                "/J",
+                r"home\AppData\Local\Microsoft\Windows\INetCache\Content.IE5",
+                "keep"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success());
+        unlink_cache_alias(&home).unwrap();
+        assert!(fs::symlink_metadata(&alias).is_err());
+        assert!(keep.join("marker").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 
